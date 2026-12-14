@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#D95D39">
+  <title>Life Pause Journal</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/static/assets/art/icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <!-- Authentication View -->
+  <section id="auth-screen" class="auth-screen hidden">
+    <div class="auth-art-panel">
+      <div class="auth-art-overlay">
+        <div class="brand-badge">
+          <img src="/static/assets/art/icon.svg" alt="Life Pause" width="32" height="32">
+          <span>Life Pause Journal</span>
+        </div>
+        <h1>Pause daily.<br>Build a clear year.</h1>
+        <p>Personal reflection paired with quiet business intelligence. Encrypted at rest; swift on every device.</p>
+        <div class="auth-pill-row">
+          <span class="art-chip">7 Life Pillars</span>
+          <span class="art-chip">Voice and Text</span>
+          <span class="art-chip">Business Cockpit</span>
+          <span class="art-chip">Zero-Code Studio</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="auth-form-panel">
+      <div class="auth-card">
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab active" data-auth-mode="login">Sign In</button>
+          <button type="button" class="auth-tab" data-auth-mode="register">Create Account</button>
+        </div>
+
+        <form id="auth-form" class="stack-md">
+          <div id="register-fields" class="stack-md hidden">
+            <label class="field">
+              <span>Full Name</span>
+              <input type="text" id="auth-name" placeholder="Jordan Taylor" autocomplete="name">
+            </label>
+            <label class="field">
+              <span>Role or Focus</span>
+              <input type="text" id="auth-role" placeholder="Founder; Product Leader; Independent Builder" value="Builder and Strategist">
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Email</span>
+            <input type="email" id="auth-email" required placeholder="you@domain.com" autocomplete="email">
+          </label>
+
+          <label class="field">
+            <span>Password</span>
+            <input type="password" id="auth-password" required minlength="8" placeholder="Minimum 8 characters" autocomplete="current-password">
+          </label>
+
+          <p id="auth-error" class="error-text hidden"></p>
+          <button type="submit" id="auth-submit" class="btn btn-primary btn-lg">Sign In</button>
+        </form>
+
+        <p class="muted-note">Protected by field-level encryption, memory-hard scrypt hashing, and tenant isolation.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Workspace Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="top-nav">
+      <div class="top-nav-left">
+        <img src="/static/assets/art/icon.svg" alt="Life Pause" class="brand-logo">
+        <div>
+          <div id="nav-journal-title" class="brand-title">Life Pause 2027</div>
+          <div id="nav-journal-subtitle" class="brand-subtitle">Daily clarity with business precision.</div>
+        </div>
+      </div>
+
+      <nav class="desktop-tabs" aria-label="Primary navigation">
+        <button type="button" class="nav-pill active" data-view="today">Today</button>
+        <button type="button" class="nav-pill" data-view="analytics">Analytics</button>
+        <button type="button" class="nav-pill" data-view="business">Business</button>
+        <button type="button" class="nav-pill" data-view="studio">Design Studio</button>
+      </nav>
+
+      <div class="top-nav-right">
+        <span id="user-greeting" class="user-pill"></span>
+        <button type="button" id="btn-logout" class="btn btn-ghost btn-sm">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- Artistic Hero Banner -->
+      <section id="hero-banner" class="hero-banner">
+        <div class="hero-scrim">
+          <div class="hero-meta">
+            <span id="hero-day-badge" class="hero-badge">Day 1 of 365</span>
+            <span id="hero-streak-badge" class="hero-badge secondary">0-day streak</span>
+          </div>
+          <div class="hero-bottom">
+            <div>
+              <h2 id="hero-date-label">Today</h2>
+              <p id="hero-tagline">Capture life as it unfolds; turn daily moments into clear insight.</p>
+            </div>
+            <div class="hero-date-controls">
+              <button type="button" id="btn-prev-day" class="icon-btn" title="Previous day">←</button>
+              <input type="date" id="active-date" aria-label="Journal date">
+              <button type="button" id="btn-next-day" class="icon-btn" title="Next day">→</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 1: TODAY / DAILY PAUSE -->
+      <section id="view-today" class="view-section">
+        <div class="today-grid">
+          <!-- Left Column: Capture Composer and Stream -->
+          <div class="stack-lg">
+            <article class="card composer-card">
+              <div class="card-header">
+                <h3>Quick Capture</h3>
+                <div class="segmented" id="domain-selector">
+                  <button type="button" class="seg-btn active" data-domain="personal">Personal</button>
+                  <button type="button" class="seg-btn" data-domain="business">Business</button>
+                  <button type="button" class="seg-btn" data-domain="both">Both</button>
+                </div>
+              </div>
+
+              <textarea id="capture-input" rows="3" placeholder="Write a thought, decision, win, or lesson. Use #tags or @Name to build your year graph."></textarea>
+
+              <div class="composer-bar">
+                <div class="composer-tools">
+                  <select id="pillar-hint" aria-label="Optional life pillar">
+                    <option value="">Auto Pillar</option>
+                  </select>
+                  <select id="visibility-select" aria-label="Privacy visibility">
+                    <option value="private">Private</option>
+                    <option value="business_workspace">Business View</option>
+                    <option value="shareable">Shareable</option>
+                  </select>
+                  <button type="button" id="btn-voice" class="btn btn-soft btn-sm">Voice</button>
+                  <label class="btn btn-soft btn-sm file-btn">
+                    Photo
+                    <input type="file" id="capture-photo-input" accept="image/*" hidden>
+                  </label>
+                </div>
+                <button type="button" id="btn-save-capture" class="btn btn-primary">Save Entry</button>
+              </div>
+              <div id="capture-media-preview" class="media-preview hidden"></div>
+            </article>
+
+            <div class="section-row">
+              <h3>Daily Stream</h3>
+              <span id="stream-count" class="muted-label">0 entries</span>
+            </div>
+
+            <div id="captures-list" class="stack-md"></div>
+          </div>
+
+          <!-- Right Column: 60-Second Daily Pulse and Outcomes -->
+          <aside class="stack-lg">
+            <article class="card pulse-card">
+              <div class="card-header">
+                <h3>Daily Pulse</h3>
+                <button type="button" id="btn-save-pulse" class="btn btn-secondary btn-sm">Save Pulse</button>
+              </div>
+
+              <label class="field">
+                <span>Chapter Headline</span>
+                <input type="text" id="pulse-headline" placeholder="One line that defines today">
+              </label>
+
+              <div class="metric-grid">
+                <label class="metric-box">
+                  <span>Sleep (hrs)</span>
+                  <input type="number" id="m-sleep" min="0" max="24" step="0.5" placeholder="7.5">
+                </label>
+                <label class="metric-box">
+                  <span>Deep Work (hrs)</span>
+                  <input type="number" id="m-deep" min="0" max="24" step="0.5" placeholder="3.5">
+                </label>
+              </div>
+
+              <div class="slider-stack">
+                <label class="slider-row">
+                  <span>Morning Energy <strong id="v-energy">3</strong>/5</span>
+                  <input type="range" id="m-energy" min="1" max="5" value="3">
+                </label>
+                <label class="slider-row">
+                  <span>Clarity <strong id="v-clarity">3</strong>/5</span>
+                  <input type="range" id="m-clarity" min="1" max="5" value="3">
+                </label>
+                <label class="slider-row">
+                  <span>Evening Mood <strong id="v-mood">3</strong>/5</span>
+                  <input type="range" id="m-mood" min="1" max="5" value="3">
+                </label>
+                <label class="slider-row">
+                  <span>Focus <strong id="v-focus">3</strong>/5</span>
+                  <input type="range" id="m-focus" min="1" max="5" value="3">
+                </label>
+                <label class="slider-row">
+                  <span>Stress <strong id="v-stress">2</strong>/5</span>
+                  <input type="range" id="m-stress" min="1" max="5" value="2">
+                </label>
+                <label class="slider-row">
+                  <span>Fulfillment <strong id="v-fulfillment">3</strong>/5</span>
+                  <input type="range" id="m-fulfillment" min="1" max="5" value="3">
+                </label>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <h3>Top 3 Outcomes</h3>
+              </div>
+              <div id="outcomes-list" class="stack-sm"></div>
+              <div class="inline-add">
+                <input type="text" id="new-outcome-title" placeholder="Add key outcome">
+                <select id="new-outcome-domain" aria-label="Outcome domain">
+                  <option value="business">Business</option>
+                  <option value="personal">Personal</option>
+                </select>
+                <button type="button" id="btn-add-outcome" class="btn btn-soft btn-sm">Add</button>
+              </div>
+            </article>
+          </aside>
+        </div>
+      </section>
+
+      <!-- VIEW 2: PERSONAL ANALYTICS HUB -->
+      <section id="view-analytics" class="view-section hidden">
+        <div class="section-row">
+          <div>
+            <h3>Personal Analytics</h3>
+            <p class="muted-label">Live metrics computed from your daily chapters and extracted signals.</p>
+          </div>
+          <div class="segmented" id="analytics-window">
+            <button type="button" class="seg-btn" data-days="7">7d</button>
+            <button type="button" class="seg-btn active" data-days="30">30d</button>
+            <button type="button" class="seg-btn" data-days="90">90d</button>
+            <button type="button" class="seg-btn" data-days="365">Year</button>
+          </div>
+        </div>
+
+        <div id="analytics-kpis" class="kpi-strip"></div>
+
+        <div class="analytics-grid">
+          <article class="card">
+            <div class="card-header">
+              <h3>7-Pillar Life Balance</h3>
+            </div>
+            <div id="radar-chart" class="radar-wrap"></div>
+            <div id="drift-alerts" class="stack-sm"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <h3>Rhythm Trends</h3>
+            </div>
+            <div id="trends-chart" class="trends-wrap"></div>
+            <div id="correlations-list" class="stack-sm"></div>
+          </article>
+        </div>
+
+        <div class="analytics-grid">
+          <article class="card">
+            <div class="card-header">
+              <h3>People, Habits, and Energy Matrix</h3>
+            </div>
+            <div id="entity-matrix" class="entity-grid"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <h3>Ask My Year</h3>
+            </div>
+            <div class="inline-add">
+              <input type="search" id="year-search-input" placeholder="Search wins, blockers, people, or decisions">
+              <button type="button" id="btn-year-search" class="btn btn-primary btn-sm">Search</button>
+            </div>
+            <div id="year-search-results" class="stack-sm"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 3: BUSINESS COCKPIT -->
+      <section id="view-business" class="view-section hidden">
+        <div class="section-row">
+          <div>
+            <h3>Business Cockpit</h3>
+            <p class="muted-label">Isolated business and hybrid signals; private reflections remain hidden.</p>
+          </div>
+          <button type="button" id="btn-copy-digest" class="btn btn-primary btn-sm">Copy Digest</button>
+        </div>
+
+        <div id="business-kpis" class="kpi-strip"></div>
+
+        <article class="card digest-card">
+          <div class="card-header">
+            <h3>Executive Digest</h3>
+          </div>
+          <pre id="executive-digest" class="digest-pre"></pre>
+        </article>
+
+        <div class="analytics-grid">
+          <article class="card">
+            <div class="card-header">
+              <h3>Ideas and Market Signals</h3>
+            </div>
+            <div id="biz-ideas-list" class="stack-sm"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <h3>Wins and Blockers</h3>
+            </div>
+            <div id="biz-wins-blockers" class="stack-sm"></div>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="card-header">
+            <h3>Decision Journal</h3>
+          </div>
+          <form id="decision-form" class="decision-inline-form">
+            <input type="text" id="dec-title" required placeholder="Decision title">
+            <input type="text" id="dec-expected" placeholder="Expected outcome">
+            <input type="number" id="dec-confidence" min="1" max="10" value="7" title="Confidence 1 to 10">
+            <input type="number" id="dec-days" min="1" max="365" value="30" title="Review in days">
+            <button type="submit" class="btn btn-secondary btn-sm">Log Decision</button>
+          </form>
+          <div id="decisions-list" class="stack-sm"></div>
+        </article>
+      </section>
+
+      <!-- VIEW 4: ZERO-CODE DESIGN STUDIO AND PRIVACY VAULT -->
+      <section id="view-studio" class="view-section hidden">
+        <div class="section-row">
+          <div>
+            <h3>Design Studio</h3>
+            <p class="muted-label">Personalize colors, patterns, artwork, and life pillars without touching code.</p>
+          </div>
+          <div class="btn-group">
+            <button type="button" id="btn-export-theme" class="btn btn-soft btn-sm">Export Style</button>
+            <button type="button" id="btn-save-studio" class="btn btn-primary btn-sm">Save Studio</button>
+          </div>
+        </div>
+
+        <div class="analytics-grid">
+          <article class="card stack-md">
+            <h3>Color Palettes</h3>
+            <div id="theme-presets-grid" class="preset-grid"></div>
+
+            <h4>Custom Colors</h4>
+            <div class="color-picker-row">
+              <label class="color-chip"><span>Primary</span><input type="color" id="c-primary"></label>
+              <label class="color-chip"><span>Secondary</span><input type="color" id="c-secondary"></label>
+              <label class="color-chip"><span>Accent</span><input type="color" id="c-accent"></label>
+              <label class="color-chip"><span>Canvas</span><input type="color" id="c-canvas"></label>
+            </div>
+
+            <h4>Identity</h4>
+            <div class="metric-grid">
+              <label class="field">
+                <span>Journal Title</span>
+                <input type="text" id="studio-title" maxlength="60">
+              </label>
+              <label class="field">
+                <span>Subtitle</span>
+                <input type="text" id="studio-subtitle" maxlength="100">
+              </label>
+            </div>
+          </article>
+
+          <article class="card stack-md">
+            <h3>Textures and Patterns</h3>
+            <div id="pattern-grid" class="pattern-grid"></div>
+
+            <h3>Cover Artwork</h3>
+            <div id="banner-grid" class="banner-grid"></div>
+
+            <label class="btn btn-soft btn-sm file-btn">
+              Upload Custom Cover Art
+              <input type="file" id="studio-banner-upload" accept="image/png,image/jpeg,image/webp" hidden>
+            </label>
+          </article>
+        </div>
+
+        <article class="card stack-md">
+          <div class="card-header">
+            <h3>Editable Life Pillars</h3>
+            <span class="muted-label">Rename or recolor any pillar</span>
+          </div>
+          <div id="pillar-editor-grid" class="pillar-editor-grid"></div>
+        </article>
+
+        <article class="card privacy-card">
+          <div class="card-header">
+            <h3>Privacy and Compliance Vault</h3>
+            <span class="art-chip">AES / Fernet Encrypted PII</span>
+          </div>
+          <p class="muted-label">Export your complete decrypted journal in portable JSON (GDPR Article 20) or erase your account permanently (GDPR Article 17).</p>
+          <div class="btn-group">
+            <button type="button" id="btn-gdpr-export" class="btn btn-secondary btn-sm">Export All Data</button>
+            <button type="button" id="btn-gdpr-erase" class="btn btn-danger btn-sm">Erase Account</button>
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <!-- Mobile Bottom Navigation Dock -->
+    <nav class="mobile-dock" aria-label="Mobile navigation">
+      <button type="button" class="dock-btn active" data-view="today">Today</button>
+      <button type="button" class="dock-btn" data-view="analytics">Analytics</button>
+      <button type="button" class="dock-btn" data-view="business">Business</button>
+      <button type="button" class="dock-btn" data-view="studio">Studio</button>
+    </nav>
+  </div>
+
+  <script src="/static/js/app.js" defer></script>
+</body>
+</html>

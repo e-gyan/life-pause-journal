@@ -1,0 +1,156 @@
+"""Authentication, profile, and GDPR/CCPA compliance endpoints."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.database import get_db
+from app.models import User
+from app.routers.deps import SESSION_COOKIE_NAME, get_current_auth, get_current_user
+from app.schemas import LoginRequest, ProfileUpdateRequest, RegisterRequest, UserProfileResponse
+from app.security import create_session_token, get_vault, hash_password, verify_password
+from app.services.compliance import erase_user_account, export_user_data, record_audit
+from app.services.defaults import default_user_studio_config, load_default_pillars
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+def _set_session_cookie(response: Response, token: str) -> None:
+    settings = get_settings()
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=settings.session_cookie_secure,
+        max_age=settings.session_ttl_hours * 3600,
+        path="/",
+    )
+
+
+def _profile_out(user: User, csrf_token: str | None = None) -> UserProfileResponse:
+    vault = get_vault()
+    return UserProfileResponse(
+        id=user.id,
+        email=vault.decrypt(user.email_encrypted) or "",
+        full_name=vault.decrypt(user.full_name_encrypted) or "",
+        timezone=user.timezone,
+        business_role=user.business_role,
+        studio_config=user.studio_config or default_user_studio_config(),
+        pillars_config=user.pillars_config or load_default_pillars(),
+        csrf_token=csrf_token,
+    )
+
+
+@router.post("/register", response_model=UserProfileResponse, status_code=status.HTTP_201_CREATED)
+async def register(
+    payload: RegisterRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> UserProfileResponse:
+    vault = get_vault()
+    email_hash = vault.blind_index(payload.email)
+    existing = await db.execute(select(User.id).where(User.email_hash == email_hash))
+    if existing.scalar_one_or_none() is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
+
+    user = User(
+        email_hash=email_hash,
+        email_encrypted=vault.encrypt(payload.email) or "",
+        full_name_encrypted=vault.encrypt(payload.full_name.strip()) or "",
+        password_hash=hash_password(payload.password),
+        timezone=payload.timezone.strip() or "UTC",
+        business_role=payload.business_role.strip() or "Builder and Strategist",
+        studio_config=default_user_studio_config(),
+        pillars_config=load_default_pillars(),
+    )
+    db.add(user)
+    await db.flush()
+    await record_audit(db, user_id=user.id, action="register", resource="user", detail="Account created.")
+    await db.commit()
+
+    token, csrf_token = create_session_token(user.id)
+    _set_session_cookie(response, token)
+    return _profile_out(user, csrf_token=csrf_token)
+
+
+@router.post("/login", response_model=UserProfileResponse)
+async def login(
+    payload: LoginRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> UserProfileResponse:
+    vault = get_vault()
+    email_hash = vault.blind_index(payload.email)
+    res = await db.execute(select(User).where(User.email_hash == email_hash))
+    user = res.scalar_one_or_none()
+    if user is None or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+
+    await record_audit(db, user_id=user.id, action="login", resource="session", detail="User signed in.")
+    await db.commit()
+
+    token, csrf_token = create_session_token(user.id)
+    _set_session_cookie(response, token)
+    return _profile_out(user, csrf_token=csrf_token)
+
+
+@router.post("/logout")
+async def logout(
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    await record_audit(db, user_id=user.id, action="logout", resource="session", detail="User signed out.")
+    await db.commit()
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return {"status": "signed_out"}
+
+
+@router.get("/me", response_model=UserProfileResponse)
+async def me(auth: tuple[User, dict] = Depends(get_current_auth)) -> UserProfileResponse:
+    user, payload = auth
+    return _profile_out(user, csrf_token=str(payload.get("csrf", "")))
+
+
+@router.patch("/profile", response_model=UserProfileResponse)
+async def update_profile(
+    payload: ProfileUpdateRequest,
+    auth: tuple[User, dict] = Depends(get_current_auth),
+    db: AsyncSession = Depends(get_db),
+) -> UserProfileResponse:
+    user, token_payload = auth
+    vault = get_vault()
+    if payload.full_name is not None:
+        user.full_name_encrypted = vault.encrypt(payload.full_name.strip()) or user.full_name_encrypted
+    if payload.timezone is not None:
+        user.timezone = payload.timezone.strip()
+    if payload.business_role is not None:
+        user.business_role = payload.business_role.strip()
+    await record_audit(db, user_id=user.id, action="update", resource="profile", detail="Profile updated.")
+    await db.commit()
+    return _profile_out(user, csrf_token=str(token_payload.get("csrf", "")))
+
+
+@router.get("/export")
+async def gdpr_export(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    await record_audit(db, user_id=user.id, action="export", resource="pii", detail="GDPR portable data export.")
+    await db.commit()
+    return await export_user_data(db, user)
+
+
+@router.delete("/account")
+async def gdpr_erase(
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    await erase_user_account(db, user)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return {"status": "erased"}

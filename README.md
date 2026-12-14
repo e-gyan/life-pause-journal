@@ -1,0 +1,171 @@
+# Life Pause Journal
+
+**Version:** `0.1.0`  
+**Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
+**License:** MIT License (see [LICENSE](LICENSE))
+
+---
+
+## 1. Overview
+
+Life Pause Journal is a multi-user personal life and business intelligence journaling platform built with Python. It captures daily thoughts, voice memos, photos, and structured pulse metrics with minimal friction; then transforms every entry into encrypted, analytics-ready personal and business insights.
+
+The platform separates private reflection from executive business signals, allows full visual customization without editing code, and enforces field-level PII protection aligned with modern privacy regulations.
+
+---
+
+## 2. Core Value Proposition
+
+| Dimension | User and Business Value |
+| :--- | :--- |
+| **Daily Capture** | Fast text, voice memo, photo, and 60-second pulse sliders keep daily logging sustainable across a full year. |
+| **Personal Analytics** | Automatic 7-pillar life balance radar, streak tracking, sleep and deep-work correlations, and an entity energy matrix. |
+| **Business Cockpit** | Isolated workspace surfacing market signals, business ideas, wins, blockers, decision calibration, and a 1-click executive digest. |
+| **Zero-Code Design Studio** | Users modify colorful palettes, artistic textures, background patterns, cover artwork, and life pillars directly in the UI or JSON config. |
+| **Enterprise PII Security** | Field-level authenticated encryption at rest, keyed blind-index lookup, memory-hard scrypt hashing, CSRF protection, and GDPR export or erasure. |
+| **Flexible Deployment** | Runs immediately on local SQLite in WAL mode for swift performance; scales to PostgreSQL via a single `DATABASE_URL` environment variable. |
+
+---
+
+## 3. System Architecture
+
+```text
+Web and Mobile PWA (HTML, CSS Variables, Vanilla JS, Service Worker)
+        |
+        v
+FastAPI Async Layer (Security Headers, GZip, Cookie Auth, CSRF Guard)
+        |
+        +---> Auth and Compliance Router (/api/auth)
+        +---> Design Studio Router (/api/studio)
+        +---> Daily Journal Router (/api/journal)
+        +---> Analytics and Business Router (/api/analytics)
+        |
+        v
+Domain Services
+        +---> PIIVault (MultiFernet AES encryption, HMAC blind index, scrypt)
+        +---> Intelligence Extractor (instant local NLP; optional Gemini API plug-in)
+        +---> Analytics Engine (7-pillar balance, correlations, business cockpit, search)
+        +---> Compliance Service (redacted audit logs, GDPR export, right to erasure)
+        |
+        v
+Async SQLAlchemy Storage (SQLite WAL default; PostgreSQL production ready)
+```
+
+---
+
+## 4. Application Components
+
+| Path | Responsibility |
+| :--- | :--- |
+| `app/main.py` | FastAPI factory, lifespan DB initialization, GZip compression, strict security headers, isolated media delivery, PWA routes. |
+| `app/config.py` | Flexible Pydantic settings loaded from environment variables or `.env`. |
+| `app/security.py` | `PIIVault` (`MultiFernet` key-rotatable encryption), HMAC blind indexing, `scrypt` password hashing, signed session tokens, PII redaction. |
+| `app/database.py` | Async SQLAlchemy engine configured with SQLite WAL pragmas and PostgreSQL compatibility. |
+| `app/models.py` | Multi-tenant ORM schema (`User`, `DailyChapter`, `Capture`, `LifeSignal`, `Decision`, `Entity`, `EntityMention`, `AuditLog`). |
+| `app/services/extractor.py` | Sub-5ms local signal, entity, and decision extraction with optional Gemini API plug-in. |
+| `app/services/analytics.py` | Computes 7-pillar balance, drift alerts, trends, correlations, business cockpit, executive digest, and Ask My Year search. |
+| `app/services/compliance.py` | Redacted audit trail, GDPR Article 20 portable JSON export, and GDPR Article 17 account erasure. |
+| `config/themes.json` | File-backed artistic palettes, canvas patterns, textures, and banner artwork presets. |
+| `config/pillars.json` | File-backed default 7 life pillars with colors, labels, and target weights. |
+| `templates/index.html` | Semantic responsive Web and Mobile PWA shell. |
+| `static/css/app.css` | CSS-variable-driven colorful theme system with 6 artistic surface patterns and responsive mobile dock. |
+| `static/js/app.js` | Zero-dependency PWA client, MediaRecorder voice capture, SVG radar and trend charts, and live Design Studio. |
+| `static/sw.js` | Service Worker caching the application shell for swift repeat openings. |
+
+---
+
+## 5. Security, PII Protection, and Regulatory Compliance
+
+Life Pause Journal enforces defense-in-depth controls designed to support GDPR, CCPA, and OWASP ASVS requirements:
+
+1. **Encryption at Rest:** Sensitive PII (`email`, `full_name`, `raw_text`, `transcript`, `headline`, signal details, decision rationale, entity names) is encrypted with authenticated `MultiFernet` (AES-128-CBC with HMAC-SHA256). Comma-separated `ENCRYPTION_KEYS` enable zero-downtime key rotation.
+2. **Encrypted Equality Lookup:** Login lookup uses a deterministic keyed HMAC-SHA256 blind index (`email_hash`), avoiding plaintext email storage in database indexes.
+3. **Password Storage:** Passwords use memory-hard `scrypt` (`N=16384, r=8, p=1`) with unique 16-byte salts and constant-time comparison.
+4. **Session and CSRF Security:** Sessions use HMAC-SHA256 signed `HttpOnly`, `SameSite=Lax` cookies paired with `X-CSRF-Token` validation on state-changing requests.
+5. **Tenant and Domain Isolation:** Every query and media route filters strictly by authenticated `user_id`. Business Cockpit queries strictly exclude `personal`-only signals.
+6. **Security Headers:** Enforces `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy`.
+7. **Data Subject Rights:**
+   - `GET /api/auth/export` provides a full portable JSON export (GDPR Article 20).
+   - `DELETE /api/auth/account` permanently erases the user account, encrypted records, and tenant audit logs (GDPR Article 17).
+   - `AuditLog` masks email and phone patterns before writing operational events.
+
+---
+
+## 6. Flexible Setup and Quick Start
+
+### Prerequisites
+- Python `3.11+`
+- Git
+
+### Local Installation
+```powershell
+git clone <repository-url>
+cd life-pause-journal
+python -m venv .venv
+.\.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env
+```
+
+### Run the Application
+```powershell
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+Open `http://127.0.0.1:8000` on desktop or install as a PWA on mobile.
+
+### Production Configuration Flexibility
+- **Database Scale:** Set `DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/life_pause_journal` and install `pip install ".[postgres]"`.
+- **Optional AI Enrichment:** Set `AI_PROVIDER=gemini` and `GEMINI_API_KEY=<key>` and install `pip install ".[ai]"`. If omitted, the local NLP engine runs swiftly offline.
+- **Production Secrets:** Set `APP_ENV=production`, `SESSION_COOKIE_SECURE=true`, `ENCRYPTION_KEYS`, `SESSION_SECRET`, and `BLIND_INDEX_SECRET`.
+
+---
+
+## 7. Zero-Code UI Customization
+
+Users can tailor the visual experience without editing source code:
+- **In-App Design Studio:** Switch between curated colorful presets, adjust Primary, Secondary, Accent, and Canvas colors, choose from 6 surface textures and patterns, select or upload cover artwork, edit journal title and subtitle, and rename or recolor life pillars.
+- **Configuration Files:** Administrators may add global presets directly in `config/themes.json` and `config/pillars.json`.
+
+---
+
+## 8. API Overview
+
+| Domain | Endpoints |
+| :--- | :--- |
+| **Health** | `GET /api/health` |
+| **Auth and Compliance** | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/profile`, `GET /api/auth/export`, `DELETE /api/auth/account` |
+| **Design Studio** | `GET /api/studio/catalog`, `PATCH /api/studio/preferences`, `POST /api/studio/banner-upload` |
+| **Daily Journal** | `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `PUT /api/journal/chapter`, `POST /api/journal/captures`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
+| **Analytics** | `GET /api/analytics/personal`, `GET /api/analytics/business`, `GET /api/analytics/search` |
+| **Private Media** | `GET /api/media/{filename}` (strictly authenticated owner only) |
+
+---
+
+## 9. Testing and Verification
+
+Run the automated test suite covering PII encryption, multi-tenant isolation, extraction, analytics, business isolation, Design Studio persistence, and response speed:
+
+```powershell
+pytest -v
+```
+
+---
+
+## 10. Versioning and Change Policy
+
+This project adheres to **Semantic Versioning 2.0.0** (`MAJOR.MINOR.PATCH`), tracked in [VERSION](VERSION) and [CHANGELOG.md](CHANGELOG.md):
+- **MAJOR:** Breaking API, schema, or security contract changes.
+- **MINOR:** Backward-compatible features and analytics enhancements.
+- **PATCH:** Backward-compatible fixes, performance tuning, and documentation updates.
+
+Commits follow **Conventional Commits** (`feat:`, `fix:`, `docs:`, `security:`, `perf:`, `chore:`). Documentation updates are applied incrementally to affected sections and `CHANGELOG.md` to preserve initial architecture records.
+
+---
+
+## 11. Licenses
+
+- **Project License:** Licensed under the [MIT License](LICENSE).
+- **Third-Party Runtime Dependencies:**
+  - `FastAPI`, `Uvicorn`, `SQLAlchemy`, `aiosqlite`, `Pydantic`, `pydantic-settings`: MIT License.
+  - `cryptography`: Dual licensed under Apache License 2.0 and BSD-3-Clause.
+  - `python-multipart`: Apache License 2.0.

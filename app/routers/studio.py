@@ -1,0 +1,93 @@
+"""User-modifiable Design Studio endpoints for themes, textures, patterns, and pillars."""
+
+from __future__ import annotations
+
+import secrets
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.database import get_db
+from app.models import User
+from app.routers.deps import get_current_user
+from app.schemas import StudioUpdateRequest
+from app.services.compliance import record_audit
+from app.services.defaults import default_user_studio_config, load_default_pillars, load_theme_catalog
+
+router = APIRouter(prefix="/api/studio", tags=["studio"])
+
+ALLOWED_IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+@router.get("/catalog")
+async def studio_catalog() -> dict:
+    """Return all file-backed artistic palettes, patterns, banners, and default pillars."""
+    return {
+        "themes": load_theme_catalog(),
+        "default_pillars": load_default_pillars(),
+    }
+
+
+@router.patch("/preferences")
+async def update_studio_preferences(
+    payload: StudioUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Persist user theme, color, pattern, banner, and pillar edits without code changes."""
+    if payload.studio_config is not None:
+        merged = dict(user.studio_config or default_user_studio_config())
+        merged.update(payload.studio_config)
+        user.studio_config = merged
+    if payload.pillars_config is not None:
+        if len(payload.pillars_config) == 0 or len(payload.pillars_config) > 12:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Configure between 1 and 12 life pillars.",
+            )
+        user.pillars_config = payload.pillars_config
+
+    await record_audit(db, user_id=user.id, action="update", resource="studio", detail="Design studio updated.")
+    await db.commit()
+    return {
+        "studio_config": user.studio_config,
+        "pillars_config": user.pillars_config,
+    }
+
+
+@router.post("/banner-upload")
+async def upload_custom_banner(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Allow users to upload custom artistic cover artwork into isolated user storage."""
+    settings = get_settings()
+    suffix = Path(file.filename or "cover.jpg").suffix.lower()
+    if suffix not in ALLOWED_IMAGE_EXT:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported image format. Use PNG, JPG, or WEBP.",
+        )
+
+    content = await file.read()
+    if len(content) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Image exceeds {settings.max_upload_mb} MB limit.",
+        )
+
+    user_dir = settings.upload_dir / user.id
+    user_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"banner_{secrets.token_hex(8)}{suffix}"
+    (user_dir / filename).write_bytes(content)
+
+    url = f"/api/media/{filename}"
+    merged = dict(user.studio_config or default_user_studio_config())
+    merged["banner"] = url
+    user.studio_config = merged
+    await record_audit(db, user_id=user.id, action="upload", resource="banner", detail="Custom cover uploaded.")
+    await db.commit()
+    return {"banner_url": url}

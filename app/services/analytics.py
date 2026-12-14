@@ -1,0 +1,355 @@
+"""Swift analytics engine computing personal life balance, correlations, and business value."""
+
+from __future__ import annotations
+
+from collections import Counter
+from datetime import date, timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Capture, DailyChapter, Decision, Entity, LifeSignal, User
+from app.security import get_vault
+from app.services.defaults import load_default_pillars
+
+
+def _avg(values: list[float]) -> float | None:
+    if not values:
+        return None
+    return round(sum(values) / len(values), 2)
+
+
+async def compute_personal_analytics(
+    db: AsyncSession,
+    user: User,
+    days: int = 30,
+) -> dict[str, Any]:
+    """Compute 7-pillar radar, daily metric trends, streaks, correlations, and entity matrix."""
+    vault = get_vault()
+    since = date.today() - timedelta(days=max(1, days - 1))
+
+    chapters = (
+        await db.execute(
+            select(DailyChapter)
+            .where(DailyChapter.user_id == user.id, DailyChapter.entry_date >= since)
+            .order_by(DailyChapter.entry_date.asc())
+        )
+    ).scalars().all()
+
+    signals = (
+        await db.execute(
+            select(LifeSignal)
+            .where(LifeSignal.user_id == user.id, LifeSignal.entry_date >= since)
+            .order_by(LifeSignal.entry_date.desc())
+        )
+    ).scalars().all()
+
+    entities = (
+        await db.execute(
+            select(Entity)
+            .where(Entity.user_id == user.id)
+            .order_by(Entity.mention_count.desc())
+            .limit(20)
+        )
+    ).scalars().all()
+
+    pillars_meta = user.pillars_config or load_default_pillars()
+    pillar_counts: Counter[str] = Counter(s.pillar for s in signals)
+    pillar_sentiment: dict[str, list[float]] = {}
+    for s in signals:
+        pillar_sentiment.setdefault(s.pillar, []).append(s.sentiment)
+
+    max_count = max(pillar_counts.values(), default=1)
+    pillar_radar = []
+    drift_alerts = []
+    for p in pillars_meta:
+        pid = p["id"]
+        cnt = pillar_counts.get(pid, 0)
+        score = round((cnt / max_count) * 100) if max_count else 0
+        avg_sent = _avg(pillar_sentiment.get(pid, []))
+        pillar_radar.append(
+            {
+                "id": pid,
+                "name": p["name"],
+                "short": p.get("short", p["name"]),
+                "color": p.get("color", "#D95D39"),
+                "count": cnt,
+                "score": score,
+                "avg_sentiment": avg_sent if avg_sent is not None else 0.0,
+            }
+        )
+        if len(signals) >= 5 and cnt == 0:
+            drift_alerts.append(f"{p['name']} has zero logged reflections in the last {days} days.")
+
+    # Trends series
+    trends = []
+    outcomes_total = 0
+    outcomes_done = 0
+    for c in chapters:
+        day_total = len(c.top_outcomes or [])
+        day_done = sum(1 for item in (c.top_outcomes or []) if item.get("done"))
+        outcomes_total += day_total
+        outcomes_done += day_done
+        trends.append(
+            {
+                "date": c.entry_date.isoformat(),
+                "sleep_hours": c.sleep_hours,
+                "energy_am": c.energy_am,
+                "clarity_am": c.clarity_am,
+                "mood_pm": c.mood_pm,
+                "focus_pm": c.focus_pm,
+                "stress_pm": c.stress_pm,
+                "fulfillment_pm": c.fulfillment_pm,
+                "deep_work_hours": c.deep_work_hours,
+                "outcomes_rate": round((day_done / day_total) * 100) if day_total else None,
+            }
+        )
+
+    # Streak calculation
+    all_dates_res = await db.execute(
+        select(DailyChapter.entry_date)
+        .where(DailyChapter.user_id == user.id)
+        .order_by(DailyChapter.entry_date.desc())
+    )
+    logged_dates = set(all_dates_res.scalars().all())
+    streak = 0
+    cursor_day = date.today()
+    while cursor_day in logged_dates:
+        streak += 1
+        cursor_day -= timedelta(days=1)
+
+    # Peak-day correlations
+    correlations: list[dict[str, Any]] = []
+    high_sleep_focus = [c.focus_pm for c in chapters if c.sleep_hours is not None and c.sleep_hours >= 7.0 and c.focus_pm is not None]
+    low_sleep_focus = [c.focus_pm for c in chapters if c.sleep_hours is not None and c.sleep_hours < 7.0 and c.focus_pm is not None]
+    if high_sleep_focus and low_sleep_focus:
+        diff = round((sum(high_sleep_focus) / len(high_sleep_focus)) - (sum(low_sleep_focus) / len(low_sleep_focus)), 2)
+        correlations.append(
+            {
+                "title": "Sleep to Focus Lift",
+                "metric": f"{diff:+.2f} focus score",
+                "detail": "Days with 7 or more hours of sleep compared against shorter nights.",
+            }
+        )
+
+    deep_mood = [c.fulfillment_pm for c in chapters if c.deep_work_hours is not None and c.deep_work_hours >= 3.0 and c.fulfillment_pm is not None]
+    shallow_mood = [c.fulfillment_pm for c in chapters if c.deep_work_hours is not None and c.deep_work_hours < 3.0 and c.fulfillment_pm is not None]
+    if deep_mood and shallow_mood:
+        diff = round((sum(deep_mood) / len(deep_mood)) - (sum(shallow_mood) / len(shallow_mood)), 2)
+        correlations.append(
+            {
+                "title": "Deep Work to Fulfillment",
+                "metric": f"{diff:+.2f} fulfillment score",
+                "detail": "Days with at least 3 hours of deep work compared against lighter days.",
+            }
+        )
+
+    if not correlations:
+        correlations.append(
+            {
+                "title": "Correlation Engine Ready",
+                "metric": f"{len(chapters)} days logged",
+                "detail": "Log sleep, deep work, and evening scores across 3 or more days to reveal personal drivers.",
+            }
+        )
+
+    # Summary KPIs
+    kpis = {
+        "days_logged": len(chapters),
+        "current_streak": streak,
+        "total_signals": len(signals),
+        "avg_energy": _avg([c.energy_am for c in chapters if c.energy_am is not None]),
+        "avg_mood": _avg([c.mood_pm for c in chapters if c.mood_pm is not None]),
+        "avg_focus": _avg([c.focus_pm for c in chapters if c.focus_pm is not None]),
+        "avg_sleep": _avg([c.sleep_hours for c in chapters if c.sleep_hours is not None]),
+        "total_deep_work": round(sum(c.deep_work_hours or 0 for c in chapters), 1),
+        "outcomes_completion_pct": round((outcomes_done / outcomes_total) * 100) if outcomes_total else 0,
+    }
+
+    entity_matrix = [
+        {
+            "id": e.id,
+            "name": vault.decrypt(e.name_encrypted),
+            "entity_type": e.entity_type,
+            "domain": e.domain,
+            "mention_count": e.mention_count,
+            "avg_energy_impact": round(e.avg_energy_impact, 2),
+            "avg_sentiment": round(e.avg_sentiment, 2),
+        }
+        for e in entities
+    ]
+
+    return {
+        "window_days": days,
+        "kpis": kpis,
+        "pillar_radar": pillar_radar,
+        "drift_alerts": drift_alerts,
+        "trends": trends,
+        "correlations": correlations,
+        "entity_matrix": entity_matrix,
+    }
+
+
+async def compute_business_cockpit(
+    db: AsyncSession,
+    user: User,
+    days: int = 30,
+) -> dict[str, Any]:
+    """Build executive business cockpit strictly isolating business and both domain signals."""
+    vault = get_vault()
+    since = date.today() - timedelta(days=max(1, days - 1))
+
+    biz_signals = (
+        await db.execute(
+            select(LifeSignal)
+            .where(
+                LifeSignal.user_id == user.id,
+                LifeSignal.entry_date >= since,
+                LifeSignal.domain.in_(["business", "both"]),
+            )
+            .order_by(LifeSignal.business_value_score.desc(), LifeSignal.entry_date.desc())
+        )
+    ).scalars().all()
+
+    decisions = (
+        await db.execute(
+            select(Decision)
+            .where(Decision.user_id == user.id, Decision.domain.in_(["business", "both"]))
+            .order_by(Decision.review_date.asc())
+        )
+    ).scalars().all()
+
+    def _serialize_signal(s: LifeSignal) -> dict[str, Any]:
+        return {
+            "id": s.id,
+            "entry_date": s.entry_date.isoformat(),
+            "pillar": s.pillar,
+            "domain": s.domain,
+            "signal_type": s.signal_type,
+            "title": vault.decrypt(s.title_encrypted),
+            "detail": vault.decrypt(s.detail_encrypted),
+            "sentiment": s.sentiment,
+            "energy_impact": s.energy_impact,
+            "business_value_score": s.business_value_score,
+            "status": s.status,
+            "tags": s.tags,
+        }
+
+    ideas_and_market = [_serialize_signal(s) for s in biz_signals if s.signal_type in {"idea", "market_signal"}][:15]
+    wins = [_serialize_signal(s) for s in biz_signals if s.signal_type in {"win", "milestone", "finance_event"}][:15]
+    blockers = [_serialize_signal(s) for s in biz_signals if s.signal_type == "blocker"][:15]
+
+    today = date.today()
+    decision_items = []
+    reviewed_scores = []
+    due_count = 0
+    for d in decisions:
+        is_due = d.status == "open" and d.review_date <= today
+        if is_due:
+            due_count += 1
+        if d.outcome_score is not None:
+            reviewed_scores.append(d.outcome_score)
+        decision_items.append(
+            {
+                "id": d.id,
+                "entry_date": d.entry_date.isoformat(),
+                "domain": d.domain,
+                "title": vault.decrypt(d.title_encrypted),
+                "rationale": vault.decrypt(d.rationale_encrypted),
+                "expected_outcome": vault.decrypt(d.expected_outcome_encrypted),
+                "confidence_score": d.confidence_score,
+                "review_date": d.review_date.isoformat(),
+                "actual_outcome": vault.decrypt(d.actual_outcome_encrypted),
+                "outcome_score": d.outcome_score,
+                "status": "due" if is_due else d.status,
+            }
+        )
+
+    calibration_pct = round((sum(reviewed_scores) / (len(reviewed_scores) * 5)) * 100) if reviewed_scores else None
+
+    # Auto-generated minimalist executive digest (business signals only; zero private leak)
+    digest_lines = [f"Executive Digest ({since.isoformat()} to {today.isoformat()})"]
+    digest_lines.append(
+        f"Business Signals: {len(biz_signals)}; Wins: {len(wins)}; Ideas and Market Signals: {len(ideas_and_market)}; Active Blockers: {len(blockers)}."
+    )
+    if wins:
+        digest_lines.append("Top Wins: " + "; ".join(w["title"] for w in wins[:3]) + ".")
+    if ideas_and_market:
+        digest_lines.append("Priority Opportunities: " + "; ".join(i["title"] for i in ideas_and_market[:3]) + ".")
+    if blockers:
+        digest_lines.append("Key Risks to Clear: " + "; ".join(b["title"] for b in blockers[:3]) + ".")
+
+    return {
+        "window_days": days,
+        "summary": {
+            "total_business_signals": len(biz_signals),
+            "high_value_signals": sum(1 for s in biz_signals if s.business_value_score >= 4),
+            "open_decisions": sum(1 for d in decisions if d.status == "open"),
+            "due_reviews": due_count,
+            "calibration_pct": calibration_pct,
+        },
+        "ideas_and_market": ideas_and_market,
+        "wins": wins,
+        "blockers": blockers,
+        "decisions": decision_items,
+        "executive_digest": "\n".join(digest_lines),
+    }
+
+
+async def search_my_year(
+    db: AsyncSession,
+    user: User,
+    query: str,
+    domain_filter: str | None = None,
+) -> dict[str, Any]:
+    """Search decrypted captures, signals, and decisions strictly scoped to the current user."""
+    vault = get_vault()
+    q = query.strip().lower()
+    if not q:
+        return {"query": query, "matches": []}
+
+    cap_stmt = select(Capture).where(Capture.user_id == user.id).order_by(Capture.captured_at.desc()).limit(300)
+    if domain_filter in {"personal", "business", "both"}:
+        cap_stmt = cap_stmt.where(Capture.domain == domain_filter)
+    captures = (await db.execute(cap_stmt)).scalars().all()
+
+    matches: list[dict[str, Any]] = []
+    for cap in captures:
+        raw = vault.decrypt(cap.raw_text_encrypted) or ""
+        trans = vault.decrypt(cap.transcript_encrypted) or ""
+        combined = f"{raw} {trans}".strip()
+        if q in combined.lower():
+            matches.append(
+                {
+                    "type": "capture",
+                    "id": cap.id,
+                    "entry_date": cap.entry_date.isoformat(),
+                    "domain": cap.domain,
+                    "modality": cap.modality,
+                    "snippet": combined[:240],
+                    "sentiment": cap.sentiment_score,
+                }
+            )
+            if len(matches) >= 25:
+                break
+
+    dec_stmt = select(Decision).where(Decision.user_id == user.id).order_by(Decision.entry_date.desc()).limit(100)
+    decisions = (await db.execute(dec_stmt)).scalars().all()
+    for d in decisions:
+        title = vault.decrypt(d.title_encrypted) or ""
+        rat = vault.decrypt(d.rationale_encrypted) or ""
+        if q in title.lower() or q in rat.lower():
+            matches.append(
+                {
+                    "type": "decision",
+                    "id": d.id,
+                    "entry_date": d.entry_date.isoformat(),
+                    "domain": d.domain,
+                    "modality": "decision",
+                    "snippet": f"{title} ({d.status}; confidence {d.confidence_score}/10)",
+                    "sentiment": None,
+                }
+            )
+
+    return {"query": query, "count": len(matches), "matches": matches[:30]}

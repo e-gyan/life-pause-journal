@@ -1,0 +1,67 @@
+{
+  "pillars": [
+    {
+      "id": "mind",
+      "name": "Mind and Emotion",
+      "short": "Mind",
+      "color": "#7C5CFF",
+      "icon": "spark",
+      "weight": 1.0,
+      "description": "Clarity, calm, reflection, and emotional steadiness."
+    },
+    {
+      "id": "body",
+      "name": "Body and Health",
+      "short": "Body",
+      "color": "#169873",
+      "icon": "heart",
+      "weight": 1.0,
+      "description": "Sleep, movement, vitality, and daily recovery."
+    },
+    {
+      "id": "work_business",
+      "name": "Work and Business",
+      "short": "Business",
+      "color": "#D95D39",
+      "icon": "briefcase",
+      "weight": 1.2,
+      "description": "Deep work, strategy, execution, and market signals."
+    },
+    {
+      "id": "finances",
+      "name": "Finances and Assets",
+      "short": "Finances",
+      "color": "#E09F3E",
+      "icon": "coin",
+      "weight": 1.0,
+      "description": "Revenue, savings, investments, and resource discipline."
+    },
+    {
+      "id": "relationships",
+      "name": "Relationships",
+      "short": "People",
+      "color": "#E05286",
+      "icon": "users",
+      "weight": 1.0,
+      "description": "Family, mentors, peers, clients, and social energy."
+    },
+    {
+      "id": "growth",
+      "name": "Growth and Learning",
+      "short": "Growth",
+      "color": "#1D6FA5",
+      "icon": "book",
+      "weight": 1.0,
+      "description": "Books, skills, habits, and deliberate experiments."
+    },
+    {
+      "id": "story",
+      "name": "Story and Milestones",
+      "short": "Story",
+      "color": "#00A6A6",
+      "icon": "compass",
+      "weight": 0.9,
+      "description": "Memorable chapters, gratitude, and year milestones."
+    }
+  ]
+}

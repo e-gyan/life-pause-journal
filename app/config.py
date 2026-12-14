@@ -1,0 +1,95 @@
+"""Flexible environment configuration for Life Pause Journal."""
+
+from __future__ import annotations
+
+import json
+import secrets
+from functools import lru_cache
+from pathlib import Path
+from typing import List
+
+from cryptography.fernet import Fernet
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app import ROOT_DIR
+
+
+class Settings(BaseSettings):
+    """Central settings loaded from environment variables or .env file."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(ROOT_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "Life Pause Journal"
+    app_env: str = "development"
+    app_host: str = "127.0.0.1"
+    app_port: int = 8000
+    debug: bool = False
+
+    # Flexible database URL: defaults to swift SQLite WAL; supports PostgreSQL
+    database_url: str = f"sqlite+aiosqlite:///{(ROOT_DIR / 'data' / 'life_pause.db').as_posix()}"
+
+    # Security and PII Encryption
+    encryption_keys: str = ""
+    session_secret: str = ""
+    blind_index_secret: str = ""
+    session_cookie_secure: bool = False
+    session_ttl_hours: int = 168
+
+    # Optional AI enrichment provider
+    ai_provider: str = "local"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+
+    # Paths
+    config_dir: Path = ROOT_DIR / "config"
+    data_dir: Path = ROOT_DIR / "data"
+    upload_dir: Path = ROOT_DIR / "data" / "uploads"
+    max_upload_mb: int = 15
+
+    def ensure_directories(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.upload_dir.mkdir(parents=True, exist_ok=True)
+
+    def _load_or_create_dev_secrets(self) -> dict[str, str]:
+        if self.app_env.lower() == "production":
+            raise RuntimeError(
+                "Production mode requires ENCRYPTION_KEYS, SESSION_SECRET, and BLIND_INDEX_SECRET."
+            )
+        self.ensure_directories()
+        secret_file = self.data_dir / ".dev_secrets.json"
+        if secret_file.exists():
+            return json.loads(secret_file.read_text(encoding="utf-8"))
+        generated = {
+            "encryption_key": Fernet.generate_key().decode("utf-8"),
+            "session_secret": secrets.token_urlsafe(48),
+            "blind_index_secret": secrets.token_urlsafe(48),
+        }
+        secret_file.write_text(json.dumps(generated, indent=2), encoding="utf-8")
+        return generated
+
+    def resolved_encryption_keys(self) -> List[bytes]:
+        raw = [k.strip() for k in self.encryption_keys.split(",") if k.strip()]
+        if raw:
+            return [k.encode("utf-8") for k in raw]
+        return [self._load_or_create_dev_secrets()["encryption_key"].encode("utf-8")]
+
+    def resolved_session_secret(self) -> bytes:
+        if self.session_secret.strip():
+            return self.session_secret.strip().encode("utf-8")
+        return self._load_or_create_dev_secrets()["session_secret"].encode("utf-8")
+
+    def resolved_blind_index_secret(self) -> bytes:
+        if self.blind_index_secret.strip():
+            return self.blind_index_secret.strip().encode("utf-8")
+        return self._load_or_create_dev_secrets()["blind_index_secret"].encode("utf-8")
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.ensure_directories()
+    return settings

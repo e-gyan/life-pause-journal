@@ -1,0 +1,214 @@
+"""End-to-end verification tests for security, multi-tenancy, extraction, analytics, and speed."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from datetime import date
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
+
+def _register_user(client: TestClient, email: str, name: str) -> dict:
+    res = client.post(
+        "/api/auth/register",
+        json={
+            "email": email,
+            "full_name": name,
+            "password": "StrongPassword2027!",
+            "timezone": "UTC",
+            "business_role": "Founder",
+        },
+    )
+    assert res.status_code == 201, res.text
+    return res.json()
+
+
+def test_end_to_end_journal_analytics_business_and_pii_security(isolated_env: Path) -> None:
+    app = create_app()
+    today = date.today().isoformat()
+
+    with TestClient(app) as client:
+        # 1. Health check and security headers
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        assert health.json()["version"] == "0.1.0"
+        assert health.headers["x-content-type-options"] == "nosniff"
+        assert health.headers["x-frame-options"] == "DENY"
+
+        # 2. Register user A and verify CSRF protection on unsafe mutations
+        user_a = _register_user(client, "alice@example.com", "Alice Founder")
+        csrf_a = user_a["csrf_token"]
+        assert csrf_a
+
+        no_csrf = client.post(
+            "/api/journal/captures",
+            json={"raw_text": "Missing CSRF header should fail.", "domain": "personal"},
+        )
+        assert no_csrf.status_code == 403
+
+        headers_a = {"X-CSRF-Token": csrf_a}
+
+        # 3. Save Daily Pulse swiftly and verify latency
+        t0 = time.perf_counter()
+        pulse = client.put(
+            "/api/journal/chapter",
+            headers=headers_a,
+            json={
+                "entry_date": today,
+                "sleep_hours": 7.5,
+                "energy_am": 5,
+                "clarity_am": 4,
+                "mood_pm": 5,
+                "focus_pm": 5,
+                "stress_pm": 2,
+                "fulfillment_pm": 5,
+                "deep_work_hours": 4.0,
+                "headline": "High-clarity strategic momentum",
+                "top_outcomes": [
+                    {"id": "1", "title": "Close pricing tier strategy", "domain": "business", "done": True},
+                    {"id": "2", "title": "Evening run", "domain": "personal", "done": True},
+                ],
+            },
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        assert pulse.status_code == 200
+        assert elapsed_ms < 500
+
+        # 4. Log personal and business captures with decision and entity extraction
+        biz_note = (
+            "Met with Maya about enterprise pricing and client onboarding. "
+            "Great market validation; decided to launch a concierge tier next month. #pricing"
+        )
+        c1 = client.post(
+            "/api/journal/captures",
+            headers=headers_a,
+            json={
+                "entry_date": today,
+                "raw_text": biz_note,
+                "domain": "business",
+                "visibility": "business_workspace",
+            },
+        )
+        assert c1.status_code == 201
+        cap_biz = c1.json()
+        assert len(cap_biz["signals"]) >= 1
+
+        private_secret = "Private reflection about personal family calm and gratitude."
+        c2 = client.post(
+            "/api/journal/captures",
+            headers=headers_a,
+            json={
+                "entry_date": today,
+                "raw_text": private_secret,
+                "domain": "personal",
+                "visibility": "private",
+            },
+        )
+        assert c2.status_code == 201
+
+        # 5. Verify raw SQLite database stores encrypted PII only (no plaintext email or journal text)
+        conn = sqlite3.connect(str(isolated_env))
+        raw_users = conn.execute("SELECT email_encrypted, full_name_encrypted FROM users").fetchall()
+        raw_captures = conn.execute("SELECT raw_text_encrypted FROM captures").fetchall()
+        conn.close()
+
+        assert all("alice@example.com" not in row[0] for row in raw_users)
+        assert all("Alice Founder" not in row[1] for row in raw_users)
+        assert all("Maya" not in (row[0] or "") for row in raw_captures)
+        assert all("family calm" not in (row[0] or "") for row in raw_captures)
+
+        # 6. Verify Personal Analytics Hub and Business Cockpit isolation
+        personal = client.get("/api/analytics/personal?days=30")
+        assert personal.status_code == 200
+        p_data = personal.json()
+        assert p_data["kpis"]["days_logged"] == 1
+        assert p_data["kpis"]["outcomes_completion_pct"] == 100
+        assert any(e["name"] == "Maya" for e in p_data["entity_matrix"])
+
+        business = client.get("/api/analytics/business?days=30")
+        assert business.status_code == 200
+        b_data = business.json()
+        assert b_data["summary"]["total_business_signals"] >= 1
+        assert b_data["summary"]["open_decisions"] >= 1
+        assert "family calm" not in b_data["executive_digest"]
+
+        # Review extracted decision
+        dec_id = b_data["decisions"][0]["id"]
+        reviewed = client.patch(
+            f"/api/journal/decisions/{dec_id}/review",
+            headers=headers_a,
+            json={"actual_outcome": "Signed two concierge clients.", "outcome_score": 5},
+        )
+        assert reviewed.status_code == 200
+        assert reviewed.json()["status"] == "reviewed"
+
+        # 7. Verify Ask My Year search
+        search = client.get("/api/analytics/search?q=concierge")
+        assert search.status_code == 200
+        assert search.json()["count"] >= 1
+
+        # 8. Verify Zero-Code Design Studio persistence
+        studio_res = client.patch(
+            "/api/studio/preferences",
+            headers=headers_a,
+            json={
+                "studio_config": {
+                    "theme_id": "coastal-horizon",
+                    "pattern": "botanical-dots",
+                    "journal_title": "Alice 2027 Studio",
+                }
+            },
+        )
+        assert studio_res.status_code == 200
+        assert studio_res.json()["studio_config"]["journal_title"] == "Alice 2027 Studio"
+
+        # 9. Verify GDPR Article 20 portable export
+        exported = client.get("/api/auth/export")
+        assert exported.status_code == 200
+        ex_data = exported.json()
+        assert ex_data["profile"]["email"] == "alice@example.com"
+        assert len(ex_data["captures"]) == 2
+
+    # 10. Verify strict Multi-Tenant Isolation with User B
+    with TestClient(app) as client_b:
+        user_b = _register_user(client_b, "bob@example.com", "Bob Operator")
+        assert user_b["email"] == "bob@example.com"
+
+        b_chapter = client_b.get(f"/api/journal/chapter/{today}")
+        assert b_chapter.status_code == 200
+        assert b_chapter.json()["captures"] == []
+
+        b_search = client_b.get("/api/analytics/search?q=Maya")
+        assert b_search.status_code == 200
+        assert b_search.json()["matches"] == []
+
+        # Verify GDPR Article 17 right to erasure
+        erased = client_b.delete("/api/auth/account", headers={"X-CSRF-Token": user_b["csrf_token"]})
+        assert erased.status_code == 200
+        assert client_b.get("/api/auth/me").status_code == 401
+
+
+def test_pwa_shell_artistic_assets_and_catalog(isolated_env: Path) -> None:
+    app = create_app()
+    with TestClient(app) as client:
+        for route in [
+            "/",
+            "/manifest.webmanifest",
+            "/sw.js",
+            "/static/css/app.css",
+            "/static/js/app.js",
+            "/static/assets/art/icon.svg",
+            "/static/assets/art/sunlit_botanical.jpg",
+            "/static/assets/art/coastal_horizon.jpg",
+            "/api/studio/catalog",
+        ]:
+            res = client.get(route)
+            assert res.status_code == 200, f"Route failed: {route}"
+        catalog = client.get("/api/studio/catalog").json()
+        assert len(catalog["themes"]["themes"]) >= 4
+        assert len(catalog["default_pillars"]) == 7
+
