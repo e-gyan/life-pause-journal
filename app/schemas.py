@@ -80,6 +80,13 @@ class CaptureCreateRequest(BaseModel):
     pillar_hint: Optional[str] = Field(default=None, max_length=40)
 
 
+class CaptureUpdateRequest(BaseModel):
+    raw_text: str = Field(min_length=1, max_length=8000)
+    domain: Optional[Literal["personal", "business", "both"]] = None
+    visibility: Optional[Literal["private", "business_workspace", "shareable"]] = None
+    pillar_hint: Optional[str] = Field(default=None, max_length=40)
+
+
 class SignalStatusUpdateRequest(BaseModel):
     status: Literal["active", "in_progress", "resolved", "archived"]
 

@@ -6,10 +6,10 @@ from collections import Counter
 from datetime import date, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Capture, DailyChapter, Decision, Entity, LifeSignal, User
+from app.models import Capture, DailyChapter, Decision, Entity, EntityMention, LifeSignal, User
 from app.security import get_vault
 from app.services.defaults import load_default_pillars
 
@@ -20,19 +20,41 @@ def _avg(values: list[float]) -> float | None:
     return round(sum(values) / len(values), 2)
 
 
+def _resolve_bounds(
+    days: int,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> tuple[date, date, int]:
+    resolved_end = end_date or date.today()
+    if start_date is not None:
+        resolved_start = start_date
+    else:
+        resolved_start = resolved_end - timedelta(days=max(1, days) - 1)
+    if resolved_start > resolved_end:
+        resolved_start, resolved_end = resolved_end, resolved_start
+    span_days = (resolved_end - resolved_start).days + 1
+    return resolved_start, resolved_end, span_days
+
+
 async def compute_personal_analytics(
     db: AsyncSession,
     user: User,
     days: int = 30,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> dict[str, Any]:
     """Compute 7-pillar radar, daily metric trends, streaks, correlations, and entity matrix."""
     vault = get_vault()
-    since = date.today() - timedelta(days=max(1, days - 1))
+    since, until, span_days = _resolve_bounds(days, start_date, end_date)
 
     chapters = (
         await db.execute(
             select(DailyChapter)
-            .where(DailyChapter.user_id == user.id, DailyChapter.entry_date >= since)
+            .where(
+                DailyChapter.user_id == user.id,
+                DailyChapter.entry_date >= since,
+                DailyChapter.entry_date <= until,
+            )
             .order_by(DailyChapter.entry_date.asc())
         )
     ).scalars().all()
@@ -40,19 +62,37 @@ async def compute_personal_analytics(
     signals = (
         await db.execute(
             select(LifeSignal)
-            .where(LifeSignal.user_id == user.id, LifeSignal.entry_date >= since)
+            .where(
+                LifeSignal.user_id == user.id,
+                LifeSignal.entry_date >= since,
+                LifeSignal.entry_date <= until,
+            )
             .order_by(LifeSignal.entry_date.desc())
         )
     ).scalars().all()
 
-    entities = (
+    entity_rows = (
         await db.execute(
-            select(Entity)
-            .where(Entity.user_id == user.id)
-            .order_by(Entity.mention_count.desc())
+            select(
+                Entity.id,
+                Entity.name_encrypted,
+                Entity.entity_type,
+                Entity.domain,
+                func.count(EntityMention.id).label("mention_count"),
+                func.avg(EntityMention.energy_impact).label("avg_energy"),
+                func.avg(EntityMention.sentiment).label("avg_sentiment"),
+            )
+            .join(EntityMention, EntityMention.entity_id == Entity.id)
+            .where(
+                EntityMention.user_id == user.id,
+                EntityMention.entry_date >= since,
+                EntityMention.entry_date <= until,
+            )
+            .group_by(Entity.id, Entity.name_encrypted, Entity.entity_type, Entity.domain)
+            .order_by(func.count(EntityMention.id).desc())
             .limit(20)
         )
-    ).scalars().all()
+    ).all()
 
     pillars_meta = user.pillars_config or load_default_pillars()
     pillar_counts: Counter[str] = Counter(s.pillar for s in signals)
@@ -80,7 +120,7 @@ async def compute_personal_analytics(
             }
         )
         if len(signals) >= 5 and cnt == 0:
-            drift_alerts.append(f"{p['name']} has zero logged reflections in the last {days} days.")
+            drift_alerts.append(f"{p['name']} has zero logged reflections between {since.isoformat()} and {until.isoformat()}.")
 
     # Trends series
     trends = []
@@ -169,19 +209,21 @@ async def compute_personal_analytics(
 
     entity_matrix = [
         {
-            "id": e.id,
-            "name": vault.decrypt(e.name_encrypted),
-            "entity_type": e.entity_type,
-            "domain": e.domain,
-            "mention_count": e.mention_count,
-            "avg_energy_impact": round(e.avg_energy_impact, 2),
-            "avg_sentiment": round(e.avg_sentiment, 2),
+            "id": row.id,
+            "name": vault.decrypt(row.name_encrypted),
+            "entity_type": row.entity_type,
+            "domain": row.domain,
+            "mention_count": int(row.mention_count or 0),
+            "avg_energy_impact": round(float(row.avg_energy or 0.0), 2),
+            "avg_sentiment": round(float(row.avg_sentiment or 0.0), 2),
         }
-        for e in entities
+        for row in entity_rows
     ]
 
     return {
-        "window_days": days,
+        "window_days": span_days,
+        "start_date": since.isoformat(),
+        "end_date": until.isoformat(),
         "kpis": kpis,
         "pillar_radar": pillar_radar,
         "drift_alerts": drift_alerts,
@@ -195,10 +237,12 @@ async def compute_business_cockpit(
     db: AsyncSession,
     user: User,
     days: int = 30,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> dict[str, Any]:
     """Build executive business cockpit strictly isolating business and both domain signals."""
     vault = get_vault()
-    since = date.today() - timedelta(days=max(1, days - 1))
+    since, until, span_days = _resolve_bounds(days, start_date, end_date)
 
     biz_signals = (
         await db.execute(
@@ -206,6 +250,7 @@ async def compute_business_cockpit(
             .where(
                 LifeSignal.user_id == user.id,
                 LifeSignal.entry_date >= since,
+                LifeSignal.entry_date <= until,
                 LifeSignal.domain.in_(["business", "both"]),
             )
             .order_by(LifeSignal.business_value_score.desc(), LifeSignal.entry_date.desc())
@@ -215,7 +260,12 @@ async def compute_business_cockpit(
     decisions = (
         await db.execute(
             select(Decision)
-            .where(Decision.user_id == user.id, Decision.domain.in_(["business", "both"]))
+            .where(
+                Decision.user_id == user.id,
+                Decision.domain.in_(["business", "both"]),
+                Decision.entry_date >= since,
+                Decision.entry_date <= until,
+            )
             .order_by(Decision.review_date.asc())
         )
     ).scalars().all()
@@ -269,7 +319,7 @@ async def compute_business_cockpit(
     calibration_pct = round((sum(reviewed_scores) / (len(reviewed_scores) * 5)) * 100) if reviewed_scores else None
 
     # Auto-generated minimalist executive digest (business signals only; zero private leak)
-    digest_lines = [f"Executive Digest ({since.isoformat()} to {today.isoformat()})"]
+    digest_lines = [f"Executive Digest ({since.isoformat()} to {until.isoformat()})"]
     digest_lines.append(
         f"Business Signals: {len(biz_signals)}; Wins: {len(wins)}; Ideas and Market Signals: {len(ideas_and_market)}; Active Blockers: {len(blockers)}."
     )
@@ -281,7 +331,9 @@ async def compute_business_cockpit(
         digest_lines.append("Key Risks to Clear: " + "; ".join(b["title"] for b in blockers[:3]) + ".")
 
     return {
-        "window_days": days,
+        "window_days": span_days,
+        "start_date": since.isoformat(),
+        "end_date": until.isoformat(),
         "summary": {
             "total_business_signals": len(biz_signals),
             "high_value_signals": sum(1 for s in biz_signals if s.business_value_score >= 4),

@@ -1,5 +1,5 @@
 /* Life Pause Journal Service Worker for swift PWA shell loading. */
-const CACHE_NAME = "life-pause-v0.2.0";
+const CACHE_NAME = "life-pause-v0.3.0";
 const SHELL_ASSETS = [
   "/",
   "/static/css/app.css",

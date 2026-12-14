@@ -143,7 +143,19 @@
                 </div>
               </div>
 
-              <textarea id="capture-input" rows="3" placeholder="Write a thought, decision, win, or lesson. Use #tags or @Name to build your year graph."></textarea>
+              <div class="format-toolbar" id="capture-format-bar" role="toolbar" aria-label="Text formatting">
+                <button type="button" class="fmt-btn" data-fmt="bold" title="Bold (Ctrl+B)"><strong>B</strong></button>
+                <button type="button" class="fmt-btn" data-fmt="italic" title="Italic (Ctrl+I)"><em>I</em></button>
+                <button type="button" class="fmt-btn" data-fmt="heading" title="Heading">H</button>
+                <button type="button" class="fmt-btn" data-fmt="number" title="Numbered list">1. List</button>
+                <button type="button" class="fmt-btn" data-fmt="bullet" title="Bullet list">• List</button>
+                <button type="button" class="fmt-btn" data-fmt="check" title="Checklist">☑ Task</button>
+                <button type="button" class="fmt-btn" data-fmt="quote" title="Quote">” Quote</button>
+                <button type="button" class="fmt-btn fmt-preview-toggle" id="btn-toggle-preview" title="Preview formatted text">Preview</button>
+              </div>
+
+              <textarea id="capture-input" rows="4" placeholder="Write a thought, numbered list, decision, or win. Use #tags or @Name to build your year graph."></textarea>
+              <div id="capture-preview" class="capture-preview formatted-body hidden"></div>
 
               <div class="composer-bar">
                 <div class="composer-tools">
@@ -167,8 +179,14 @@
             </article>
 
             <div class="section-row">
-              <h3>Daily Stream</h3>
-              <span id="stream-count" class="muted-label">0 entries</span>
+              <div class="stream-header-left">
+                <h3>Daily Stream</h3>
+                <span id="stream-count" class="muted-label">0 entries</span>
+              </div>
+              <div class="segmented" id="stream-group-toggle">
+                <button type="button" class="seg-btn active" data-group="pillar">By Pillar</button>
+                <button type="button" class="seg-btn" data-group="timeline">Timeline</button>
+              </div>
             </div>
 
             <div id="captures-list" class="stack-md"></div>
@@ -249,13 +267,22 @@
         <div class="section-row">
           <div>
             <h3>Personal Analytics</h3>
-            <p class="muted-label">Live metrics computed from your daily chapters and extracted signals.</p>
+            <p id="analytics-range-label" class="muted-label">Live metrics computed from your daily chapters and extracted signals.</p>
           </div>
-          <div class="segmented" id="analytics-window">
-            <button type="button" class="seg-btn" data-days="7">7d</button>
-            <button type="button" class="seg-btn active" data-days="30">30d</button>
-            <button type="button" class="seg-btn" data-days="90">90d</button>
-            <button type="button" class="seg-btn" data-days="365">Year</button>
+          <div class="analytics-filter-bar">
+            <div class="segmented" id="analytics-window">
+              <button type="button" class="seg-btn" data-days="1">Today</button>
+              <button type="button" class="seg-btn" data-days="3">3d</button>
+              <button type="button" class="seg-btn" data-days="7">7d</button>
+              <button type="button" class="seg-btn active" data-days="30">30d</button>
+              <button type="button" class="seg-btn" data-days="90">90d</button>
+              <button type="button" class="seg-btn" data-days="365">Year</button>
+            </div>
+            <div class="date-range-inputs">
+              <input type="date" id="analytics-start" aria-label="Start date">
+              <span class="muted-label">to</span>
+              <input type="date" id="analytics-end" aria-label="End date">
+            </div>
           </div>
         </div>
 
@@ -305,9 +332,23 @@
         <div class="section-row">
           <div>
             <h3>Business Cockpit</h3>
-            <p class="muted-label">Isolated business and hybrid signals; private reflections remain hidden.</p>
+            <p id="business-range-label" class="muted-label">Isolated business and hybrid signals; private reflections remain hidden.</p>
           </div>
-          <button type="button" id="btn-copy-digest" class="btn btn-primary btn-sm">Copy Digest</button>
+          <div class="analytics-filter-bar">
+            <div class="segmented" id="business-window">
+              <button type="button" class="seg-btn" data-days="1">Today</button>
+              <button type="button" class="seg-btn" data-days="7">7d</button>
+              <button type="button" class="seg-btn active" data-days="30">30d</button>
+              <button type="button" class="seg-btn" data-days="90">90d</button>
+              <button type="button" class="seg-btn" data-days="365">Year</button>
+            </div>
+            <div class="date-range-inputs">
+              <input type="date" id="business-start" aria-label="Business start date">
+              <span class="muted-label">to</span>
+              <input type="date" id="business-end" aria-label="Business end date">
+            </div>
+            <button type="button" id="btn-copy-digest" class="btn btn-primary btn-sm">Copy Digest</button>
+          </div>
         </div>
 
         <div id="business-kpis" class="kpi-strip"></div>
@@ -432,6 +473,18 @@
       <button type="button" class="dock-btn" data-view="business">Business</button>
       <button type="button" class="dock-btn" data-view="studio">Studio</button>
     </nav>
+  </div>
+
+  <!-- Confirmation Dialog Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-card">
+      <h3 id="confirm-modal-title">Remove Entry</h3>
+      <p id="confirm-modal-message" class="muted-label">Remove this entry from your Daily Stream? Linked signals will also be removed.</p>
+      <div class="modal-actions">
+        <button type="button" id="btn-confirm-cancel" class="btn btn-soft btn-sm">Cancel</button>
+        <button type="button" id="btn-confirm-proceed" class="btn btn-danger btn-sm">Remove Entry</button>
+      </div>
+    </div>
   </div>
 
   <script src="/static/js/app.js" defer></script>

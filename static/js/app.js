@@ -8,7 +8,13 @@ const state = {
   activeView: "today",
   activeDate: new Date().toISOString().slice(0, 10),
   activeDomain: "personal",
+  streamGrouping: "pillar",
+  editingCaptureId: null,
+  pendingDeleteId: null,
   analyticsDays: 30,
+  analyticsRangeMode: "preset",
+  analyticsStartDate: null,
+  analyticsEndDate: null,
   chapter: null,
   pendingMediaUrl: null,
   pendingModality: "text",
@@ -27,6 +33,150 @@ function escapeHtml(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function formatInlineMarkdown(escapedLine) {
+  return escapedLine
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/(^|\s)(#[A-Za-z][A-Za-z0-9_-]{1,30})/g, '$1<span class="fmt-tag">$2</span>')
+    .replace(/(^|\s)(@[A-Z][A-Za-z0-9_-]{1,30})/g, '$1<span class="fmt-mention">$2</span>');
+}
+
+function renderFormattedText(raw) {
+  const lines = String(raw || "").split(/\r?\n/);
+  const html = [];
+  let inOl = false;
+  let inUl = false;
+
+  const closeLists = () => {
+    if (inOl) { html.push("</ol>"); inOl = false; }
+    if (inUl) { html.push("</ul>"); inUl = false; }
+  };
+
+  lines.forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      closeLists();
+      return;
+    }
+
+    const numMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
+    const checkMatch = trimmed.match(/^-\s+\[([ xX])\]\s+(.*)$/);
+    const bulletMatch = !checkMatch && trimmed.match(/^[-*]\s+(.*)$/);
+    const headingMatch = trimmed.match(/^#{1,3}\s+(.*)$/);
+    const quoteMatch = trimmed.match(/^>\s+(.*)$/);
+
+    if (numMatch) {
+      if (inUl) { html.push("</ul>"); inUl = false; }
+      if (!inOl) { html.push("<ol>"); inOl = true; }
+      html.push(`<li>${formatInlineMarkdown(escapeHtml(numMatch[2]))}</li>`);
+    } else if (checkMatch) {
+      if (inOl) { html.push("</ol>"); inOl = false; }
+      if (!inUl) { html.push("<ul>"); inUl = true; }
+      const checked = checkMatch[1].toLowerCase() === "x";
+      html.push(`<li class="fmt-check-item"><span class="fmt-check-box">${checked ? "✓" : ""}</span><span>${formatInlineMarkdown(escapeHtml(checkMatch[2]))}</span></li>`);
+    } else if (bulletMatch) {
+      if (inOl) { html.push("</ol>"); inOl = false; }
+      if (!inUl) { html.push("<ul>"); inUl = true; }
+      html.push(`<li>${formatInlineMarkdown(escapeHtml(bulletMatch[1]))}</li>`);
+    } else if (headingMatch) {
+      closeLists();
+      html.push(`<h4>${formatInlineMarkdown(escapeHtml(headingMatch[1]))}</h4>`);
+    } else if (quoteMatch) {
+      closeLists();
+      html.push(`<blockquote>${formatInlineMarkdown(escapeHtml(quoteMatch[1]))}</blockquote>`);
+    } else {
+      closeLists();
+      html.push(`<p>${formatInlineMarkdown(escapeHtml(trimmed))}</p>`);
+    }
+  });
+
+  closeLists();
+  return html.join("") || '<p class="muted-label">Empty entry.</p>';
+}
+
+function applyFormat(textarea, action) {
+  if (!textarea) return;
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const text = textarea.value;
+  const selected = text.slice(start, end);
+
+  const insertWrapped = (before, after, placeholder) => {
+    const content = selected || placeholder;
+    const replacement = `${before}${content}${after}`;
+    textarea.setRangeText(replacement, start, end, "select");
+    textarea.focus();
+  };
+
+  const prefixLines = (prefixFn) => {
+    const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const lineEndIdx = text.indexOf("\n", end);
+    const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
+    const block = text.slice(lineStart, lineEnd);
+    const lines = block.split("\n");
+    const updated = lines.map((line, i) => prefixFn(line, i)).join("\n");
+    textarea.setRangeText(updated, lineStart, lineEnd, "end");
+    textarea.focus();
+  };
+
+  if (action === "bold") insertWrapped("**", "**", "bold text");
+  else if (action === "italic") insertWrapped("*", "*", "italic text");
+  else if (action === "heading") prefixLines((l) => (l.startsWith("### ") ? l : `### ${l || "Heading"}`));
+  else if (action === "number") prefixLines((l, i) => `${i + 1}. ${l.replace(/^\d+\.\s+/, "")}`);
+  else if (action === "bullet") prefixLines((l) => `- ${l.replace(/^[-*]\s+/, "")}`);
+  else if (action === "check") prefixLines((l) => `- [ ] ${l.replace(/^-\s+\[[ xX]\]\s+/, "")}`);
+  else if (action === "quote") prefixLines((l) => `> ${l.replace(/^>\s+/, "")}`);
+  textarea.dispatchEvent(new Event("input"));
+}
+
+function handleFormattedKeydown(ev) {
+  const ta = ev.target;
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "b") {
+    ev.preventDefault();
+    applyFormat(ta, "bold");
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "i") {
+    ev.preventDefault();
+    applyFormat(ta, "italic");
+    return;
+  }
+  if (ev.key !== "Enter" || ev.shiftKey) return;
+
+  const pos = ta.selectionStart;
+  if (pos !== ta.selectionEnd) return;
+  const lineStart = ta.value.lastIndexOf("\n", Math.max(0, pos - 1)) + 1;
+  const currentLine = ta.value.slice(lineStart, pos);
+
+  const numMatch = currentLine.match(/^(\d+)\.\s+(.*)$/);
+  const checkMatch = currentLine.match(/^-\s+\[[ xX]\]\s+(.*)$/);
+  const bulletMatch = !checkMatch && currentLine.match(/^-\s+(.*)$/);
+
+  if (numMatch) {
+    ev.preventDefault();
+    if (!numMatch[2].trim()) {
+      ta.setRangeText("", lineStart, pos, "end");
+    } else {
+      const nextNum = parseInt(numMatch[1], 10) + 1;
+      ta.setRangeText(`\n${nextNum}. `, pos, pos, "end");
+    }
+  } else if (checkMatch) {
+    ev.preventDefault();
+    if (!checkMatch[1].trim()) {
+      ta.setRangeText("", lineStart, pos, "end");
+    } else {
+      ta.setRangeText("\n- [ ] ", pos, pos, "end");
+    }
+  } else if (bulletMatch) {
+    ev.preventDefault();
+    if (!bulletMatch[1].trim()) {
+      ta.setRangeText("", lineStart, pos, "end");
+    } else {
+      ta.setRangeText("\n- ", pos, pos, "end");
+    }
+  }
 }
 
 function toast(message) {
@@ -148,6 +298,7 @@ function switchView(viewName) {
   document.querySelectorAll(".nav-pill, .dock-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
   });
+  if (viewName === "today" && state.chapter) renderCaptures(state.chapter.captures || []);
   if (viewName === "analytics") loadPersonalAnalytics();
   if (viewName === "business") loadBusinessCockpit();
   if (viewName === "studio") renderDesignStudio();
@@ -215,6 +366,95 @@ function renderOutcomes(outcomes) {
     .join("");
 }
 
+function getCapturePrimaryPillar(cap) {
+  if (cap.signals && cap.signals.length > 0 && cap.signals[0].pillar) {
+    return cap.signals[0].pillar;
+  }
+  return cap.domain === "business" ? "work_business" : "mind";
+}
+
+function renderSingleCaptureCard(cap) {
+  const timeStr = new Date(cap.captured_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const primaryPillarId = getCapturePrimaryPillar(cap);
+  const primaryPillar = getPillarMeta(primaryPillarId);
+  const cardColor = primaryPillar.color || "#D95D39";
+
+  if (state.editingCaptureId === cap.id) {
+    const pillars = (state.user && state.user.pillars_config) || [];
+    const pillarOpts = pillars
+      .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === primaryPillarId ? "selected" : ""}>${escapeHtml(p.name)}</option>`)
+      .join("");
+    const rawVal = cap.raw_text || cap.transcript || "";
+    return `
+      <article class="capture-item" style="--card-pillar:${escapeHtml(cardColor)}" data-edit-card="${escapeHtml(cap.id)}">
+        <div class="capture-edit-box">
+          <div class="format-toolbar" data-edit-toolbar="${escapeHtml(cap.id)}">
+            <button type="button" class="fmt-btn" data-edit-fmt="bold"><strong>B</strong></button>
+            <button type="button" class="fmt-btn" data-edit-fmt="italic"><em>I</em></button>
+            <button type="button" class="fmt-btn" data-edit-fmt="heading">H</button>
+            <button type="button" class="fmt-btn" data-edit-fmt="number">1. List</button>
+            <button type="button" class="fmt-btn" data-edit-fmt="bullet">• List</button>
+            <button type="button" class="fmt-btn" data-edit-fmt="check">☑ Task</button>
+            <button type="button" class="fmt-btn" data-edit-fmt="quote">” Quote</button>
+          </div>
+          <textarea class="edit-capture-textarea" rows="4">${escapeHtml(rawVal)}</textarea>
+          <div class="capture-edit-controls">
+            <div class="composer-tools">
+              <select class="edit-capture-pillar">${pillarOpts}</select>
+              <select class="edit-capture-domain">
+                <option value="personal" ${cap.domain === "personal" ? "selected" : ""}>Personal</option>
+                <option value="business" ${cap.domain === "business" ? "selected" : ""}>Business</option>
+                <option value="both" ${cap.domain === "both" ? "selected" : ""}>Both</option>
+              </select>
+              <select class="edit-capture-visibility">
+                <option value="private" ${cap.visibility === "private" ? "selected" : ""}>Private</option>
+                <option value="business_workspace" ${cap.visibility === "business_workspace" ? "selected" : ""}>Business View</option>
+                <option value="shareable" ${cap.visibility === "shareable" ? "selected" : ""}>Shareable</option>
+              </select>
+            </div>
+            <div class="btn-group">
+              <button type="button" class="btn btn-soft btn-sm" data-cancel-edit="${escapeHtml(cap.id)}">Cancel</button>
+              <button type="button" class="btn btn-primary btn-sm" data-save-edit="${escapeHtml(cap.id)}">Save Changes</button>
+            </div>
+          </div>
+        </div>
+      </article>`;
+  }
+
+  const chips = (cap.signals || [])
+    .map((s) => {
+      const p = getPillarMeta(s.pillar);
+      return `<span class="signal-chip" style="border-color:${escapeHtml(p.color)}">${escapeHtml(p.short)}: ${escapeHtml(s.signal_type)}</span>`;
+    })
+    .join("");
+
+  let mediaHtml = "";
+  if (cap.media_url) {
+    if (cap.modality === "voice") {
+      mediaHtml = `<audio controls src="${escapeHtml(cap.media_url)}"></audio>`;
+    } else {
+      mediaHtml = `<img class="capture-photo" src="${escapeHtml(cap.media_url)}" alt="Journal memory">`;
+    }
+  }
+
+  return `
+    <article class="capture-item" style="--card-pillar:${escapeHtml(cardColor)}" data-domain="${escapeHtml(cap.domain)}">
+      <div class="capture-head">
+        <div class="btn-group">
+          <span class="capture-pillar-pill">${escapeHtml(primaryPillar.name)}</span>
+          <span>${escapeHtml(timeStr)} ; ${escapeHtml(cap.modality)} ; ${escapeHtml(cap.domain)}</span>
+        </div>
+        <div class="capture-actions">
+          <button type="button" class="btn btn-soft btn-sm" data-edit-capture="${escapeHtml(cap.id)}">Edit</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-del-capture="${escapeHtml(cap.id)}">Remove</button>
+        </div>
+      </div>
+      <div class="capture-body formatted-body">${renderFormattedText(cap.raw_text || cap.transcript || "")}</div>
+      ${mediaHtml}
+      <div class="chip-row">${chips}</div>
+    </article>`;
+}
+
 function renderCaptures(captures) {
   $("stream-count").textContent = `${captures.length} ${captures.length === 1 ? "entry" : "entries"}`;
   const list = $("captures-list");
@@ -226,35 +466,37 @@ function renderCaptures(captures) {
     return;
   }
 
-  list.innerHTML = captures
-    .map((cap) => {
-      const timeStr = new Date(cap.captured_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      const chips = (cap.signals || [])
-        .map((s) => {
-          const p = getPillarMeta(s.pillar);
-          return `<span class="signal-chip" style="border-color:${escapeHtml(p.color)}">${escapeHtml(p.short)}: ${escapeHtml(s.signal_type)}</span>`;
-        })
-        .join("");
+  if (state.streamGrouping === "timeline") {
+    list.innerHTML = captures.map(renderSingleCaptureCard).join("");
+    return;
+  }
 
-      let mediaHtml = "";
-      if (cap.media_url) {
-        if (cap.modality === "voice") {
-          mediaHtml = `<audio controls src="${escapeHtml(cap.media_url)}"></audio>`;
-        } else {
-          mediaHtml = `<img class="capture-photo" src="${escapeHtml(cap.media_url)}" alt="Journal memory">`;
-        }
-      }
+  const groups = new Map();
+  captures.forEach((cap) => {
+    const pid = getCapturePrimaryPillar(cap);
+    if (!groups.has(pid)) groups.set(pid, []);
+    groups.get(pid).push(cap);
+  });
 
+  const orderedIds = ((state.user && state.user.pillars_config) || []).map((p) => p.id);
+  const sortedKeys = Array.from(groups.keys()).sort((a, b) => {
+    const ia = orderedIds.indexOf(a);
+    const ib = orderedIds.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+
+  list.innerHTML = sortedKeys
+    .map((pid) => {
+      const pMeta = getPillarMeta(pid);
+      const items = groups.get(pid);
       return `
-      <article class="capture-item" data-domain="${escapeHtml(cap.domain)}">
-        <div class="capture-head">
-          <span>${escapeHtml(timeStr)} ; ${escapeHtml(cap.modality)} ; ${escapeHtml(cap.domain)} ; ${escapeHtml(cap.visibility)}</span>
-          <button type="button" class="btn btn-ghost btn-sm" data-del-capture="${escapeHtml(cap.id)}">Remove</button>
-        </div>
-        <div class="capture-body">${escapeHtml(cap.raw_text || cap.transcript || "")}</div>
-        ${mediaHtml}
-        <div class="chip-row">${chips}</div>
-      </article>`;
+        <section class="pillar-group" style="--group-pillar:${escapeHtml(pMeta.color || "#D95D39")}">
+          <div class="pillar-group-header">
+            <span class="pillar-group-title"><span class="pillar-dot"></span>${escapeHtml(pMeta.name)}</span>
+            <span class="muted-label">${items.length} ${items.length === 1 ? "entry" : "entries"}</span>
+          </div>
+          <div class="stack-sm">${items.map(renderSingleCaptureCard).join("")}</div>
+        </section>`;
     })
     .join("");
 }
@@ -304,6 +546,10 @@ async function saveCapture() {
   try {
     await api("/api/journal/captures", { method: "POST", body: JSON.stringify(payload) });
     $("capture-input").value = "";
+    $("capture-preview").classList.add("hidden");
+    $("capture-input").classList.remove("hidden");
+    $("btn-toggle-preview").classList.remove("active");
+    $("btn-toggle-preview").textContent = "Preview";
     clearPendingMedia();
     toast("Entry saved and analyzed.");
     await loadChapter();
@@ -391,9 +637,39 @@ async function toggleVoiceCapture() {
 }
 
 /* Personal Analytics Rendering */
+function buildAnalyticsQuery() {
+  if (state.analyticsRangeMode === "custom" && state.analyticsStartDate && state.analyticsEndDate) {
+    return `start_date=${encodeURIComponent(state.analyticsStartDate)}&end_date=${encodeURIComponent(state.analyticsEndDate)}`;
+  }
+  return `days=${state.analyticsDays}`;
+}
+
+function syncFilterInputs(startDate, endDate) {
+  if ($("analytics-start")) $("analytics-start").value = startDate;
+  if ($("analytics-end")) $("analytics-end").value = endDate;
+  if ($("business-start")) $("business-start").value = startDate;
+  if ($("business-end")) $("business-end").value = endDate;
+
+  const fmt = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const label = startDate === endDate ? `Showing ${fmt(startDate)}` : `Showing ${fmt(startDate)} to ${fmt(endDate)}`;
+  if ($("analytics-range-label")) $("analytics-range-label").textContent = label;
+  if ($("business-range-label")) $("business-range-label").textContent = `${label} ; private reflections remain hidden.`;
+}
+
+function highlightActiveWindowButtons() {
+  document.querySelectorAll("#analytics-window .seg-btn, #business-window .seg-btn").forEach((b) => {
+    const match = state.analyticsRangeMode === "preset" && parseInt(b.dataset.days, 10) === state.analyticsDays;
+    b.classList.toggle("active", match);
+  });
+}
+
 async function loadPersonalAnalytics() {
   try {
-    const data = await api(`/api/analytics/personal?days=${state.analyticsDays}`);
+    const data = await api(`/api/analytics/personal?${buildAnalyticsQuery()}`);
+    if (data.start_date && data.end_date) {
+      syncFilterInputs(data.start_date, data.end_date);
+    }
+    highlightActiveWindowButtons();
     $("hero-streak-badge").textContent = `${data.kpis.current_streak}-day streak`;
     renderAnalyticsKpis(data.kpis);
     renderRadarSvg(data.pillar_radar);
@@ -482,18 +758,19 @@ function renderDriftAlerts(alerts) {
 
 function renderTrendsSvg(trends) {
   if (!trends.length) {
-    $("trends-chart").innerHTML = '<p class="muted-label">Save Daily Pulse sliders to plot your rhythm.</p>';
+    $("trends-chart").innerHTML = '<p class="muted-label">No Daily Pulse entries logged in this date range.</p>';
     return;
   }
-  const slice = trends.slice(-14);
+  const slice = trends.slice(-21);
   const width = 420;
   const height = 160;
   const pad = 20;
-  const barW = Math.max(10, Math.floor((width - pad * 2) / slice.length) - 6);
+  const slotW = Math.floor((width - pad * 2) / Math.max(slice.length, 1));
+  const barW = Math.max(10, Math.min(34, slotW - 6));
 
   const bars = slice
     .map((row, idx) => {
-      const x = pad + idx * (barW + 6);
+      const x = pad + idx * slotW + Math.floor((slotW - barW) / 2);
       const energyH = ((row.energy_am || 0) / 5) * (height - 46);
       const focusH = ((row.focus_pm || 0) / 5) * (height - 46);
       const label = row.date.slice(5);
@@ -543,7 +820,11 @@ function renderEntityMatrix(entities) {
 /* Business Cockpit */
 async function loadBusinessCockpit() {
   try {
-    const data = await api(`/api/analytics/business?days=${state.analyticsDays}`);
+    const data = await api(`/api/analytics/business?${buildAnalyticsQuery()}`);
+    if (data.start_date && data.end_date) {
+      syncFilterInputs(data.start_date, data.end_date);
+    }
+    highlightActiveWindowButtons();
     const s = data.summary;
     const kpis = [
       ["Business Signals", s.total_business_signals],
@@ -798,6 +1079,48 @@ function bindEvents() {
   $("btn-save-capture").onclick = saveCapture;
   $("btn-voice").onclick = toggleVoiceCapture;
 
+  /* Quick Capture Formatting Toolbar and Preview */
+  $("capture-format-bar").onclick = (ev) => {
+    const fmtBtn = ev.target.closest("[data-fmt]");
+    if (fmtBtn) {
+      applyFormat($("capture-input"), fmtBtn.dataset.fmt);
+    }
+  };
+
+  $("capture-input").addEventListener("keydown", handleFormattedKeydown);
+  $("capture-input").addEventListener("input", () => {
+    if (!$("capture-preview").classList.contains("hidden")) {
+      $("capture-preview").innerHTML = renderFormattedText($("capture-input").value);
+    }
+  });
+
+  $("btn-toggle-preview").onclick = () => {
+    const preview = $("capture-preview");
+    const input = $("capture-input");
+    const showPreview = preview.classList.contains("hidden");
+    if (showPreview) {
+      preview.innerHTML = renderFormattedText(input.value);
+      preview.classList.remove("hidden");
+      input.classList.add("hidden");
+      $("btn-toggle-preview").classList.add("active");
+      $("btn-toggle-preview").textContent = "Write";
+    } else {
+      preview.classList.add("hidden");
+      input.classList.remove("hidden");
+      $("btn-toggle-preview").classList.remove("active");
+      $("btn-toggle-preview").textContent = "Preview";
+      input.focus();
+    }
+  };
+
+  document.querySelectorAll("#stream-group-toggle .seg-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.streamGrouping = btn.dataset.group;
+      document.querySelectorAll("#stream-group-toggle .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderCaptures((state.chapter && state.chapter.captures) || []);
+    };
+  });
+
   $("capture-photo-input").onchange = async (ev) => {
     const file = ev.target.files[0];
     if (!file) return;
@@ -857,8 +1180,24 @@ function bindEvents() {
     }
   };
 
-  $("captures-list").onclick = async (ev) => {
-    const id = ev.target.dataset.delCapture;
+  const closeConfirmModal = () => {
+    state.pendingDeleteId = null;
+    $("confirm-modal").classList.add("hidden");
+  };
+
+  $("btn-confirm-cancel").onclick = closeConfirmModal;
+  $("confirm-modal").onclick = (ev) => {
+    if (ev.target === $("confirm-modal")) closeConfirmModal();
+  };
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !$("confirm-modal").classList.contains("hidden")) {
+      closeConfirmModal();
+    }
+  });
+
+  $("btn-confirm-proceed").onclick = async () => {
+    const id = state.pendingDeleteId;
+    closeConfirmModal();
     if (!id) return;
     try {
       await api(`/api/journal/captures/${id}`, { method: "DELETE" });
@@ -869,13 +1208,108 @@ function bindEvents() {
     }
   };
 
-  document.querySelectorAll("#analytics-window .seg-btn").forEach((btn) => {
+  $("captures-list").addEventListener("keydown", (ev) => {
+    if (ev.target.classList.contains("edit-capture-textarea")) {
+      handleFormattedKeydown(ev);
+    }
+  });
+
+  $("captures-list").onclick = async (ev) => {
+    const delId = ev.target.dataset.delCapture;
+    if (delId) {
+      state.pendingDeleteId = delId;
+      $("confirm-modal").classList.remove("hidden");
+      return;
+    }
+
+    const editId = ev.target.dataset.editCapture;
+    if (editId) {
+      state.editingCaptureId = editId;
+      renderCaptures((state.chapter && state.chapter.captures) || []);
+      return;
+    }
+
+    const cancelId = ev.target.dataset.cancelEdit;
+    if (cancelId) {
+      state.editingCaptureId = null;
+      renderCaptures((state.chapter && state.chapter.captures) || []);
+      return;
+    }
+
+    const fmtBtn = ev.target.closest("[data-edit-fmt]");
+    if (fmtBtn) {
+      const card = fmtBtn.closest("[data-edit-card]");
+      const ta = card && card.querySelector(".edit-capture-textarea");
+      applyFormat(ta, fmtBtn.dataset.editFmt);
+      return;
+    }
+
+    const saveId = ev.target.dataset.saveEdit;
+    if (saveId) {
+      const card = ev.target.closest("[data-edit-card]");
+      if (!card) return;
+      const rawText = card.querySelector(".edit-capture-textarea").value.trim();
+      if (!rawText) {
+        toast("Entry text cannot be empty.");
+        return;
+      }
+      const pillarHint = card.querySelector(".edit-capture-pillar").value;
+      const domain = card.querySelector(".edit-capture-domain").value;
+      const visibility = card.querySelector(".edit-capture-visibility").value;
+      try {
+        await api(`/api/journal/captures/${saveId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            raw_text: rawText,
+            pillar_hint: pillarHint || null,
+            domain,
+            visibility,
+          }),
+        });
+        state.editingCaptureId = null;
+        toast("Entry updated.");
+        await loadChapter();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+  };
+
+  const refreshActiveAnalyticsView = () => {
+    if (state.activeView === "business") loadBusinessCockpit();
+    else loadPersonalAnalytics();
+  };
+
+  document.querySelectorAll("#analytics-window .seg-btn, #business-window .seg-btn").forEach((btn) => {
     btn.onclick = () => {
+      state.analyticsRangeMode = "preset";
       state.analyticsDays = parseInt(btn.dataset.days, 10);
-      document.querySelectorAll("#analytics-window .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      loadPersonalAnalytics();
+      state.analyticsStartDate = null;
+      state.analyticsEndDate = null;
+      highlightActiveWindowButtons();
+      refreshActiveAnalyticsView();
     };
   });
+
+  const applyCustomDateRange = (startEl, endEl) => {
+    const s = startEl.value;
+    const e = endEl.value;
+    if (!s || !e) return;
+    if (s > e) {
+      toast("Start date must be on or before end date.");
+      return;
+    }
+    state.analyticsRangeMode = "custom";
+    state.analyticsStartDate = s;
+    state.analyticsEndDate = e;
+    highlightActiveWindowButtons();
+    refreshActiveAnalyticsView();
+  };
+
+  $("analytics-start").onchange = () => applyCustomDateRange($("analytics-start"), $("analytics-end"));
+  $("analytics-end").onchange = () => applyCustomDateRange($("analytics-start"), $("analytics-end"));
+  $("business-start").onchange = () => applyCustomDateRange($("business-start"), $("business-end"));
+  $("business-end").onchange = () => applyCustomDateRange($("business-start"), $("business-end"));
 
   $("btn-year-search").onclick = async () => {
     const q = $("year-search-input").value.trim();

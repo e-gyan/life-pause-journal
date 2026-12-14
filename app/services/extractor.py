@@ -152,6 +152,8 @@ def _score_sentiment(text: str) -> tuple[float, int]:
 
 
 def _classify_pillar(sentence: str, default_domain: str, pillar_hint: Optional[str]) -> str:
+    if pillar_hint and pillar_hint.strip():
+        return pillar_hint.strip()
     low = sentence.lower()
     scores: dict[str, int] = {}
     for pillar, keywords in PILLAR_KEYWORDS.items():
@@ -160,8 +162,6 @@ def _classify_pillar(sentence: str, default_domain: str, pillar_hint: Optional[s
             scores[pillar] = score
     if scores:
         return max(scores.items(), key=lambda item: item[1])[0]
-    if pillar_hint and pillar_hint in PILLAR_KEYWORDS:
-        return pillar_hint
     return "work_business" if default_domain == "business" else "mind"
 
 

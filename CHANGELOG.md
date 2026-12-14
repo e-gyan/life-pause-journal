@@ -4,6 +4,18 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.3.0] - 2026-12-14
+
+### Added
+- Quick Capture formatting toolbar supporting bold, italic, headings, numbered lists, bullet lists, checklists, quotes, keyboard shortcuts, automatic list continuation on Enter, and live formatted preview.
+- Inline editing for Daily Stream entries via `PATCH /api/journal/captures/{capture_id}` with encrypted persistence and refreshed signal extraction.
+- Pillar-grouped Daily Stream layout (with Timeline toggle) applying each pillar's live custom color to group headers and entry cards.
+- Confirmation modal before deleting any Daily Stream entry.
+- Full date-range filtering (`days=1..365`, `start_date`, `end_date`) across Personal Analytics, Business Cockpit, entity mentions, and decisions with live date-picker controls.
+
+### Fixed
+- Explicit user `pillar_hint` selection now takes priority over keyword fallback during extraction.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

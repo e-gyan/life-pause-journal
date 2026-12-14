@@ -264,3 +264,85 @@ def test_demo_seed_idempotent_and_blocked_in_production(isolated_env: Path, monk
     with TestClient(create_app()) as prod_client:
         assert prod_client.get("/api/auth/demo-status").json() == {"enabled": False}
 
+
+def test_capture_editing_pillar_override_and_analytics_date_filters(isolated_env: Path, monkeypatch) -> None:
+    from datetime import timedelta
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("ENABLE_DEMO_SEED", "true")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    today = date.today()
+    app = create_app()
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/login",
+            json={"email": "demo@lifepause.app", "password": "LifePause2027!"},
+        )
+        assert login.status_code == 200
+        csrf = login.json()["csrf_token"]
+        headers = {"X-CSRF-Token": csrf}
+
+        # 1. Create formatted capture with numbered list and edit its pillar and text
+        created = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": today.isoformat(),
+                "raw_text": "1. Draft memo\n2. Review numbers",
+                "domain": "business",
+                "pillar_hint": "work_business",
+            },
+        )
+        assert created.status_code == 201
+        cap_id = created.json()["id"]
+        assert created.json()["signals"][0]["pillar"] == "work_business"
+
+        updated = client.patch(
+            f"/api/journal/captures/{cap_id}",
+            headers=headers,
+            json={
+                "raw_text": "1. Morning stretch\n2. Evening walk",
+                "domain": "personal",
+                "visibility": "private",
+                "pillar_hint": "body",
+            },
+        )
+        assert updated.status_code == 200
+        up_data = updated.json()
+        assert "1. Morning stretch" in up_data["raw_text"]
+        assert up_data["domain"] == "personal"
+        assert up_data["signals"][0]["pillar"] == "body"
+
+        # 2. Verify analytics date presets return distinct, strictly scoped windows
+        one_day = client.get("/api/analytics/personal?days=1").json()
+        three_days = client.get("/api/analytics/personal?days=3").json()
+        seven_days = client.get("/api/analytics/personal?days=7").json()
+
+        assert one_day["kpis"]["days_logged"] == 1
+        assert three_days["kpis"]["days_logged"] == 3
+        assert seven_days["kpis"]["days_logged"] == 7
+        assert one_day["start_date"] == today.isoformat()
+        assert one_day["end_date"] == today.isoformat()
+
+        # 3. Verify custom start_date and end_date range filtering on personal and business endpoints
+        s_date = (today - timedelta(days=4)).isoformat()
+        e_date = (today - timedelta(days=2)).isoformat()
+        custom_p = client.get(f"/api/analytics/personal?start_date={s_date}&end_date={e_date}").json()
+        assert custom_p["start_date"] == s_date
+        assert custom_p["end_date"] == e_date
+        assert custom_p["kpis"]["days_logged"] == 3
+        assert all(s_date <= row["date"] <= e_date for row in custom_p["trends"])
+
+        custom_b = client.get(f"/api/analytics/business?start_date={s_date}&end_date={e_date}").json()
+        assert custom_b["start_date"] == s_date
+        assert custom_b["end_date"] == e_date
+        assert custom_b["summary"]["total_business_signals"] >= 1
+
+        # 4. Verify inverted custom date range returns 400
+        bad = client.get(f"/api/analytics/personal?start_date={e_date}&end_date={s_date}")
+        assert bad.status_code == 400
+

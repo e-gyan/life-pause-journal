@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -19,6 +19,7 @@ from app.routers.deps import get_current_user
 from app.schemas import (
     CaptureCreateRequest,
     CaptureOut,
+    CaptureUpdateRequest,
     ChapterCheckinRequest,
     DailyChapterOut,
     DecisionCreateRequest,
@@ -319,6 +320,81 @@ async def create_capture(
 
     await db.commit()
     return _serialize_capture(capture, signals_override=created_signals)
+
+
+@router.patch("/captures/{capture_id}", response_model=CaptureOut)
+async def update_capture(
+    capture_id: str,
+    payload: CaptureUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CaptureOut:
+    """Update an existing Daily Stream entry and refresh its extracted signals."""
+    vault = get_vault()
+    res = await db.execute(
+        select(Capture).where(Capture.id == capture_id, Capture.user_id == user.id)
+    )
+    capture = res.scalar_one_or_none()
+    if capture is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found.")
+
+    cleaned_text = payload.raw_text.strip()
+    if payload.domain is not None:
+        capture.domain = payload.domain
+    if payload.visibility is not None:
+        capture.visibility = payload.visibility
+
+    extracted = await extract_intelligence(
+        cleaned_text,
+        requested_domain=capture.domain,
+        pillar_hint=payload.pillar_hint,
+    )
+
+    capture.raw_text_encrypted = vault.encrypt(cleaned_text)
+    if capture.modality == "voice":
+        capture.transcript_encrypted = vault.encrypt(cleaned_text)
+    capture.sentiment_score = extracted.overall_sentiment
+
+    await db.execute(
+        delete(LifeSignal).where(LifeSignal.capture_id == capture.id, LifeSignal.user_id == user.id)
+    )
+
+    refreshed_signals: list[LifeSignal] = []
+    for sig in extracted.signals:
+        row = LifeSignal(
+            user_id=user.id,
+            capture_id=capture.id,
+            entry_date=capture.entry_date,
+            pillar=sig.pillar,
+            domain=sig.domain,
+            signal_type=sig.signal_type,
+            title_encrypted=vault.encrypt(sig.title) or "",
+            detail_encrypted=vault.encrypt(sig.detail),
+            sentiment=sig.sentiment,
+            energy_impact=sig.energy_impact,
+            business_value_score=sig.business_value_score,
+            tags=sig.tags,
+        )
+        db.add(row)
+        refreshed_signals.append(row)
+
+    chapter_res = await db.execute(
+        select(DailyChapter).where(DailyChapter.id == capture.chapter_id, DailyChapter.user_id == user.id)
+    )
+    chapter = chapter_res.scalar_one_or_none()
+    if chapter is not None:
+        sent_res = await db.execute(
+            select(Capture.sentiment_score).where(
+                Capture.chapter_id == chapter.id, Capture.sentiment_score.is_not(None)
+            )
+        )
+        scores = [s for s in sent_res.scalars().all() if s is not None]
+        if scores:
+            chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
+        chapter.dominant_pillar = extracted.dominant_pillar
+
+    await db.commit()
+    return _serialize_capture(capture, signals_override=refreshed_signals)
 
 
 @router.delete("/captures/{capture_id}")
