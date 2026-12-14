@@ -50,6 +50,15 @@ class Settings(BaseSettings):
     upload_dir: Path = ROOT_DIR / "data" / "uploads"
     max_upload_mb: int = 15
 
+    # Demo Setup (strictly disabled when APP_ENV=production)
+    enable_demo_seed: bool = True
+    demo_email: str = "demo@lifepause.app"
+    demo_password: str = "LifePause2027!"
+    demo_full_name: str = "Avery Morgan"
+
+    def is_demo_allowed(self) -> bool:
+        return self.enable_demo_seed and self.app_env.lower() not in {"production", "testing"}
+
     def ensure_directories(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.upload_dir.mkdir(parents=True, exist_ok=True)

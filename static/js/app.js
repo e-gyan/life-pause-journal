@@ -4,6 +4,7 @@ const state = {
   user: null,
   csrfToken: "",
   catalog: null,
+  demoInfo: null,
   activeView: "today",
   activeDate: new Date().toISOString().slice(0, 10),
   activeDomain: "personal",
@@ -677,6 +678,15 @@ async function bootApp() {
   } catch (_) {}
 
   try {
+    const demo = await api("/api/auth/demo-status");
+    if (demo && demo.enabled) {
+      state.demoInfo = demo;
+      $("demo-creds-text").textContent = `Email: ${demo.email} ; Password: ${demo.password}`;
+      $("demo-access-box").classList.remove("hidden");
+    }
+  } catch (_) {}
+
+  try {
     const profile = await api("/api/auth/me");
     onAuthenticated(profile);
   } catch (_) {
@@ -729,6 +739,26 @@ function bindEvents() {
             password: $("auth-password").value,
           };
       const profile = await api(endpoint, { method: "POST", body: JSON.stringify(body) });
+      onAuthenticated(profile);
+    } catch (err) {
+      $("auth-error").textContent = err.message;
+      $("auth-error").classList.remove("hidden");
+    }
+  };
+
+  $("btn-demo-login").onclick = async () => {
+    if (!state.demoInfo) return;
+    $("auth-error").classList.add("hidden");
+    $("auth-email").value = state.demoInfo.email;
+    $("auth-password").value = state.demoInfo.password;
+    try {
+      const profile = await api("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({
+          email: state.demoInfo.email,
+          password: state.demoInfo.password,
+        }),
+      });
       onAuthenticated(profile);
     } catch (err) {
       $("auth-error").textContent = err.message;

@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.1.0`  
+**Version:** `0.2.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -65,6 +65,7 @@ Async SQLAlchemy Storage (SQLite WAL default; PostgreSQL production ready)
 | `app/services/extractor.py` | Sub-5ms local signal, entity, and decision extraction with optional Gemini API plug-in. |
 | `app/services/analytics.py` | Computes 7-pillar balance, drift alerts, trends, correlations, business cockpit, executive digest, and Ask My Year search. |
 | `app/services/compliance.py` | Redacted audit trail, GDPR Article 20 portable JSON export, and GDPR Article 17 account erasure. |
+| `app/services/demo_seed.py` | Production-safe, idempotent demo account and 7-day sample dataset seeder (`development` only). |
 | `config/themes.json` | File-backed artistic palettes, canvas patterns, textures, and banner artwork presets. |
 | `config/pillars.json` | File-backed default 7 life pillars with colors, labels, and target weights. |
 | `templates/index.html` | Semantic responsive Web and Mobile PWA shell. |
@@ -113,6 +114,13 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 Open `http://127.0.0.1:8000` on desktop or install as a PWA on mobile.
 
+### Demo Credentials (Development Only)
+When `APP_ENV=development` and `ENABLE_DEMO_SEED=true`, startup automatically creates an idempotent demo workspace preloaded with 7 days of personal life entries, business signals, correlations, and calibrated decisions:
+- **Email:** `demo@lifepause.app`
+- **Password:** `LifePause2027!`
+- **Manual Seed Command:** `python -m app.services.demo_seed`
+- **Production Safety:** Demo seeding and `GET /api/auth/demo-status` are automatically disabled whenever `APP_ENV=production`.
+
 ### Production Configuration Flexibility
 - **Database Scale:** Set `DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/life_pause_journal` and install `pip install ".[postgres]"`.
 - **Optional AI Enrichment:** Set `AI_PROVIDER=gemini` and `GEMINI_API_KEY=<key>` and install `pip install ".[ai]"`. If omitted, the local NLP engine runs swiftly offline.
@@ -133,7 +141,7 @@ Users can tailor the visual experience without editing source code:
 | Domain | Endpoints |
 | :--- | :--- |
 | **Health** | `GET /api/health` |
-| **Auth and Compliance** | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/profile`, `GET /api/auth/export`, `DELETE /api/auth/account` |
+| **Auth and Compliance** | `GET /api/auth/demo-status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/profile`, `GET /api/auth/export`, `DELETE /api/auth/account` |
 | **Design Studio** | `GET /api/studio/catalog`, `PATCH /api/studio/preferences`, `POST /api/studio/banner-upload` |
 | **Daily Journal** | `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `PUT /api/journal/chapter`, `POST /api/journal/captures`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
 | **Analytics** | `GET /api/analytics/personal`, `GET /api/analytics/business`, `GET /api/analytics/search` |

@@ -45,6 +45,20 @@ def _profile_out(user: User, csrf_token: str | None = None) -> UserProfileRespon
     )
 
 
+@router.get("/demo-status")
+async def demo_status() -> dict:
+    """Expose demo credentials only outside production when demo seeding is enabled."""
+    settings = get_settings()
+    if not settings.is_demo_allowed():
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "email": settings.demo_email,
+        "password": settings.demo_password,
+        "full_name": settings.demo_full_name,
+    }
+
+
 @router.post("/register", response_model=UserProfileResponse, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: RegisterRequest,

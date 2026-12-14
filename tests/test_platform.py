@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app import __version__
 from app.main import create_app
 
 
@@ -35,7 +36,7 @@ def test_end_to_end_journal_analytics_business_and_pii_security(isolated_env: Pa
         # 1. Health check and security headers
         health = client.get("/api/health")
         assert health.status_code == 200
-        assert health.json()["version"] == "0.1.0"
+        assert health.json()["version"] == __version__
         assert health.headers["x-content-type-options"] == "nosniff"
         assert health.headers["x-frame-options"] == "DENY"
 
@@ -211,4 +212,55 @@ def test_pwa_shell_artistic_assets_and_catalog(isolated_env: Path) -> None:
         catalog = client.get("/api/studio/catalog").json()
         assert len(catalog["themes"]["themes"]) >= 4
         assert len(catalog["default_pillars"]) == 7
+
+
+def test_demo_seed_idempotent_and_blocked_in_production(isolated_env: Path, monkeypatch) -> None:
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+
+    # Enable development mode for demo seeding test
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("ENABLE_DEMO_SEED", "true")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    app = create_app()
+    with TestClient(app) as client:
+        status_res = client.get("/api/auth/demo-status")
+        assert status_res.status_code == 200
+        demo_info = status_res.json()
+        assert demo_info["enabled"] is True
+        assert demo_info["email"] == "demo@lifepause.app"
+
+        # Sign in using demo credentials
+        login = client.post(
+            "/api/auth/login",
+            json={"email": demo_info["email"], "password": demo_info["password"]},
+        )
+        assert login.status_code == 200
+
+        # Confirm 7 days of analytics and business signals are preloaded
+        personal = client.get("/api/analytics/personal?days=30").json()
+        assert personal["kpis"]["days_logged"] == 7
+        assert personal["kpis"]["total_signals"] >= 7
+
+        business = client.get("/api/analytics/business?days=30").json()
+        assert business["summary"]["total_business_signals"] >= 4
+        assert business["summary"]["calibration_pct"] == 100
+
+    # Verify idempotency on second startup (still 7 days, no duplicates)
+    with TestClient(create_app()) as client_again:
+        login2 = client_again.post(
+            "/api/auth/login",
+            json={"email": "demo@lifepause.app", "password": "LifePause2027!"},
+        )
+        assert login2.status_code == 200
+        assert client_again.get("/api/analytics/personal?days=30").json()["kpis"]["days_logged"] == 7
+
+    # Verify demo status is strictly disabled in production
+    monkeypatch.setenv("APP_ENV", "production")
+    get_settings.cache_clear()
+    reset_vault_cache()
+    with TestClient(create_app()) as prod_client:
+        assert prod_client.get("/api/auth/demo-status").json() == {"enabled": False}
 

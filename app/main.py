@@ -16,11 +16,13 @@ from app.database import close_db, init_db
 from app.models import User
 from app.routers import analytics, auth, journal, studio
 from app.routers.deps import get_current_user
+from app.services.demo_seed import ensure_demo_account
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await init_db()
+    await ensure_demo_account()
     yield
     await close_db()
 

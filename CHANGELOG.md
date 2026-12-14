@@ -4,6 +4,13 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.2.0] - 2026-12-14
+
+### Added
+- Production-safe, idempotent demo workspace seeder (`app/services/demo_seed.py`) with 7 days of realistic personal and business journal data.
+- Development-only `GET /api/auth/demo-status` endpoint and one-click Sign In as Demo helper on the Sign In screen.
+- Environment controls (`ENABLE_DEMO_SEED`, `DEMO_EMAIL`, `DEMO_PASSWORD`, `DEMO_FULL_NAME`) automatically disabled when `APP_ENV=production`.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added
