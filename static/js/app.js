@@ -206,7 +206,10 @@ async function api(path, options = {}) {
   if (options.body && !(options.body instanceof FormData) && !headers["Content-Type"]) {
     headers["Content-Type"] = "application/json";
   }
-  const res = await fetch(path, Object.assign({ credentials: "same-origin" }, options, { headers }));
+  const res = await fetch(
+    path,
+    Object.assign({ credentials: "same-origin", cache: "no-store" }, options, { headers })
+  );
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -303,14 +306,43 @@ function shiftDate(deltaDays) {
 }
 
 /* View Routing */
+function syncHeroForView(viewName) {
+  const dateControls = $("hero-date-controls");
+  if (dateControls) {
+    dateControls.classList.toggle("hidden", viewName !== "today");
+  }
+  if (viewName === "today") {
+    updateHeroDate();
+    if (state.chapter && state.chapter.headline) {
+      $("hero-tagline").textContent = state.chapter.headline;
+    } else {
+      $("hero-tagline").textContent = "Capture life as it unfolds; turn daily moments into clear insight.";
+    }
+  } else if (viewName === "stream") {
+    $("hero-date-label").textContent = "Journal Stream";
+    $("hero-tagline").textContent = "All documented journals organized by Life Theme across your entire journey.";
+  } else if (viewName === "analytics") {
+    $("hero-date-label").textContent = "Personal Analytics";
+    $("hero-tagline").textContent = "Life Theme balance, rhythm trends, correlations, and entity energy.";
+  } else if (viewName === "business") {
+    $("hero-date-label").textContent = "Business Cockpit";
+    $("hero-tagline").textContent = "Executive briefing, momentum, chronicle, opportunities, and decisions.";
+  } else if (viewName === "studio") {
+    $("hero-date-label").textContent = "Design Studio";
+    $("hero-tagline").textContent = "Personalize palettes, textures, cover artwork, and your 7 Life Themes.";
+  }
+}
+
 function switchView(viewName) {
   state.activeView = viewName;
+  state.editingCaptureId = null;
   document.querySelectorAll(".view-section").forEach((sec) => {
     sec.classList.toggle("hidden", sec.id !== `view-${viewName}`);
   });
   document.querySelectorAll(".nav-pill, .dock-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
   });
+  syncHeroForView(viewName);
   if (viewName === "today" && state.chapter) renderCaptures(state.chapter.captures || []);
   if (viewName === "stream") loadJournalStream();
   if (viewName === "analytics") loadPersonalAnalytics();
@@ -347,10 +379,12 @@ function renderChapter(chapter) {
     $(valId).textContent = val;
   });
 
-  if (chapter.headline) {
-    $("hero-tagline").textContent = chapter.headline;
-  } else {
-    $("hero-tagline").textContent = "Capture life as it unfolds; turn daily moments into clear insight.";
+  if (state.activeView === "today") {
+    if (chapter.headline) {
+      $("hero-tagline").textContent = chapter.headline;
+    } else {
+      $("hero-tagline").textContent = "Capture life as it unfolds; turn daily moments into clear insight.";
+    }
   }
 
   renderOutcomes(chapter.top_outcomes || []);
@@ -1548,31 +1582,31 @@ function bindEvents() {
     });
 
     containerEl.onclick = async (ev) => {
-      const jumpDate = ev.target.dataset.jumpDate;
-      if (jumpDate) {
-        state.activeDate = jumpDate;
+      const jumpBtn = ev.target.closest("[data-jump-date]");
+      if (jumpBtn) {
+        state.activeDate = jumpBtn.dataset.jumpDate;
         updateHeroDate();
         switchView("today");
         await loadChapter();
         return;
       }
 
-      const delId = ev.target.dataset.delCapture;
-      if (delId) {
-        state.pendingDeleteId = delId;
+      const delBtn = ev.target.closest("[data-del-capture]");
+      if (delBtn) {
+        state.pendingDeleteId = delBtn.dataset.delCapture;
         $("confirm-modal").classList.remove("hidden");
         return;
       }
 
-      const editId = ev.target.dataset.editCapture;
-      if (editId) {
-        state.editingCaptureId = editId;
+      const editBtn = ev.target.closest("[data-edit-capture]");
+      if (editBtn) {
+        state.editingCaptureId = editBtn.dataset.editCapture;
         rerenderFn();
         return;
       }
 
-      const cancelId = ev.target.dataset.cancelEdit;
-      if (cancelId) {
+      const cancelBtn = ev.target.closest("[data-cancel-edit]");
+      if (cancelBtn) {
         state.editingCaptureId = null;
         rerenderFn();
         return;
@@ -1586,8 +1620,9 @@ function bindEvents() {
         return;
       }
 
-      const saveId = ev.target.dataset.saveEdit;
-      if (saveId) {
+      const saveBtn = ev.target.closest("[data-save-edit]");
+      if (saveBtn) {
+        const saveId = saveBtn.dataset.saveEdit;
         const card = ev.target.closest("[data-edit-card]");
         if (!card) return;
         const rawText = card.querySelector(".edit-capture-textarea").value.trim();

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
-  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.6.1">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -120,7 +120,7 @@
               <h2 id="hero-date-label">Today</h2>
               <p id="hero-tagline">Capture life as it unfolds; turn daily moments into clear insight.</p>
             </div>
-            <div class="hero-date-controls">
+            <div id="hero-date-controls" class="hero-date-controls">
               <button type="button" id="btn-prev-day" class="icon-btn" title="Previous day">←</button>
               <input type="date" id="active-date" aria-label="Journal date">
               <button type="button" id="btn-next-day" class="icon-btn" title="Next day">→</button>
@@ -264,15 +264,15 @@
         </div>
       </section>
 
-      <!-- VIEW 1B: JOURNAL STREAM (FULL REFERENCE BY LIFE THEME) -->
+      <!-- VIEW 1B: JOURNAL STREAM (ALL JOURNALS PER LIFE THEME) -->
       <section id="view-stream" class="view-section hidden">
         <div class="section-row">
           <div>
             <h3>Journal Stream</h3>
-            <p id="stream-ref-summary" class="muted-label">Reference and modify everything documented across your Life Themes.</p>
+            <p id="stream-ref-summary" class="muted-label">All documented journals organized by Life Theme for reference and modification.</p>
           </div>
           <div class="analytics-filter-bar">
-            <input type="search" id="stream-search-input" class="stream-search-box" placeholder="Filter entries by keyword, #tag, or @Name">
+            <input type="search" id="stream-search-input" class="stream-search-box" placeholder="Search all entries, #tags, or @Name">
             <select id="stream-domain-filter" aria-label="Filter stream by domain">
               <option value="all">All Domains</option>
               <option value="personal">Personal</option>
@@ -281,7 +281,7 @@
             </select>
             <div class="segmented" id="ref-stream-group-toggle">
               <button type="button" class="seg-btn active" data-rgroup="pillar">By Life Theme</button>
-              <button type="button" class="seg-btn" data-rgroup="timeline">Timeline</button>
+              <button type="button" class="seg-btn" data-rgroup="timeline">All Entries</button>
             </div>
           </div>
         </div>
@@ -601,6 +601,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js" defer></script>
+  <script src="/static/js/app.js?v=0.6.1" defer></script>
 </body>
 </html>

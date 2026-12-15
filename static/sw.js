@@ -1,9 +1,6 @@
-/* Life Pause Journal Service Worker for swift PWA shell loading. */
-const CACHE_NAME = "life-pause-v0.6.0";
-const SHELL_ASSETS = [
-  "/",
-  "/static/css/app.css",
-  "/static/js/app.js",
+/* Life Pause Journal Service Worker: network-first for code, cache-first for artwork. */
+const CACHE_NAME = "life-pause-v0.6.1";
+const ART_ASSETS = [
   "/static/assets/art/icon.svg",
   "/static/assets/art/sunlit_botanical.jpg",
   "/static/assets/art/coastal_horizon.jpg",
@@ -15,7 +12,7 @@ const SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ART_ASSETS))
   );
   self.skipWaiting();
 });
@@ -31,21 +28,32 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (url.pathname.startsWith("/api/")) {
+  if (url.pathname.startsWith("/api/") || event.request.method !== "GET") {
     return;
   }
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
-        .then((res) => {
-          if (res.ok && event.request.method === "GET") {
+  if (url.pathname.startsWith("/static/assets/art/")) {
+    event.respondWith(
+      caches.match(event.request).then((cached) =>
+        cached || fetch(event.request).then((res) => {
+          if (res.ok) {
             const clone = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
           }
           return res;
         })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+      )
+    );
+    return;
+  }
+  event.respondWith(
+    fetch(event.request)
+      .then((res) => {
+        if (res.ok) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

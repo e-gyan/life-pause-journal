@@ -166,11 +166,11 @@ async def list_journal_stream(
     pillar: Optional[str] = Query(default=None),
     domain: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None, max_length=120),
-    limit: int = Query(default=150, ge=1, le=500),
+    limit: int = Query(default=2000, ge=1, le=5000),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Return full reference stream of documented entries across dates, filterable by Life Theme."""
+    """Return all documented entries across every date, grouped and filterable by Life Theme."""
     stmt = (
         select(Capture)
         .options(selectinload(Capture.signals))

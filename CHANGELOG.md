@@ -4,6 +4,13 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.6.1] - 2026-12-15
+
+### Fixed
+- Hid the daily date picker on Journal Stream and non-daily views so Journal Stream clearly lists all documented journals per Life Theme without date selection.
+- Switched Service Worker (`static/sw.js`) to network-first for HTML, CSS, and JS with cache-busting query versions and `no-store` API fetches so live edits and new views load immediately.
+- Hardened inline Edit, Save, Remove, and Open Day click handlers in Journal Stream and raised default stream fetch limit to 2000 entries.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added
