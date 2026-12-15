@@ -969,27 +969,27 @@ function renderDesignStudio() {
 
   const pillars = state.user.pillars_config || [];
   if ($("pillar-count-badge")) {
-    $("pillar-count-badge").textContent = `${pillars.length} / 7 pillars`;
+    $("pillar-count-badge").textContent = `${pillars.length} / 7 themes`;
   }
   const atLimit = pillars.length >= 7;
   if ($("btn-add-pillar")) {
     $("btn-add-pillar").disabled = atLimit;
-    $("btn-add-pillar").title = atLimit ? "Maximum of 7 pillars reached; remove one to add another." : "Add custom pillar";
+    $("btn-add-pillar").title = atLimit ? "Maximum of 7 themes reached; remove one to add another." : "Add custom theme";
   }
   if ($("new-pillar-name")) {
     $("new-pillar-name").disabled = atLimit;
     $("new-pillar-name").placeholder = atLimit
-      ? "7 of 7 pillars active; remove one to add a new pillar"
-      : "New pillar name (e.g. Faith, Creativity, Leadership)";
+      ? "7 of 7 themes active; remove one to add a new theme"
+      : "New theme name (e.g. Faith, Creativity, Leadership)";
   }
 
   $("pillar-editor-grid").innerHTML = pillars
     .map(
       (p, idx) => `
       <div class="pillar-edit-card">
-        <input type="color" value="${escapeHtml(p.color)}" data-pillar-color="${idx}" aria-label="Pillar color">
-        <input type="text" value="${escapeHtml(p.name)}" data-pillar-name="${idx}" maxlength="40" aria-label="Pillar name">
-        <button type="button" class="btn btn-ghost btn-sm" data-pillar-remove="${idx}" ${pillars.length <= 1 ? "disabled" : ""} title="Remove pillar">x</button>
+        <input type="color" value="${escapeHtml(p.color)}" data-pillar-color="${idx}" aria-label="Theme color">
+        <input type="text" value="${escapeHtml(p.name)}" data-pillar-name="${idx}" maxlength="40" aria-label="Theme name">
+        <button type="button" class="btn btn-ghost btn-sm" data-pillar-remove="${idx}" ${pillars.length <= 1 ? "disabled" : ""} title="Remove theme">x</button>
       </div>`
     )
     .join("");
@@ -1536,26 +1536,26 @@ function bindEvents() {
     if (rIdx == null) return;
     const list = (state.user.pillars_config || []).slice();
     if (list.length <= 1) {
-      toast("Keep at least 1 active life pillar.");
+      toast("Keep at least 1 active theme.");
       return;
     }
     list.splice(parseInt(rIdx, 10), 1);
-    persistPillarsNow(list, "Pillar removed.");
+    persistPillarsNow(list, "Theme removed.");
   };
 
   $("btn-add-pillar").onclick = () => {
     const list = (state.user.pillars_config || []).slice();
     if (list.length >= 7) {
-      toast("Maximum of 7 pillars reached; remove one to add another.");
+      toast("Maximum of 7 themes reached; remove one to add another.");
       return;
     }
     const name = $("new-pillar-name").value.trim();
     if (!name) {
-      toast("Enter a pillar name first.");
+      toast("Enter a theme name first.");
       return;
     }
     const color = $("new-pillar-color").value || "#7C5CFF";
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || ("pillar_" + Date.now());
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || ("theme_" + Date.now());
     list.push({
       id: slug,
       name,
@@ -1566,13 +1566,13 @@ function bindEvents() {
       description: "",
     });
     $("new-pillar-name").value = "";
-    persistPillarsNow(list, "Pillar added.");
+    persistPillarsNow(list, "Theme added.");
   };
 
   $("btn-reset-pillars").onclick = () => {
     if (!state.catalog || !state.catalog.default_pillars) return;
     const defaults = JSON.parse(JSON.stringify(state.catalog.default_pillars));
-    persistPillarsNow(defaults, "Default 7 pillars restored.");
+    persistPillarsNow(defaults, "Default 7 themes restored.");
   };
 
   $("btn-save-studio").onclick = async () => {

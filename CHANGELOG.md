@@ -4,6 +4,11 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.4.1] - 2026-12-15
+
+### Changed
+- Updated Sign In badge and Design Studio editor labels from "7 Life Pillars" to "Themes" for clearer, minimalist user experience.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
