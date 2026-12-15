@@ -4,6 +4,12 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.6.0] - 2026-12-15
+
+### Added
+- Live Quick Capture intelligence suggestions (`POST /api/journal/suggest`) offering one-click `#tags`, `@mentions` (upgrading typed names in place without duplication), and Life Theme hints before an entry is saved.
+- Dedicated **Journal Stream** navigation view (`GET /api/journal/stream`) serving as a complete cross-date reference library grouped by Life Theme with live theme counts, keyword search, domain filter, Open Day navigation, inline editing, and confirmed deletion.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added

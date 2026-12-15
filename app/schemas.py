@@ -87,6 +87,11 @@ class CaptureUpdateRequest(BaseModel):
     pillar_hint: Optional[str] = Field(default=None, max_length=40)
 
 
+class CaptureSuggestRequest(BaseModel):
+    raw_text: str = Field(default="", max_length=4000)
+    domain: Literal["personal", "business", "both"] = "personal"
+
+
 class SignalStatusUpdateRequest(BaseModel):
     status: Literal["active", "in_progress", "resolved", "archived"]
 

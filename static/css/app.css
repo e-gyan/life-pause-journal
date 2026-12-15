@@ -654,6 +654,121 @@ textarea {
   background: var(--canvas);
 }
 
+/* Live Quick Capture Suggestions */
+.suggest-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--secondary) 8%, var(--canvas));
+  border: 1px dashed color-mix(in srgb, var(--secondary) 36%, var(--border));
+}
+
+.suggest-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  margin-right: 4px;
+}
+
+.suggest-chip {
+  border: 1px solid color-mix(in srgb, var(--primary) 40%, var(--border));
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+
+.suggest-chip:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+}
+
+.suggest-chip.mention {
+  border-color: color-mix(in srgb, var(--secondary) 46%, var(--border));
+}
+
+.suggest-chip.mention:hover {
+  background: color-mix(in srgb, var(--secondary) 16%, var(--surface));
+}
+
+.suggest-chip.theme-hint {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+/* Journal Stream Reference View */
+.stream-search-box {
+  width: 240px !important;
+  padding: 7px 11px !important;
+  font-size: 0.84rem !important;
+}
+
+#stream-domain-filter {
+  width: auto;
+  padding: 7px 10px;
+  font-size: 0.84rem;
+}
+
+.stream-theme-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+
+.stream-theme-pill {
+  --pill-color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1.5px solid color-mix(in srgb, var(--pill-color) 36%, var(--border));
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 7px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.stream-theme-pill.active {
+  background: color-mix(in srgb, var(--pill-color) 18%, var(--surface));
+  border-color: var(--pill-color);
+  box-shadow: var(--shadow-card);
+}
+
+.stream-theme-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--pill-color);
+}
+
+.stream-date-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: var(--surface);
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+}
+
 .formatted-body {
   font-size: 0.95rem;
   line-height: 1.6;
@@ -1527,7 +1642,7 @@ textarea {
     right: 0;
     z-index: 40;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     background: color-mix(in srgb, var(--surface) 94%, transparent);
     backdrop-filter: blur(12px);
     border-top: 1px solid var(--border);

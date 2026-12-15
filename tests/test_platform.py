@@ -387,3 +387,67 @@ def test_custom_pillar_add_rename_remove_and_seven_limit(isolated_env: Path) -> 
         assert client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": too_many}).status_code == 400
         assert client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": []}).status_code == 400
 
+
+def test_draft_suggestions_and_journal_stream_reference(isolated_env: Path, monkeypatch) -> None:
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("ENABLE_DEMO_SEED", "true")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    app = create_app()
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/auth/login",
+            json={"email": "demo@lifepause.app", "password": "LifePause2027!"},
+        )
+        assert login.status_code == 200
+        headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+
+        # 1. Verify draft suggestions recommend #tags, @mentions, and Life Theme
+        sug = client.post(
+            "/api/journal/suggest",
+            headers=headers,
+            json={
+                "raw_text": "Spoke with Maya about enterprise pricing and client onboarding strategy.",
+                "domain": "business",
+            },
+        )
+        assert sug.status_code == 200
+        s_data = sug.json()
+        assert "pricing" in s_data["tags"]
+        assert "onboarding" in s_data["tags"]
+        assert "Maya" in s_data["mentions"]
+        assert s_data["suggested_pillar"] == "work_business"
+
+        # Already-included #pricing and @Maya are not duplicated
+        sug2 = client.post(
+            "/api/journal/suggest",
+            headers=headers,
+            json={
+                "raw_text": "Spoke with @Maya about #pricing and onboarding.",
+                "domain": "business",
+            },
+        )
+        assert sug2.status_code == 200
+        assert "pricing" not in sug2.json()["tags"]
+        assert "Maya" not in sug2.json()["mentions"]
+
+        # 2. Verify full Journal Stream returns all dates, theme_counts, and filters cleanly
+        stream_all = client.get("/api/journal/stream")
+        assert stream_all.status_code == 200
+        st_data = stream_all.json()
+        assert st_data["all_count"] >= 7
+        assert st_data["total"] == st_data["all_count"]
+        assert "work_business" in st_data["theme_counts"]
+
+        stream_biz = client.get("/api/journal/stream?pillar=work_business&q=onboarding")
+        assert stream_biz.status_code == 200
+        assert stream_biz.json()["total"] >= 1
+        assert all(
+            "onboarding" in (c["raw_text"] or "").lower()
+            for c in stream_biz.json()["captures"]
+        )
+

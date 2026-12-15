@@ -95,6 +95,7 @@
 
       <nav class="desktop-tabs" aria-label="Primary navigation">
         <button type="button" class="nav-pill active" data-view="today">Today</button>
+        <button type="button" class="nav-pill" data-view="stream">Journal Stream</button>
         <button type="button" class="nav-pill" data-view="analytics">Analytics</button>
         <button type="button" class="nav-pill" data-view="business">Business</button>
         <button type="button" class="nav-pill" data-view="studio">Design Studio</button>
@@ -156,6 +157,7 @@
 
               <textarea id="capture-input" rows="4" placeholder="Write a thought, numbered list, decision, or win. Use #tags or @Name to build your year graph."></textarea>
               <div id="capture-preview" class="capture-preview formatted-body hidden"></div>
+              <div id="capture-suggestions" class="suggest-bar hidden" aria-label="Smart tag and mention suggestions"></div>
 
               <div class="composer-bar">
                 <div class="composer-tools">
@@ -260,6 +262,33 @@
             </article>
           </aside>
         </div>
+      </section>
+
+      <!-- VIEW 1B: JOURNAL STREAM (FULL REFERENCE BY LIFE THEME) -->
+      <section id="view-stream" class="view-section hidden">
+        <div class="section-row">
+          <div>
+            <h3>Journal Stream</h3>
+            <p id="stream-ref-summary" class="muted-label">Reference and modify everything documented across your Life Themes.</p>
+          </div>
+          <div class="analytics-filter-bar">
+            <input type="search" id="stream-search-input" class="stream-search-box" placeholder="Filter entries by keyword, #tag, or @Name">
+            <select id="stream-domain-filter" aria-label="Filter stream by domain">
+              <option value="all">All Domains</option>
+              <option value="personal">Personal</option>
+              <option value="business">Business</option>
+              <option value="both">Both</option>
+            </select>
+            <div class="segmented" id="ref-stream-group-toggle">
+              <button type="button" class="seg-btn active" data-rgroup="pillar">By Life Theme</button>
+              <button type="button" class="seg-btn" data-rgroup="timeline">Timeline</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="stream-theme-tabs" class="stream-theme-tabs" role="tablist" aria-label="Filter by Life Theme"></div>
+
+        <div id="journal-stream-list" class="stack-md"></div>
       </section>
 
       <!-- VIEW 2: PERSONAL ANALYTICS HUB -->
@@ -527,6 +556,7 @@
     <!-- Mobile Bottom Navigation Dock -->
     <nav class="mobile-dock" aria-label="Mobile navigation">
       <button type="button" class="dock-btn active" data-view="today">Today</button>
+      <button type="button" class="dock-btn" data-view="stream">Stream</button>
       <button type="button" class="dock-btn" data-view="analytics">Analytics</button>
       <button type="button" class="dock-btn" data-view="business">Business</button>
       <button type="button" class="dock-btn" data-view="studio">Studio</button>

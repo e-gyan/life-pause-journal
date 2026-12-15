@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.5.0`  
+**Version:** `0.6.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -18,7 +18,8 @@ The platform separates private reflection from executive business signals, allow
 
 | Dimension | User and Business Value |
 | :--- | :--- |
-| **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), voice memo, photo, Life Theme colored stream grouping with inline editing, and 60-second pulse sliders. |
+| **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), real-time `#tag`, `@mention`, and Life Theme draft suggestions, voice memo, photo, Life Theme colored stream grouping with inline editing, and 60-second pulse sliders. |
+| **Journal Stream** | Dedicated reference view listing every documented entry across dates grouped by Life Theme, with live theme counts, search, domain filter, Open Day jump, and in-place modification. |
 | **Personal Analytics** | Automatic Life Themes balance radar, streak tracking, sleep and deep-work correlations, and an entity energy matrix. |
 | **Business Cockpit** | Editorial Executive Briefing with live momentum score, focus topics, stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, Decision Ledger, and 1-click executive digest. |
 | **Zero-Code Design Studio** | Users modify colorful palettes, artistic textures, background patterns, cover artwork, and Life Themes directly in the UI or JSON config. |
@@ -143,7 +144,7 @@ Users can tailor the visual experience without editing source code:
 | **Health** | `GET /api/health` |
 | **Auth and Compliance** | `GET /api/auth/demo-status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/profile`, `GET /api/auth/export`, `DELETE /api/auth/account` |
 | **Design Studio** | `GET /api/studio/catalog`, `PATCH /api/studio/preferences`, `POST /api/studio/banner-upload` |
-| **Daily Journal** | `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `PUT /api/journal/chapter`, `POST /api/journal/captures`, `PATCH /api/journal/captures/{id}`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
+| **Daily Journal** | `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `GET /api/journal/stream`, `PUT /api/journal/chapter`, `POST /api/journal/suggest`, `POST /api/journal/captures`, `PATCH /api/journal/captures/{id}`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
 | **Analytics** | `GET /api/analytics/personal` (`days`, `start_date`, `end_date`), `GET /api/analytics/business` (`days`, `start_date`, `end_date`), `GET /api/analytics/search` |
 | **Private Media** | `GET /api/media/{filename}` (strictly authenticated owner only) |
 

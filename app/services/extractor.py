@@ -318,6 +318,94 @@ def extract_local(
     )
 
 
+TAG_SUGGESTION_MAP: list[tuple[str, set[str]]] = [
+    ("pricing", {"price", "pricing", "tier", "retainer", "quote", "discount", "willing to pay"}),
+    ("onboarding", {"onboard", "onboarding", "kickoff", "setup", "concierge"}),
+    ("clients", {"client", "clients", "customer", "customers", "prospect", "account"}),
+    ("product", {"product", "feature", "roadmap", "launch", "shipped", "build", "prototype"}),
+    ("strategy", {"strategy", "strategic", "roadmap", "plan", "quarter", "q1", "q2", "q3", "q4"}),
+    ("ops", {"ops", "operations", "workflow", "process", "meeting", "calls", "inbox", "delegat"}),
+    ("finances", {"revenue", "profit", "margin", "budget", "savings", "invest", "invoice", "cashflow"}),
+    ("focus", {"focus", "deep work", "distracted", "context-switching", "flow", "clarity"}),
+    ("wellness", {"sleep", "workout", "gym", "walk", "run", "energy", "rest", "recovery", "hydration"}),
+    ("growth", {"book", "reading", "course", "podcast", "learned", "lesson", "skill", "practice"}),
+    ("network", {"mentor", "dinner", "coffee", "colleague", "community", "intro", "network"}),
+    ("calm", {"meditat", "calm", "stress", "anxious", "burnout", "grateful", "gratitude", "pause"}),
+    ("decision", {"decided", "decision", "commit", "committing", "chose to", "test a"}),
+    ("win", {"closed", "shipped", "won", "milestone", "breakthrough", "achieved", "proud"}),
+    ("blocker", {"blocked", "blocker", "stuck", "bottleneck", "delayed", "skipped", "drained"}),
+    ("idea", {"idea", "opportunity", "what if", "hypothesis", "concept", "explore"}),
+]
+
+
+def suggest_for_draft(
+    text: str,
+    *,
+    requested_domain: str = "personal",
+    known_people: list[tuple[str, str]] | None = None,
+    known_topics: list[str] | None = None,
+) -> dict[str, Any]:
+    """Generate swift real-time #tag, @mention, and Life Theme suggestions for an unsaved draft."""
+    cleaned = text.strip()
+    low = cleaned.lower()
+    existing_tags = {t.lower() for t in TAG_RE.findall(cleaned)}
+    existing_mentions = {m.lower() for m in MENTION_RE.findall(cleaned)}
+
+    suggested_tags: list[str] = []
+
+    def _push_tag(tag: str) -> None:
+        norm = re.sub(r"[^a-z0-9_-]+", "", tag.strip().lower())
+        if norm and norm not in existing_tags and norm not in suggested_tags:
+            suggested_tags.append(norm)
+
+    if cleaned:
+        for tag_name, keywords in TAG_SUGGESTION_MAP:
+            if any(kw in low for kw in keywords):
+                _push_tag(tag_name)
+
+        # Match user's own historical topics if referenced in draft
+        for topic in known_topics or []:
+            slug = topic.strip().lower().replace(" ", "-")
+            words = [w for w in re.split(r"[\s_-]+", topic.lower()) if len(w) >= 3]
+            if words and any(w in low for w in words):
+                _push_tag(slug)
+
+    suggested_mentions: list[str] = []
+
+    def _push_mention(name: str) -> None:
+        handle = name.strip().split()[0]
+        handle_clean = re.sub(r"[^A-Za-z0-9_-]+", "", handle)
+        if not handle_clean or handle_clean in STOP_NAMES:
+            return
+        if handle_clean.lower() not in existing_mentions and handle_clean.lower() not in {m.lower() for m in suggested_mentions}:
+            suggested_mentions.append(handle_clean)
+
+    # 1. Detect capitalized names typed naturally in draft (e.g., "with Maya")
+    if cleaned:
+        for person in WITH_PERSON_RE.findall(cleaned):
+            _push_mention(person)
+
+    # 2. Match user's known people mentioned in draft without @
+    for person_name, person_domain in known_people or []:
+        first = person_name.strip().split()[0]
+        if first and len(first) >= 2 and re.search(rf"\b{re.escape(first)}\b", cleaned, re.IGNORECASE):
+            _push_mention(first)
+
+    # 3. Offer top frequent domain-matched known people if slots remain
+    for person_name, person_domain in known_people or []:
+        if len(suggested_mentions) >= 4:
+            break
+        if requested_domain == "both" or person_domain in {requested_domain, "both"}:
+            _push_mention(person_name)
+
+    suggested_pillar = _classify_pillar(cleaned, requested_domain, None) if len(cleaned) >= 10 else None
+    return {
+        "tags": suggested_tags[:5],
+        "mentions": suggested_mentions[:4],
+        "suggested_pillar": suggested_pillar,
+    }
+
+
 async def extract_intelligence(
     text: str,
     *,

@@ -9,6 +9,12 @@ const state = {
   activeDate: new Date().toISOString().slice(0, 10),
   activeDomain: "personal",
   streamGrouping: "pillar",
+  refStreamGrouping: "pillar",
+  refStreamTheme: "all",
+  refStreamDomain: "all",
+  refStreamQuery: "",
+  refStreamData: null,
+  suggestTimer: null,
   editingCaptureId: null,
   pendingDeleteId: null,
   reviewingDecisionId: null,
@@ -306,6 +312,7 @@ function switchView(viewName) {
     btn.classList.toggle("active", btn.dataset.view === viewName);
   });
   if (viewName === "today" && state.chapter) renderCaptures(state.chapter.captures || []);
+  if (viewName === "stream") loadJournalStream();
   if (viewName === "analytics") loadPersonalAnalytics();
   if (viewName === "business") loadBusinessCockpit();
   if (viewName === "studio") renderDesignStudio();
@@ -380,8 +387,12 @@ function getCapturePrimaryPillar(cap) {
   return cap.domain === "business" ? "work_business" : "mind";
 }
 
-function renderSingleCaptureCard(cap) {
+function renderSingleCaptureCard(cap, options = {}) {
+  const showDate = Boolean(options.showDate);
   const timeStr = new Date(cap.captured_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const datePretty = showDate
+    ? new Date(cap.entry_date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
+    : "";
   const primaryPillarId = getCapturePrimaryPillar(cap);
   const primaryPillar = getPillarMeta(primaryPillarId);
   const cardColor = primaryPillar.color || "#D95D39";
@@ -449,9 +460,11 @@ function renderSingleCaptureCard(cap) {
       <div class="capture-head">
         <div class="btn-group">
           <span class="capture-pillar-pill">${escapeHtml(primaryPillar.name)}</span>
+          ${showDate ? `<span class="stream-date-pill">${escapeHtml(datePretty)}</span>` : ""}
           <span>${escapeHtml(timeStr)} ; ${escapeHtml(cap.modality)} ; ${escapeHtml(cap.domain)}</span>
         </div>
         <div class="capture-actions">
+          ${showDate ? `<button type="button" class="btn btn-ghost btn-sm" data-jump-date="${escapeHtml(cap.entry_date)}">Open Day</button>` : ""}
           <button type="button" class="btn btn-soft btn-sm" data-edit-capture="${escapeHtml(cap.id)}">Edit</button>
           <button type="button" class="btn btn-ghost btn-sm" data-del-capture="${escapeHtml(cap.id)}">Remove</button>
         </div>
@@ -462,19 +475,17 @@ function renderSingleCaptureCard(cap) {
     </article>`;
 }
 
-function renderCaptures(captures) {
-  $("stream-count").textContent = `${captures.length} ${captures.length === 1 ? "entry" : "entries"}`;
-  const list = $("captures-list");
+function renderGroupedCapturesInto(containerEl, captures, groupingMode, options = {}) {
   if (!captures.length) {
-    list.innerHTML = `
+    containerEl.innerHTML = `
       <div class="card">
-        <p class="muted-label">No entries logged for this day yet. Write a quick note or record a voice pause above.</p>
+        <p class="muted-label">${escapeHtml(options.emptyMessage || "No entries logged yet.")}</p>
       </div>`;
     return;
   }
 
-  if (state.streamGrouping === "timeline") {
-    list.innerHTML = captures.map(renderSingleCaptureCard).join("");
+  if (groupingMode === "timeline") {
+    containerEl.innerHTML = captures.map((cap) => renderSingleCaptureCard(cap, options)).join("");
     return;
   }
 
@@ -492,7 +503,7 @@ function renderCaptures(captures) {
     return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
   });
 
-  list.innerHTML = sortedKeys
+  containerEl.innerHTML = sortedKeys
     .map((pid) => {
       const pMeta = getPillarMeta(pid);
       const items = groups.get(pid);
@@ -502,10 +513,132 @@ function renderCaptures(captures) {
             <span class="pillar-group-title"><span class="pillar-dot"></span>${escapeHtml(pMeta.name)}</span>
             <span class="muted-label">${items.length} ${items.length === 1 ? "entry" : "entries"}</span>
           </div>
-          <div class="stack-sm">${items.map(renderSingleCaptureCard).join("")}</div>
+          <div class="stack-sm">${items.map((cap) => renderSingleCaptureCard(cap, options)).join("")}</div>
         </section>`;
     })
     .join("");
+}
+
+function renderCaptures(captures) {
+  $("stream-count").textContent = `${captures.length} ${captures.length === 1 ? "entry" : "entries"}`;
+  renderGroupedCapturesInto($("captures-list"), captures, state.streamGrouping, {
+    showDate: false,
+    emptyMessage: "No entries logged for this day yet. Write a quick note or record a voice pause above.",
+  });
+}
+
+/* Live Quick Capture Intelligence Suggestions */
+function scheduleDraftSuggestions() {
+  if (state.suggestTimer) clearTimeout(state.suggestTimer);
+  const text = ($("capture-input") && $("capture-input").value) || "";
+  if (text.trim().length < 6) {
+    if ($("capture-suggestions")) {
+      $("capture-suggestions").classList.add("hidden");
+      $("capture-suggestions").innerHTML = "";
+    }
+    return;
+  }
+  state.suggestTimer = setTimeout(fetchDraftSuggestions, 280);
+}
+
+async function fetchDraftSuggestions() {
+  const box = $("capture-suggestions");
+  if (!box || !state.user) return;
+  const rawText = $("capture-input").value.trim();
+  if (rawText.length < 6) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  try {
+    const res = await api("/api/journal/suggest", {
+      method: "POST",
+      body: JSON.stringify({ raw_text: rawText, domain: state.activeDomain }),
+    });
+    renderDraftSuggestions(res);
+  } catch (_) {}
+}
+
+function renderDraftSuggestions(data) {
+  const box = $("capture-suggestions");
+  if (!box || !data) return;
+  const tags = data.tags || [];
+  const mentions = data.mentions || [];
+  const suggestedPillar = data.suggested_pillar;
+  const currentHint = $("pillar-hint") ? $("pillar-hint").value : "";
+
+  const parts = [];
+  tags.forEach((t) => {
+    parts.push(`<button type="button" class="suggest-chip" data-add-tag="${escapeHtml(t)}">+ #${escapeHtml(t)}</button>`);
+  });
+  mentions.forEach((m) => {
+    parts.push(`<button type="button" class="suggest-chip mention" data-add-mention="${escapeHtml(m)}">+ @${escapeHtml(m)}</button>`);
+  });
+  if (suggestedPillar && !currentHint) {
+    const pMeta = getPillarMeta(suggestedPillar);
+    parts.push(`<button type="button" class="suggest-chip theme-hint" data-set-theme="${escapeHtml(suggestedPillar)}">Theme: ${escapeHtml(pMeta.name)}</button>`);
+  }
+
+  if (!parts.length) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML = `<span class="suggest-label">Smart Suggestions</span>${parts.join("")}`;
+  box.classList.remove("hidden");
+}
+
+/* Full Reference Journal Stream */
+async function loadJournalStream() {
+  try {
+    const params = [];
+    if (state.refStreamTheme && state.refStreamTheme !== "all") {
+      params.push(`pillar=${encodeURIComponent(state.refStreamTheme)}`);
+    }
+    if (state.refStreamDomain && state.refStreamDomain !== "all") {
+      params.push(`domain=${encodeURIComponent(state.refStreamDomain)}`);
+    }
+    if (state.refStreamQuery.trim()) {
+      params.push(`q=${encodeURIComponent(state.refStreamQuery.trim())}`);
+    }
+    const qs = params.length ? `?${params.join("&")}` : "";
+    const data = await api(`/api/journal/stream${qs}`);
+    state.refStreamData = data;
+    renderJournalStream(data);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function renderJournalStream(data) {
+  if (!data) return;
+  const summaryEl = $("stream-ref-summary");
+  if (summaryEl) {
+    summaryEl.textContent = `Showing ${data.total} of ${data.all_count} documented entries across your Life Themes.`;
+  }
+
+  const tabsEl = $("stream-theme-tabs");
+  const counts = data.theme_counts || {};
+  const pillars = (state.user && state.user.pillars_config) || [];
+  const allBtn = `
+    <button type="button" class="stream-theme-pill ${state.refStreamTheme === "all" ? "active" : ""}" style="--pill-color:var(--primary)" data-ref-theme="all">
+      <span class="stream-theme-dot"></span>All Life Themes (${data.all_count})
+    </button>`;
+  const themeBtns = pillars
+    .map((p) => {
+      const cnt = counts[p.id] || 0;
+      return `
+        <button type="button" class="stream-theme-pill ${state.refStreamTheme === p.id ? "active" : ""}" style="--pill-color:${escapeHtml(p.color)}" data-ref-theme="${escapeHtml(p.id)}">
+          <span class="stream-theme-dot"></span>${escapeHtml(p.name)} (${cnt})
+        </button>`;
+    })
+    .join("");
+  tabsEl.innerHTML = allBtn + themeBtns;
+
+  renderGroupedCapturesInto($("journal-stream-list"), data.captures || [], state.refStreamGrouping, {
+    showDate: true,
+    emptyMessage: "No documented entries match this Life Theme filter yet.",
+  });
 }
 
 async function savePulse(customOutcomes = null) {
@@ -557,6 +690,10 @@ async function saveCapture() {
     $("capture-input").classList.remove("hidden");
     $("btn-toggle-preview").classList.remove("active");
     $("btn-toggle-preview").textContent = "Preview";
+    if ($("capture-suggestions")) {
+      $("capture-suggestions").classList.add("hidden");
+      $("capture-suggestions").innerHTML = "";
+    }
     clearPendingMedia();
     toast("Entry saved and analyzed.");
     await loadChapter();
@@ -1237,6 +1374,7 @@ function bindEvents() {
     btn.onclick = () => {
       state.activeDomain = btn.dataset.domain;
       document.querySelectorAll("#domain-selector .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      scheduleDraftSuggestions();
     };
   });
 
@@ -1256,7 +1394,36 @@ function bindEvents() {
     if (!$("capture-preview").classList.contains("hidden")) {
       $("capture-preview").innerHTML = renderFormattedText($("capture-input").value);
     }
+    scheduleDraftSuggestions();
   });
+
+  $("capture-suggestions").onclick = (ev) => {
+    const tag = ev.target.dataset.addTag;
+    const mention = ev.target.dataset.addMention;
+    const themeId = ev.target.dataset.setTheme;
+    const ta = $("capture-input");
+
+    if (tag) {
+      const cur = ta.value.trimEnd();
+      ta.value = cur ? `${cur} #${tag}` : `#${tag}`;
+      ta.focus();
+      scheduleDraftSuggestions();
+    } else if (mention) {
+      const re = new RegExp(`(?<!@)\\b${mention.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+      if (re.test(ta.value)) {
+        ta.value = ta.value.replace(re, `@${mention}`);
+      } else {
+        const cur = ta.value.trimEnd();
+        ta.value = cur ? `${cur} @${mention}` : `@${mention}`;
+      }
+      ta.focus();
+      scheduleDraftSuggestions();
+    } else if (themeId) {
+      $("pillar-hint").value = themeId;
+      toast("Life Theme selected.");
+      scheduleDraftSuggestions();
+    }
+  };
 
   $("btn-toggle-preview").onclick = () => {
     const preview = $("capture-preview");
@@ -1366,78 +1533,134 @@ function bindEvents() {
     try {
       await api(`/api/journal/captures/${id}`, { method: "DELETE" });
       toast("Entry removed.");
-      loadChapter();
+      await loadChapter();
+      if (state.activeView === "stream") await loadJournalStream();
     } catch (err) {
       toast(err.message);
     }
   };
 
-  $("captures-list").addEventListener("keydown", (ev) => {
-    if (ev.target.classList.contains("edit-capture-textarea")) {
-      handleFormattedKeydown(ev);
-    }
-  });
+  const wireCaptureListInteractions = (containerEl, rerenderFn, reloadFn) => {
+    containerEl.addEventListener("keydown", (ev) => {
+      if (ev.target.classList.contains("edit-capture-textarea")) {
+        handleFormattedKeydown(ev);
+      }
+    });
 
-  $("captures-list").onclick = async (ev) => {
-    const delId = ev.target.dataset.delCapture;
-    if (delId) {
-      state.pendingDeleteId = delId;
-      $("confirm-modal").classList.remove("hidden");
-      return;
-    }
-
-    const editId = ev.target.dataset.editCapture;
-    if (editId) {
-      state.editingCaptureId = editId;
-      renderCaptures((state.chapter && state.chapter.captures) || []);
-      return;
-    }
-
-    const cancelId = ev.target.dataset.cancelEdit;
-    if (cancelId) {
-      state.editingCaptureId = null;
-      renderCaptures((state.chapter && state.chapter.captures) || []);
-      return;
-    }
-
-    const fmtBtn = ev.target.closest("[data-edit-fmt]");
-    if (fmtBtn) {
-      const card = fmtBtn.closest("[data-edit-card]");
-      const ta = card && card.querySelector(".edit-capture-textarea");
-      applyFormat(ta, fmtBtn.dataset.editFmt);
-      return;
-    }
-
-    const saveId = ev.target.dataset.saveEdit;
-    if (saveId) {
-      const card = ev.target.closest("[data-edit-card]");
-      if (!card) return;
-      const rawText = card.querySelector(".edit-capture-textarea").value.trim();
-      if (!rawText) {
-        toast("Entry text cannot be empty.");
+    containerEl.onclick = async (ev) => {
+      const jumpDate = ev.target.dataset.jumpDate;
+      if (jumpDate) {
+        state.activeDate = jumpDate;
+        updateHeroDate();
+        switchView("today");
+        await loadChapter();
         return;
       }
-      const pillarHint = card.querySelector(".edit-capture-pillar").value;
-      const domain = card.querySelector(".edit-capture-domain").value;
-      const visibility = card.querySelector(".edit-capture-visibility").value;
-      try {
-        await api(`/api/journal/captures/${saveId}`, {
-          method: "PATCH",
-          body: JSON.stringify({
-            raw_text: rawText,
-            pillar_hint: pillarHint || null,
-            domain,
-            visibility,
-          }),
-        });
-        state.editingCaptureId = null;
-        toast("Entry updated.");
-        await loadChapter();
-      } catch (err) {
-        toast(err.message);
+
+      const delId = ev.target.dataset.delCapture;
+      if (delId) {
+        state.pendingDeleteId = delId;
+        $("confirm-modal").classList.remove("hidden");
+        return;
       }
-    }
+
+      const editId = ev.target.dataset.editCapture;
+      if (editId) {
+        state.editingCaptureId = editId;
+        rerenderFn();
+        return;
+      }
+
+      const cancelId = ev.target.dataset.cancelEdit;
+      if (cancelId) {
+        state.editingCaptureId = null;
+        rerenderFn();
+        return;
+      }
+
+      const fmtBtn = ev.target.closest("[data-edit-fmt]");
+      if (fmtBtn) {
+        const card = fmtBtn.closest("[data-edit-card]");
+        const ta = card && card.querySelector(".edit-capture-textarea");
+        applyFormat(ta, fmtBtn.dataset.editFmt);
+        return;
+      }
+
+      const saveId = ev.target.dataset.saveEdit;
+      if (saveId) {
+        const card = ev.target.closest("[data-edit-card]");
+        if (!card) return;
+        const rawText = card.querySelector(".edit-capture-textarea").value.trim();
+        if (!rawText) {
+          toast("Entry text cannot be empty.");
+          return;
+        }
+        const pillarHint = card.querySelector(".edit-capture-pillar").value;
+        const domain = card.querySelector(".edit-capture-domain").value;
+        const visibility = card.querySelector(".edit-capture-visibility").value;
+        try {
+          await api(`/api/journal/captures/${saveId}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              raw_text: rawText,
+              pillar_hint: pillarHint || null,
+              domain,
+              visibility,
+            }),
+          });
+          state.editingCaptureId = null;
+          toast("Entry updated.");
+          await reloadFn();
+        } catch (err) {
+          toast(err.message);
+        }
+      }
+    };
   };
+
+  wireCaptureListInteractions(
+    $("captures-list"),
+    () => renderCaptures((state.chapter && state.chapter.captures) || []),
+    async () => {
+      await loadChapter();
+    }
+  );
+
+  wireCaptureListInteractions(
+    $("journal-stream-list"),
+    () => renderJournalStream(state.refStreamData),
+    async () => {
+      await loadJournalStream();
+      await loadChapter();
+    }
+  );
+
+  $("stream-theme-tabs").onclick = (ev) => {
+    const pill = ev.target.closest("[data-ref-theme]");
+    if (!pill) return;
+    state.refStreamTheme = pill.dataset.refTheme;
+    loadJournalStream();
+  };
+
+  $("stream-domain-filter").onchange = (ev) => {
+    state.refStreamDomain = ev.target.value;
+    loadJournalStream();
+  };
+
+  let streamSearchTimer = null;
+  $("stream-search-input").oninput = (ev) => {
+    state.refStreamQuery = ev.target.value;
+    if (streamSearchTimer) clearTimeout(streamSearchTimer);
+    streamSearchTimer = setTimeout(loadJournalStream, 220);
+  };
+
+  document.querySelectorAll("#ref-stream-group-toggle .seg-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.refStreamGrouping = btn.dataset.rgroup;
+      document.querySelectorAll("#ref-stream-group-toggle .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderJournalStream(state.refStreamData);
+    };
+  });
 
   const refreshActiveAnalyticsView = () => {
     if (state.activeView === "business") loadBusinessCockpit();

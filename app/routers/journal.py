@@ -19,6 +19,7 @@ from app.routers.deps import get_current_user
 from app.schemas import (
     CaptureCreateRequest,
     CaptureOut,
+    CaptureSuggestRequest,
     CaptureUpdateRequest,
     ChapterCheckinRequest,
     DailyChapterOut,
@@ -28,7 +29,7 @@ from app.schemas import (
     SignalStatusUpdateRequest,
 )
 from app.security import get_vault
-from app.services.extractor import extract_intelligence
+from app.services.extractor import extract_intelligence, suggest_for_draft
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
@@ -125,6 +126,90 @@ async def get_daily_chapter(
     if chapter is None:
         return DailyChapterOut(id="", entry_date=entry_date, top_outcomes=[], captures=[])
     return _serialize_chapter(chapter)
+
+
+@router.post("/suggest")
+async def suggest_capture_metadata(
+    payload: CaptureSuggestRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Suggest relevant #tags, @mentions, and Life Theme for an unsaved Quick Capture draft."""
+    vault = get_vault()
+    people_res = await db.execute(
+        select(Entity)
+        .where(Entity.user_id == user.id, Entity.entity_type == "person")
+        .order_by(Entity.mention_count.desc())
+        .limit(12)
+    )
+    topics_res = await db.execute(
+        select(Entity)
+        .where(Entity.user_id == user.id, Entity.entity_type == "topic")
+        .order_by(Entity.mention_count.desc())
+        .limit(20)
+    )
+    known_people = [
+        (vault.decrypt(e.name_encrypted) or "", e.domain)
+        for e in people_res.scalars().all()
+    ]
+    known_topics = [vault.decrypt(e.name_encrypted) or "" for e in topics_res.scalars().all()]
+    return suggest_for_draft(
+        payload.raw_text,
+        requested_domain=payload.domain,
+        known_people=known_people,
+        known_topics=known_topics,
+    )
+
+
+@router.get("/stream")
+async def list_journal_stream(
+    pillar: Optional[str] = Query(default=None),
+    domain: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None, max_length=120),
+    limit: int = Query(default=150, ge=1, le=500),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return full reference stream of documented entries across dates, filterable by Life Theme."""
+    stmt = (
+        select(Capture)
+        .options(selectinload(Capture.signals))
+        .where(Capture.user_id == user.id)
+        .order_by(Capture.entry_date.desc(), Capture.captured_at.desc())
+        .limit(limit)
+    )
+    if domain in {"personal", "business", "both"}:
+        stmt = stmt.where(Capture.domain == domain)
+
+    rows = (await db.execute(stmt)).scalars().all()
+    serialized_all = [_serialize_capture(c) for c in rows]
+
+    theme_counts: dict[str, int] = {}
+    filtered: list[dict] = []
+    q_low = (q or "").strip().lower()
+
+    for cap_out in serialized_all:
+        primary_pillar = (
+            cap_out.signals[0].pillar
+            if cap_out.signals
+            else ("work_business" if cap_out.domain == "business" else "mind")
+        )
+        theme_counts[primary_pillar] = theme_counts.get(primary_pillar, 0) + 1
+
+        if pillar and pillar != "all" and primary_pillar != pillar:
+            continue
+        if q_low:
+            haystack = f"{cap_out.raw_text or ''} {cap_out.transcript or ''}".lower()
+            if q_low not in haystack:
+                continue
+        filtered.append(cap_out.model_dump(mode="json"))
+
+    return {
+        "total": len(filtered),
+        "all_count": len(serialized_all),
+        "theme_counts": theme_counts,
+        "captures": filtered,
+    }
 
 
 @router.get("/chapters")
