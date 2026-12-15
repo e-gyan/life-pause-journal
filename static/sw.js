@@ -1,5 +1,5 @@
 /* Life Pause Journal Service Worker: network-first for code, cache-first for artwork. */
-const CACHE_NAME = "life-pause-v0.7.0";
+const CACHE_NAME = "life-pause-v0.7.1";
 const ART_ASSETS = [
   "/static/assets/art/icon.svg",
   "/static/assets/art/sunlit_botanical.jpg",

@@ -4,6 +4,11 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.7.1] - 2026-12-15
+
+### Fixed
+- Confirmed zero upper limit on custom Life Themes across backend, UI copy, and analytics charts; Personal Analytics automatically adapts cleanly from radar polygon (3 to 10 themes) to a full bar layout for 11 or more Life Themes.
+
 ## [0.7.0] - 2026-12-15
 
 ### Changed

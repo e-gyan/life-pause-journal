@@ -43,7 +43,7 @@ async def compute_personal_analytics(
     start_date: date | None = None,
     end_date: date | None = None,
 ) -> dict[str, Any]:
-    """Compute 7-pillar radar, daily metric trends, streaks, correlations, and entity matrix."""
+    """Compute Life Themes balance, daily metric trends, streaks, correlations, and entity matrix."""
     vault = get_vault()
     since, until, span_days = _resolve_bounds(days, start_date, end_date)
 

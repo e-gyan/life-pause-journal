@@ -876,21 +876,24 @@ function renderAnalyticsKpis(k) {
 }
 
 function renderRadarSvg(pillars) {
-  if (!pillars || pillars.length < 3) {
-    $("radar-chart").innerHTML = (pillars || [])
-      .map(
-        (p) => `
-        <div style="width:100%;margin:6px 0;">
-          <div style="display:flex;justify-content:space-between;font-size:0.84rem;font-weight:600;margin-bottom:4px;">
-            <span>${escapeHtml(p.name)}</span>
-            <span>${p.score || 0}% (${p.count || 0})</span>
-          </div>
-          <div style="height:10px;border-radius:999px;background:var(--surface-alt);overflow:hidden;">
-            <div style="height:100%;width:${Math.max(8, p.score || 0)}%;background:${escapeHtml(p.color)};border-radius:999px;"></div>
-          </div>
-        </div>`
-      )
-      .join("") || '<p class="muted-label">Add life themes in Design Studio to view balance.</p>';
+  if (!pillars || pillars.length < 3 || pillars.length > 10) {
+    $("radar-chart").innerHTML =
+      '<div style="width:100%;display:flex;flex-direction:column;gap:8px;">' +
+      ((pillars || [])
+        .map(
+          (p) => `
+          <div style="width:100%;">
+            <div style="display:flex;justify-content:space-between;font-size:0.84rem;font-weight:600;margin-bottom:4px;">
+              <span>${escapeHtml(p.name)}</span>
+              <span>${p.score || 0}% (${p.count || 0})</span>
+            </div>
+            <div style="height:10px;border-radius:999px;background:var(--surface-alt);overflow:hidden;">
+              <div style="height:100%;width:${Math.max(8, p.score || 0)}%;background:${escapeHtml(p.color)};border-radius:999px;"></div>
+            </div>
+          </div>`
+        )
+        .join("") || '<p class="muted-label">Add life themes in Design Studio to view balance.</p>') +
+      "</div>";
     return;
   }
   const size = 270;
@@ -1261,7 +1264,7 @@ function renderDesignStudio() {
 
   const pillars = state.user.pillars_config || [];
   if ($("pillar-count-badge")) {
-    $("pillar-count-badge").textContent = `${pillars.length} life ${pillars.length === 1 ? "theme" : "themes"}`;
+    $("pillar-count-badge").textContent = `${pillars.length} life ${pillars.length === 1 ? "theme" : "themes"} ; no limit`;
   }
   if ($("btn-add-pillar")) {
     $("btn-add-pillar").disabled = false;
@@ -2020,7 +2023,7 @@ function bindEvents() {
   $("btn-reset-pillars").onclick = () => {
     if (!state.catalog || !state.catalog.default_pillars) return;
     const defaults = JSON.parse(JSON.stringify(state.catalog.default_pillars));
-    persistPillarsNow(defaults, "Default 7 life themes restored.");
+    persistPillarsNow(defaults, "Default life themes restored.");
   };
 
   $("btn-save-studio").onclick = async () => {
