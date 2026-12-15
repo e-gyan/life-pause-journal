@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.6.1`  
+**Version:** `0.7.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -132,7 +132,7 @@ When `APP_ENV=development` and `ENABLE_DEMO_SEED=true`, startup automatically cr
 ## 7. Zero-Code UI Customization
 
 Users can tailor the visual experience without editing source code:
-- **In-App Design Studio:** Switch between 10 curated colorful palettes, adjust Primary, Secondary, Accent, and Canvas colors, choose from 12 surface textures and patterns with live miniature swatches, select from 8 cover artworks or upload custom art, edit journal title and subtitle, and add, rename, recolor, remove, or reset up to 7 custom Life Themes.
+- **In-App Design Studio:** Switch between 10 curated colorful palettes, adjust Primary, Secondary, Accent, and Canvas colors, choose from 12 surface textures and patterns with live miniature swatches, select from 8 cover artworks or upload custom art, edit journal title and subtitle, and add, rename, recolor, remove (with confirmation alert), or reset unlimited custom Life Themes.
 - **Configuration Files:** Administrators may add global presets directly in `config/themes.json` and `config/pillars.json`.
 
 ---

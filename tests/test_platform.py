@@ -382,9 +382,14 @@ def test_custom_pillar_add_rename_remove_and_seven_limit(isolated_env: Path) -> 
         assert updated[6]["id"] == "faith_and_service"
         assert updated[6]["color"] == "#8E44AD"
 
-        # Exceeding 7 pillars or sending 0 pillars is rejected cleanly
-        too_many = updated + [{"name": "Extra Pillar", "color": "#111111"}]
-        assert client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": too_many}).status_code == 400
+        # Adding beyond 7 themes is now allowed openly; sending 0 themes is still rejected
+        more_than_seven = updated + [
+            {"name": "Creativity", "color": "#118AB2"},
+            {"name": "Leadership", "color": "#EF476F"},
+        ]
+        res_open = client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": more_than_seven})
+        assert res_open.status_code == 200
+        assert len(res_open.json()["pillars_config"]) == 9
         assert client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": []}).status_code == 400
 
 

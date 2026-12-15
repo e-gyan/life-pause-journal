@@ -16,7 +16,7 @@ const state = {
   refStreamData: null,
   suggestTimer: null,
   editingCaptureId: null,
-  pendingDeleteId: null,
+  pendingConfirmAction: null,
   reviewingDecisionId: null,
   reviewingDecisionScore: 4,
   bizData: null,
@@ -329,7 +329,7 @@ function syncHeroForView(viewName) {
     $("hero-tagline").textContent = "Executive briefing, momentum, chronicle, opportunities, and decisions.";
   } else if (viewName === "studio") {
     $("hero-date-label").textContent = "Design Studio";
-    $("hero-tagline").textContent = "Personalize palettes, textures, cover artwork, and your 7 Life Themes.";
+    $("hero-tagline").textContent = "Personalize palettes, textures, cover artwork, and your custom Life Themes.";
   }
 }
 
@@ -1261,18 +1261,15 @@ function renderDesignStudio() {
 
   const pillars = state.user.pillars_config || [];
   if ($("pillar-count-badge")) {
-    $("pillar-count-badge").textContent = `${pillars.length} / 7 life themes`;
+    $("pillar-count-badge").textContent = `${pillars.length} life ${pillars.length === 1 ? "theme" : "themes"}`;
   }
-  const atLimit = pillars.length >= 7;
   if ($("btn-add-pillar")) {
-    $("btn-add-pillar").disabled = atLimit;
-    $("btn-add-pillar").title = atLimit ? "Maximum of 7 life themes reached; remove one to add another." : "Add custom life theme";
+    $("btn-add-pillar").disabled = false;
+    $("btn-add-pillar").title = "Add custom life theme";
   }
   if ($("new-pillar-name")) {
-    $("new-pillar-name").disabled = atLimit;
-    $("new-pillar-name").placeholder = atLimit
-      ? "7 of 7 life themes active; remove one to add a new life theme"
-      : "New life theme name (e.g. Faith, Creativity, Leadership)";
+    $("new-pillar-name").disabled = false;
+    $("new-pillar-name").placeholder = "New life theme name (e.g. Faith, Creativity, Leadership)";
   }
 
   $("pillar-editor-grid").innerHTML = pillars
@@ -1281,7 +1278,7 @@ function renderDesignStudio() {
       <div class="pillar-edit-card">
         <input type="color" value="${escapeHtml(p.color)}" data-pillar-color="${idx}" aria-label="Life theme color">
         <input type="text" value="${escapeHtml(p.name)}" data-pillar-name="${idx}" maxlength="40" aria-label="Life theme name">
-        <button type="button" class="btn btn-ghost btn-sm" data-pillar-remove="${idx}" ${pillars.length <= 1 ? "disabled" : ""} title="Remove life theme">x</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-pillar-remove="${idx}" ${pillars.length <= 1 ? "disabled" : ""} title="Remove life theme">Remove</button>
       </div>`
     )
     .join("");
@@ -1545,8 +1542,16 @@ function bindEvents() {
     }
   };
 
+  const openConfirmModal = ({ title, message, confirmLabel, onConfirm }) => {
+    $("confirm-modal-title").textContent = title;
+    $("confirm-modal-message").textContent = message;
+    $("btn-confirm-proceed").textContent = confirmLabel || "Confirm";
+    state.pendingConfirmAction = onConfirm;
+    $("confirm-modal").classList.remove("hidden");
+  };
+
   const closeConfirmModal = () => {
-    state.pendingDeleteId = null;
+    state.pendingConfirmAction = null;
     $("confirm-modal").classList.add("hidden");
   };
 
@@ -1561,16 +1566,10 @@ function bindEvents() {
   });
 
   $("btn-confirm-proceed").onclick = async () => {
-    const id = state.pendingDeleteId;
+    const action = state.pendingConfirmAction;
     closeConfirmModal();
-    if (!id) return;
-    try {
-      await api(`/api/journal/captures/${id}`, { method: "DELETE" });
-      toast("Entry removed.");
-      await loadChapter();
-      if (state.activeView === "stream") await loadJournalStream();
-    } catch (err) {
-      toast(err.message);
+    if (typeof action === "function") {
+      await action();
     }
   };
 
@@ -1593,8 +1592,22 @@ function bindEvents() {
 
       const delBtn = ev.target.closest("[data-del-capture]");
       if (delBtn) {
-        state.pendingDeleteId = delBtn.dataset.delCapture;
-        $("confirm-modal").classList.remove("hidden");
+        const capId = delBtn.dataset.delCapture;
+        openConfirmModal({
+          title: "Remove Entry",
+          message: "Remove this entry from your journal? Linked signals will also be removed.",
+          confirmLabel: "Remove Entry",
+          onConfirm: async () => {
+            try {
+              await api(`/api/journal/captures/${capId}`, { method: "DELETE" });
+              toast("Entry removed.");
+              await loadChapter();
+              if (state.activeView === "stream") await loadJournalStream();
+            } catch (err) {
+              toast(err.message);
+            }
+          },
+        });
         return;
       }
 
@@ -1960,23 +1973,30 @@ function bindEvents() {
   };
 
   $("pillar-editor-grid").onclick = (ev) => {
-    const rIdx = ev.target.dataset.pillarRemove;
-    if (rIdx == null) return;
+    const removeBtn = ev.target.closest("[data-pillar-remove]");
+    if (!removeBtn) return;
+    const idx = parseInt(removeBtn.dataset.pillarRemove, 10);
     const list = (state.user.pillars_config || []).slice();
     if (list.length <= 1) {
       toast("Keep at least 1 active life theme.");
       return;
     }
-    list.splice(parseInt(rIdx, 10), 1);
-    persistPillarsNow(list, "Life theme removed.");
+    const target = list[idx];
+    if (!target) return;
+    openConfirmModal({
+      title: "Remove Life Theme",
+      message: `Remove "${target.name}" from your Life Themes? Existing journal entries remain safe and can be reassigned anytime.`,
+      confirmLabel: "Remove Life Theme",
+      onConfirm: async () => {
+        const nextList = (state.user.pillars_config || []).slice();
+        nextList.splice(idx, 1);
+        await persistPillarsNow(nextList, `Removed "${target.name}".`);
+      },
+    });
   };
 
   $("btn-add-pillar").onclick = () => {
     const list = (state.user.pillars_config || []).slice();
-    if (list.length >= 7) {
-      toast("Maximum of 7 life themes reached; remove one to add another.");
-      return;
-    }
     const name = $("new-pillar-name").value.trim();
     if (!name) {
       toast("Enter a life theme name first.");

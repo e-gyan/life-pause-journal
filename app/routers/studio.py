@@ -20,7 +20,6 @@ from app.services.defaults import default_user_studio_config, load_default_pilla
 router = APIRouter(prefix="/api/studio", tags=["studio"])
 
 ALLOWED_IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
-MAX_PILLARS = 7
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
@@ -35,10 +34,10 @@ def _slugify_pillar(name: str, existing: set[str]) -> str:
 
 
 def _normalize_pillars(raw_pillars: list[dict]) -> list[dict]:
-    if len(raw_pillars) < 1 or len(raw_pillars) > MAX_PILLARS:
+    if len(raw_pillars) < 1:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Configure between 1 and {MAX_PILLARS} life themes.",
+            detail="Keep at least 1 active life theme.",
         )
     normalized: list[dict] = []
     seen_ids: set[str] = set()

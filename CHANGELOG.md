@@ -4,6 +4,12 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.7.0] - 2026-12-15
+
+### Changed
+- Removed the 7-item cap on Life Themes in Design Studio and `PATCH /api/studio/preferences` so users can add as many custom Life Themes as they choose (minimum 1 active theme).
+- Added a confirmation dialog alert before removing any Life Theme in Design Studio while clarifying that existing journal entries remain safe.
+
 ## [0.6.1] - 2026-12-15
 
 ### Fixed
