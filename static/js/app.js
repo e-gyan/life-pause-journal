@@ -233,11 +233,14 @@ function applyStudioTheme(studioConfig) {
 
   const bannerEl = $("hero-banner");
   if (bannerEl) {
+    bannerEl.classList.remove("gradient-mode", "gradient-sunset-mode");
     if (studioConfig.banner === "gradient") {
       bannerEl.classList.add("gradient-mode");
       bannerEl.style.backgroundImage = "";
+    } else if (studioConfig.banner === "gradient-sunset") {
+      bannerEl.classList.add("gradient-sunset-mode");
+      bannerEl.style.backgroundImage = "";
     } else {
-      bannerEl.classList.remove("gradient-mode");
       const url = studioConfig.banner || "/static/assets/art/sunlit_botanical.jpg";
       bannerEl.style.backgroundImage = `url('${url}')`;
     }
@@ -698,6 +701,23 @@ function renderAnalyticsKpis(k) {
 }
 
 function renderRadarSvg(pillars) {
+  if (!pillars || pillars.length < 3) {
+    $("radar-chart").innerHTML = (pillars || [])
+      .map(
+        (p) => `
+        <div style="width:100%;margin:6px 0;">
+          <div style="display:flex;justify-content:space-between;font-size:0.84rem;font-weight:600;margin-bottom:4px;">
+            <span>${escapeHtml(p.name)}</span>
+            <span>${p.score || 0}% (${p.count || 0})</span>
+          </div>
+          <div style="height:10px;border-radius:999px;background:var(--surface-alt);overflow:hidden;">
+            <div style="height:100%;width:${Math.max(8, p.score || 0)}%;background:${escapeHtml(p.color)};border-radius:999px;"></div>
+          </div>
+        </div>`
+      )
+      .join("") || '<p class="muted-label">Add life pillars in Design Studio to view balance.</p>';
+    return;
+  }
   const size = 270;
   const cx = size / 2;
   const cy = size / 2;
@@ -923,15 +943,22 @@ function renderDesignStudio() {
 
   $("pattern-grid").innerHTML = patterns
     .map(
-      (p) => `<button type="button" class="pattern-tile ${studio.pattern === p.id ? "active" : ""}" data-pattern-pick="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button>`
+      (p) => `
+        <button type="button" class="pattern-tile ${studio.pattern === p.id ? "active" : ""}" data-pattern-pick="${escapeHtml(p.id)}">
+          <div class="pattern-swatch" data-pattern="${escapeHtml(p.id)}"></div>
+          <span>${escapeHtml(p.name)}</span>
+        </button>`
     )
     .join("");
 
   $("banner-grid").innerHTML = banners
     .map((b) => {
-      const style = b.url === "gradient"
-        ? "background:linear-gradient(125deg, var(--primary), var(--accent), var(--secondary));"
-        : `background-image:url('${escapeHtml(b.url)}');`;
+      let style = `background-image:url('${escapeHtml(b.url)}');`;
+      if (b.url === "gradient") {
+        style = "background:linear-gradient(125deg, var(--primary), var(--accent), var(--secondary));";
+      } else if (b.url === "gradient-sunset") {
+        style = "background:linear-gradient(130deg, #B84A27, #E8A838, #6F42C1);";
+      }
       return `
         <button type="button" class="banner-tile ${studio.banner === b.url ? "active" : ""}" data-banner-pick="${escapeHtml(b.url)}">
           <div class="banner-thumb" style="${style}"></div>
@@ -941,12 +968,28 @@ function renderDesignStudio() {
     .join("");
 
   const pillars = state.user.pillars_config || [];
+  if ($("pillar-count-badge")) {
+    $("pillar-count-badge").textContent = `${pillars.length} / 7 pillars`;
+  }
+  const atLimit = pillars.length >= 7;
+  if ($("btn-add-pillar")) {
+    $("btn-add-pillar").disabled = atLimit;
+    $("btn-add-pillar").title = atLimit ? "Maximum of 7 pillars reached; remove one to add another." : "Add custom pillar";
+  }
+  if ($("new-pillar-name")) {
+    $("new-pillar-name").disabled = atLimit;
+    $("new-pillar-name").placeholder = atLimit
+      ? "7 of 7 pillars active; remove one to add a new pillar"
+      : "New pillar name (e.g. Faith, Creativity, Leadership)";
+  }
+
   $("pillar-editor-grid").innerHTML = pillars
     .map(
       (p, idx) => `
       <div class="pillar-edit-card">
-        <input type="color" value="${escapeHtml(p.color)}" data-pillar-color="${idx}">
-        <input type="text" value="${escapeHtml(p.name)}" data-pillar-name="${idx}" maxlength="40">
+        <input type="color" value="${escapeHtml(p.color)}" data-pillar-color="${idx}" aria-label="Pillar color">
+        <input type="text" value="${escapeHtml(p.name)}" data-pillar-name="${idx}" maxlength="40" aria-label="Pillar name">
+        <button type="button" class="btn btn-ghost btn-sm" data-pillar-remove="${idx}" ${pillars.length <= 1 ? "disabled" : ""} title="Remove pillar">x</button>
       </div>`
     )
     .join("");
@@ -1462,6 +1505,21 @@ function bindEvents() {
     ev.target.value = "";
   };
 
+  const persistPillarsNow = async (nextPillars, message) => {
+    try {
+      const saved = await api("/api/studio/preferences", {
+        method: "PATCH",
+        body: JSON.stringify({ pillars_config: nextPillars }),
+      });
+      state.user.pillars_config = saved.pillars_config;
+      populatePillarSelect();
+      renderDesignStudio();
+      toast(message);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
   $("pillar-editor-grid").oninput = (ev) => {
     const cIdx = ev.target.dataset.pillarColor;
     const nIdx = ev.target.dataset.pillarName;
@@ -1469,8 +1527,52 @@ function bindEvents() {
     if (nIdx != null) {
       const idx = parseInt(nIdx, 10);
       state.user.pillars_config[idx].name = ev.target.value;
-      state.user.pillars_config[idx].short = ev.target.value.split(" ")[0] || ev.target.value;
+      state.user.pillars_config[idx].short = ev.target.value.trim().split(" ")[0] || ev.target.value;
     }
+  };
+
+  $("pillar-editor-grid").onclick = (ev) => {
+    const rIdx = ev.target.dataset.pillarRemove;
+    if (rIdx == null) return;
+    const list = (state.user.pillars_config || []).slice();
+    if (list.length <= 1) {
+      toast("Keep at least 1 active life pillar.");
+      return;
+    }
+    list.splice(parseInt(rIdx, 10), 1);
+    persistPillarsNow(list, "Pillar removed.");
+  };
+
+  $("btn-add-pillar").onclick = () => {
+    const list = (state.user.pillars_config || []).slice();
+    if (list.length >= 7) {
+      toast("Maximum of 7 pillars reached; remove one to add another.");
+      return;
+    }
+    const name = $("new-pillar-name").value.trim();
+    if (!name) {
+      toast("Enter a pillar name first.");
+      return;
+    }
+    const color = $("new-pillar-color").value || "#7C5CFF";
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 28) || ("pillar_" + Date.now());
+    list.push({
+      id: slug,
+      name,
+      short: name.split(" ")[0].slice(0, 16),
+      color,
+      icon: "spark",
+      weight: 1.0,
+      description: "",
+    });
+    $("new-pillar-name").value = "";
+    persistPillarsNow(list, "Pillar added.");
+  };
+
+  $("btn-reset-pillars").onclick = () => {
+    if (!state.catalog || !state.catalog.default_pillars) return;
+    const defaults = JSON.parse(JSON.stringify(state.catalog.default_pillars));
+    persistPillarsNow(defaults, "Default 7 pillars restored.");
   };
 
   $("btn-save-studio").onclick = async () => {

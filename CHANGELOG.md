@@ -4,6 +4,13 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.4.0] - 2026-12-15
+
+### Added
+- Full pillar management in Design Studio allowing users to add, rename, recolor, remove, and reset between 1 and 7 custom life pillars (`PATCH /api/studio/preferences`).
+- Expanded Design Studio catalog to 10 colorful palettes (including Saffron Ochre, Amethyst Studio, Desert Canyon, Matcha Blossom, Nordic Indigo, and Obsidian Emerald), 12 artistic textures and patterns with live miniature preview swatches, and 8 cover artworks (including 4 new bespoke editorial paintings and Sunset Atelier gradient).
+- Adaptive Life Balance visualization in Personal Analytics for 1 to 7 custom pillars.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

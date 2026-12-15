@@ -1,12 +1,16 @@
 /* Life Pause Journal Service Worker for swift PWA shell loading. */
-const CACHE_NAME = "life-pause-v0.3.0";
+const CACHE_NAME = "life-pause-v0.4.0";
 const SHELL_ASSETS = [
   "/",
   "/static/css/app.css",
   "/static/js/app.js",
   "/static/assets/art/icon.svg",
   "/static/assets/art/sunlit_botanical.jpg",
-  "/static/assets/art/coastal_horizon.jpg"
+  "/static/assets/art/coastal_horizon.jpg",
+  "/static/assets/art/golden_desert.jpg",
+  "/static/assets/art/emerald_meadow.jpg",
+  "/static/assets/art/midnight_nebula.jpg",
+  "/static/assets/art/editorial_terrazzo.jpg"
 ];
 
 self.addEventListener("install", (event) => {

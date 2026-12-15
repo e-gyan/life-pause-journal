@@ -205,12 +205,18 @@ def test_pwa_shell_artistic_assets_and_catalog(isolated_env: Path) -> None:
             "/static/assets/art/icon.svg",
             "/static/assets/art/sunlit_botanical.jpg",
             "/static/assets/art/coastal_horizon.jpg",
+            "/static/assets/art/golden_desert.jpg",
+            "/static/assets/art/emerald_meadow.jpg",
+            "/static/assets/art/midnight_nebula.jpg",
+            "/static/assets/art/editorial_terrazzo.jpg",
             "/api/studio/catalog",
         ]:
             res = client.get(route)
             assert res.status_code == 200, f"Route failed: {route}"
         catalog = client.get("/api/studio/catalog").json()
-        assert len(catalog["themes"]["themes"]) >= 4
+        assert len(catalog["themes"]["themes"]) == 10
+        assert len(catalog["themes"]["patterns"]) == 12
+        assert len(catalog["themes"]["banners"]) == 8
         assert len(catalog["default_pillars"]) == 7
 
 
@@ -345,4 +351,35 @@ def test_capture_editing_pillar_override_and_analytics_date_filters(isolated_env
         # 4. Verify inverted custom date range returns 400
         bad = client.get(f"/api/analytics/personal?start_date={e_date}&end_date={s_date}")
         assert bad.status_code == 400
+
+
+def test_custom_pillar_add_rename_remove_and_seven_limit(isolated_env: Path) -> None:
+    app = create_app()
+    with TestClient(app) as client:
+        user = _register_user(client, "pillars@example.com", "Pillar Designer")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+        pillars = list(user["pillars_config"])
+        assert len(pillars) == 7
+
+        # Removing one pillar reduces count to 6
+        trimmed = pillars[:6]
+        res_trim = client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": trimmed})
+        assert res_trim.status_code == 200
+        assert len(res_trim.json()["pillars_config"]) == 6
+
+        # Adding a custom renamed pillar brings count back to 7 with generated slug id
+        trimmed.append({"name": "Faith and Service", "color": "#8E44AD"})
+        trimmed[0]["name"] = "Inner Clarity"
+        res_add = client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": trimmed})
+        assert res_add.status_code == 200
+        updated = res_add.json()["pillars_config"]
+        assert len(updated) == 7
+        assert updated[0]["name"] == "Inner Clarity"
+        assert updated[6]["id"] == "faith_and_service"
+        assert updated[6]["color"] == "#8E44AD"
+
+        # Exceeding 7 pillars or sending 0 pillars is rejected cleanly
+        too_many = updated + [{"name": "Extra Pillar", "color": "#111111"}]
+        assert client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": too_many}).status_code == 400
+        assert client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": []}).status_code == 400
 

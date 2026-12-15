@@ -60,14 +60,119 @@
         "border": "#CBE2D5"
       },
       "pattern": "botanical-dots",
-      "banner": "/static/assets/art/sunlit_botanical.jpg",
-      "font_display": "'Playfair Display', Georgia, serif",
+      "banner": "/static/assets/art/emerald_meadow.jpg",
+      "font_display": "'Fraunces', Georgia, serif",
+      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "saffron-ochre",
+      "name": "Saffron Ochre",
+      "description": "Golden marigold, cobalt blue spark, and warm cream.",
+      "mode": "light",
+      "colors": {
+        "primary": "#C97A16",
+        "secondary": "#235789",
+        "accent": "#D94E4E",
+        "canvas": "#FDF9F0",
+        "surface": "#FFFFFF",
+        "surface_alt": "#F6ECD7",
+        "ink": "#251E16",
+        "ink_muted": "#6B5E4E",
+        "border": "#E8D8BA"
+      },
+      "pattern": "handmade-paper",
+      "banner": "/static/assets/art/golden_desert.jpg",
+      "font_display": "'Fraunces', Georgia, serif",
+      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "amethyst-studio",
+      "name": "Amethyst Studio",
+      "description": "Regal plum violet, warm rose coral, and soft mist.",
+      "mode": "light",
+      "colors": {
+        "primary": "#6F42C1",
+        "secondary": "#D64572",
+        "accent": "#2AA198",
+        "canvas": "#F8F6FC",
+        "surface": "#FFFFFF",
+        "surface_alt": "#EFE9F8",
+        "ink": "#20192E",
+        "ink_muted": "#5E5472",
+        "border": "#DDD2EE"
+      },
+      "pattern": "watercolor-wash",
+      "banner": "/static/assets/art/editorial_terrazzo.jpg",
+      "font_display": "'Fraunces', Georgia, serif",
+      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "desert-canyon",
+      "name": "Desert Canyon",
+      "description": "Burnt sienna clay, turquoise sky, and warm sandstone.",
+      "mode": "light",
+      "colors": {
+        "primary": "#B84A27",
+        "secondary": "#1A8B9D",
+        "accent": "#E6A13C",
+        "canvas": "#FAF4EE",
+        "surface": "#FFFFFF",
+        "surface_alt": "#F2E4D8",
+        "ink": "#291B15",
+        "ink_muted": "#6E564B",
+        "border": "#E3CEBE"
+      },
+      "pattern": "deco-arches",
+      "banner": "/static/assets/art/golden_desert.jpg",
+      "font_display": "'Fraunces', Georgia, serif",
+      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "matcha-blossom",
+      "name": "Matcha Blossom",
+      "description": "Fresh matcha leaf, cherry rose, and soft pearl paper.",
+      "mode": "light",
+      "colors": {
+        "primary": "#4A7C59",
+        "secondary": "#C85A7C",
+        "accent": "#E09F3E",
+        "canvas": "#F7FAF5",
+        "surface": "#FFFFFF",
+        "surface_alt": "#EAF2E6",
+        "ink": "#1D2A21",
+        "ink_muted": "#55685A",
+        "border": "#D1E2CB"
+      },
+      "pattern": "woven-fabric",
+      "banner": "/static/assets/art/emerald_meadow.jpg",
+      "font_display": "'Fraunces', Georgia, serif",
+      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "nordic-indigo",
+      "name": "Nordic Indigo",
+      "description": "Crisp cobalt indigo, tangerine accent, and cool frost.",
+      "mode": "light",
+      "colors": {
+        "primary": "#2D4CC8",
+        "secondary": "#0E9AA7",
+        "accent": "#F47C3C",
+        "canvas": "#F4F7FC",
+        "surface": "#FFFFFF",
+        "surface_alt": "#E7EEF9",
+        "ink": "#141D33",
+        "ink_muted": "#52607D",
+        "border": "#CFDCEF"
+      },
+      "pattern": "editorial-stripes",
+      "banner": "/static/assets/art/editorial_terrazzo.jpg",
+      "font_display": "'Fraunces', Georgia, serif",
       "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
     },
     {
       "id": "midnight-atelier",
       "name": "Midnight Atelier",
-      "description": "Deep indigo studio, luminous coral, and brushed gold accents.",
+      "description": "Deep indigo studio, luminous coral, and brushed gold.",
       "mode": "dark",
       "colors": {
         "primary": "#FF7A59",
@@ -80,23 +185,55 @@
         "ink_muted": "#A9B2C7",
         "border": "#303854"
       },
+      "pattern": "constellation-dots",
+      "banner": "/static/assets/art/midnight_nebula.jpg",
+      "font_display": "'Fraunces', Georgia, serif",
+      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "obsidian-emerald",
+      "name": "Obsidian Emerald",
+      "description": "Deep forest slate, radiant jade, and warm copper.",
+      "mode": "dark",
+      "colors": {
+        "primary": "#2DD4A4",
+        "secondary": "#E88B5A",
+        "accent": "#F2C14E",
+        "canvas": "#101A18",
+        "surface": "#172623",
+        "surface_alt": "#203430",
+        "ink": "#EFF7F4",
+        "ink_muted": "#9BB5AD",
+        "border": "#2C453F"
+      },
       "pattern": "atelier-grid",
-      "banner": "/static/assets/art/coastal_horizon.jpg",
+      "banner": "/static/assets/art/midnight_nebula.jpg",
       "font_display": "'Fraunces', Georgia, serif",
       "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
     }
   ],
   "patterns": [
     { "id": "linen-grain", "name": "Warm Linen Paper" },
+    { "id": "watercolor-wash", "name": "Watercolor Wash" },
     { "id": "botanical-dots", "name": "Botanical Polka" },
     { "id": "topographic-waves", "name": "Topographic Waves" },
-    { "id": "atelier-grid", "name": "Atelier Blueprint Grid" },
-    { "id": "terrazzo-spark", "name": "Terrazzo Studio" },
+    { "id": "atelier-grid", "name": "Atelier Blueprint" },
+    { "id": "terrazzo-spark", "name": "Terrazzo Confetti" },
+    { "id": "woven-fabric", "name": "Woven Editorial Cloth" },
+    { "id": "deco-arches", "name": "Art Deco Arches" },
+    { "id": "editorial-stripes", "name": "Silk Pinstripes" },
+    { "id": "constellation-dots", "name": "Starfield Dots" },
+    { "id": "handmade-paper", "name": "Handmade Fiber" },
     { "id": "clean-canvas", "name": "Pure Clean Canvas" }
   ],
   "banners": [
     { "id": "sunlit-botanical", "name": "Sunlit Botanical", "url": "/static/assets/art/sunlit_botanical.jpg" },
     { "id": "coastal-horizon", "name": "Coastal Horizon", "url": "/static/assets/art/coastal_horizon.jpg" },
-    { "id": "painterly-gradient", "name": "Painterly Prism", "url": "gradient" }
+    { "id": "golden-desert", "name": "Golden Desert", "url": "/static/assets/art/golden_desert.jpg" },
+    { "id": "emerald-meadow", "name": "Emerald Meadow", "url": "/static/assets/art/emerald_meadow.jpg" },
+    { "id": "midnight-nebula", "name": "Midnight Nebula", "url": "/static/assets/art/midnight_nebula.jpg" },
+    { "id": "editorial-terrazzo", "name": "Editorial Terrazzo", "url": "/static/assets/art/editorial_terrazzo.jpg" },
+    { "id": "painterly-gradient", "name": "Painterly Prism", "url": "gradient" },
+    { "id": "sunset-atelier", "name": "Sunset Atelier", "url": "gradient-sunset" }
   ]
 }

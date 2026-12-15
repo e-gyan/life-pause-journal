@@ -35,7 +35,8 @@ html, body {
 }
 
 /* Artistic Canvas Textures and SVG Patterns */
-body[data-pattern="linen-grain"] {
+body[data-pattern="linen-grain"],
+.pattern-swatch[data-pattern="linen-grain"] {
   background-image:
     radial-gradient(circle at 12% 10%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 42%),
     radial-gradient(circle at 88% 18%, color-mix(in srgb, var(--secondary) 12%, transparent), transparent 40%),
@@ -43,7 +44,16 @@ body[data-pattern="linen-grain"] {
     repeating-linear-gradient(-45deg, color-mix(in srgb, var(--border) 14%, transparent) 0 1px, transparent 1px 10px);
 }
 
-body[data-pattern="botanical-dots"] {
+body[data-pattern="watercolor-wash"],
+.pattern-swatch[data-pattern="watercolor-wash"] {
+  background-image:
+    radial-gradient(ellipse at 18% 15%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 48%),
+    radial-gradient(ellipse at 82% 24%, color-mix(in srgb, var(--secondary) 16%, transparent), transparent 46%),
+    radial-gradient(ellipse at 50% 88%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 52%);
+}
+
+body[data-pattern="botanical-dots"],
+.pattern-swatch[data-pattern="botanical-dots"] {
   background-image:
     radial-gradient(color-mix(in srgb, var(--secondary) 24%, transparent) 1.5px, transparent 1.5px),
     radial-gradient(color-mix(in srgb, var(--accent) 22%, transparent) 1.5px, transparent 1.5px);
@@ -51,28 +61,75 @@ body[data-pattern="botanical-dots"] {
   background-position: 0 0, 14px 14px;
 }
 
-body[data-pattern="topographic-waves"] {
+body[data-pattern="topographic-waves"],
+.pattern-swatch[data-pattern="topographic-waves"] {
   background-image:
     radial-gradient(circle at 15% 20%, color-mix(in srgb, var(--primary) 13%, transparent), transparent 38%),
-    repeating-radial-gradient(circle at 85% 85%, transparent 0 18px, color-mix(in srgb, var(--secondary) 10%, transparent) 18px 19px);
+    repeating-radial-gradient(circle at 85% 85%, transparent 0 18px, color-mix(in srgb, var(--secondary) 11%, transparent) 18px 19px);
 }
 
-body[data-pattern="atelier-grid"] {
+body[data-pattern="atelier-grid"],
+.pattern-swatch[data-pattern="atelier-grid"] {
   background-image:
     linear-gradient(to right, color-mix(in srgb, var(--border) 42%, transparent) 1px, transparent 1px),
     linear-gradient(to bottom, color-mix(in srgb, var(--border) 42%, transparent) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 
-body[data-pattern="terrazzo-spark"] {
+body[data-pattern="terrazzo-spark"],
+.pattern-swatch[data-pattern="terrazzo-spark"] {
   background-image:
-    radial-gradient(circle at 20% 25%, color-mix(in srgb, var(--primary) 16%, transparent) 4px, transparent 5px),
-    radial-gradient(circle at 75% 40%, color-mix(in srgb, var(--secondary) 16%, transparent) 5px, transparent 6px),
-    radial-gradient(circle at 50% 80%, color-mix(in srgb, var(--accent) 20%, transparent) 4px, transparent 5px);
-  background-size: 96px 96px;
+    radial-gradient(circle at 20% 25%, color-mix(in srgb, var(--primary) 20%, transparent) 4px, transparent 5px),
+    radial-gradient(circle at 75% 40%, color-mix(in srgb, var(--secondary) 20%, transparent) 5px, transparent 6px),
+    radial-gradient(circle at 50% 80%, color-mix(in srgb, var(--accent) 24%, transparent) 4px, transparent 5px);
+  background-size: 84px 84px;
 }
 
-body[data-pattern="clean-canvas"] {
+body[data-pattern="woven-fabric"],
+.pattern-swatch[data-pattern="woven-fabric"] {
+  background-image:
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--primary) 7%, transparent) 0 2px, transparent 2px 10px),
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--secondary) 7%, transparent) 0 2px, transparent 2px 10px);
+}
+
+body[data-pattern="deco-arches"],
+.pattern-swatch[data-pattern="deco-arches"] {
+  background-image:
+    radial-gradient(circle at 50% 100%, transparent 18px, color-mix(in srgb, var(--accent) 18%, transparent) 19px 20px, transparent 21px),
+    radial-gradient(circle at 0% 100%, transparent 18px, color-mix(in srgb, var(--primary) 14%, transparent) 19px 20px, transparent 21px),
+    radial-gradient(circle at 100% 100%, transparent 18px, color-mix(in srgb, var(--primary) 14%, transparent) 19px 20px, transparent 21px);
+  background-size: 42px 24px;
+}
+
+body[data-pattern="editorial-stripes"],
+.pattern-swatch[data-pattern="editorial-stripes"] {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--primary) 8%, transparent) 0 2px,
+    transparent 2px 14px
+  );
+}
+
+body[data-pattern="constellation-dots"],
+.pattern-swatch[data-pattern="constellation-dots"] {
+  background-image:
+    radial-gradient(circle at 18% 22%, color-mix(in srgb, var(--accent) 42%, transparent) 1.5px, transparent 2px),
+    radial-gradient(circle at 64% 16%, color-mix(in srgb, var(--primary) 34%, transparent) 1.2px, transparent 2px),
+    radial-gradient(circle at 82% 72%, color-mix(in srgb, var(--secondary) 38%, transparent) 1.6px, transparent 2.2px),
+    radial-gradient(circle at 36% 78%, color-mix(in srgb, var(--ink-muted) 26%, transparent) 1px, transparent 1.6px);
+  background-size: 72px 72px;
+}
+
+body[data-pattern="handmade-paper"],
+.pattern-swatch[data-pattern="handmade-paper"] {
+  background-image:
+    radial-gradient(ellipse at 30% 30%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 55%),
+    repeating-linear-gradient(12deg, color-mix(in srgb, var(--border) 24%, transparent) 0 1px, transparent 1px 16px),
+    repeating-linear-gradient(104deg, color-mix(in srgb, var(--primary) 7%, transparent) 0 1px, transparent 1px 22px);
+}
+
+body[data-pattern="clean-canvas"],
+.pattern-swatch[data-pattern="clean-canvas"] {
   background-image: none;
 }
 
@@ -389,6 +446,10 @@ textarea {
 
 .hero-banner.gradient-mode {
   background-image: linear-gradient(125deg, var(--primary) 0%, var(--accent) 52%, var(--secondary) 100%) !important;
+}
+
+.hero-banner.gradient-sunset-mode {
+  background-image: linear-gradient(130deg, #B84A27 0%, #E8A838 45%, #6F42C1 100%) !important;
 }
 
 .hero-scrim {
@@ -990,6 +1051,14 @@ textarea {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
 }
 
+.pattern-swatch {
+  height: 44px;
+  border-radius: 7px;
+  background-color: var(--canvas);
+  border: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+
 .banner-thumb {
   height: 58px;
   border-radius: 8px;
@@ -1000,7 +1069,7 @@ textarea {
 
 .pillar-editor-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 10px;
 }
 
@@ -1020,6 +1089,26 @@ textarea {
   border: none;
   background: transparent;
   cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pillar-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.pillar-add-row input[type="color"] {
+  width: 40px;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 2px;
+  background: var(--surface);
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .muted-label { font-size: 0.84rem; color: var(--ink-muted); }

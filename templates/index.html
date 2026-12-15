@@ -446,10 +446,21 @@
 
         <article class="card stack-md">
           <div class="card-header">
-            <h3>Editable Life Pillars</h3>
-            <span class="muted-label">Rename or recolor any pillar</span>
+            <div>
+              <h3>Editable Life Pillars</h3>
+              <p class="muted-label">Add, rename, recolor, or remove pillars (up to 7 as you choose).</p>
+            </div>
+            <div class="btn-group">
+              <span id="pillar-count-badge" class="art-chip">7 / 7 pillars</span>
+              <button type="button" id="btn-reset-pillars" class="btn btn-soft btn-sm">Reset Defaults</button>
+            </div>
           </div>
           <div id="pillar-editor-grid" class="pillar-editor-grid"></div>
+          <div class="pillar-add-row">
+            <input type="color" id="new-pillar-color" value="#7C5CFF" aria-label="New pillar color">
+            <input type="text" id="new-pillar-name" maxlength="40" placeholder="New pillar name (e.g. Faith, Creativity, Leadership)">
+            <button type="button" id="btn-add-pillar" class="btn btn-secondary btn-sm">Add Pillar</button>
+          </div>
         </article>
 
         <article class="card privacy-card">

@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.3.0`  
+**Version:** `0.4.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -69,7 +69,7 @@ Async SQLAlchemy Storage (SQLite WAL default; PostgreSQL production ready)
 | `config/themes.json` | File-backed artistic palettes, canvas patterns, textures, and banner artwork presets. |
 | `config/pillars.json` | File-backed default 7 life pillars with colors, labels, and target weights. |
 | `templates/index.html` | Semantic responsive Web and Mobile PWA shell. |
-| `static/css/app.css` | CSS-variable-driven colorful theme system with 6 artistic surface patterns and responsive mobile dock. |
+| `static/css/app.css` | CSS-variable-driven colorful theme system with 12 artistic surface patterns and responsive mobile dock. |
 | `static/js/app.js` | Zero-dependency PWA client, MediaRecorder voice capture, SVG radar and trend charts, and live Design Studio. |
 | `static/sw.js` | Service Worker caching the application shell for swift repeat openings. |
 
@@ -92,7 +92,7 @@ Life Pause Journal enforces defense-in-depth controls designed to support GDPR, 
 
 ---
 
-## 6. Flexible Setup and Quick Start
+## 6. Setup and Quick Start
 
 ### Prerequisites
 - Python `3.11+`
@@ -131,7 +131,7 @@ When `APP_ENV=development` and `ENABLE_DEMO_SEED=true`, startup automatically cr
 ## 7. Zero-Code UI Customization
 
 Users can tailor the visual experience without editing source code:
-- **In-App Design Studio:** Switch between curated colorful presets, adjust Primary, Secondary, Accent, and Canvas colors, choose from 6 surface textures and patterns, select or upload cover artwork, edit journal title and subtitle, and rename or recolor life pillars.
+- **In-App Design Studio:** Switch between 10 curated colorful palettes, adjust Primary, Secondary, Accent, and Canvas colors, choose from 12 surface textures and patterns with live miniature swatches, select from 8 cover artworks or upload custom art, edit journal title and subtitle, and add, rename, recolor, remove, or reset up to 7 life pillars.
 - **Configuration Files:** Administrators may add global presets directly in `config/themes.json` and `config/pillars.json`.
 
 ---

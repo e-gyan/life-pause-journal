@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from pathlib import Path
 
@@ -19,6 +20,54 @@ from app.services.defaults import default_user_studio_config, load_default_pilla
 router = APIRouter(prefix="/api/studio", tags=["studio"])
 
 ALLOWED_IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_PILLARS = 7
+HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _slugify_pillar(name: str, existing: set[str]) -> str:
+    base = re.sub(r"[^a-z0-9]+", "_", name.strip().lower()).strip("_")[:32] or "pillar"
+    candidate = base
+    counter = 2
+    while candidate in existing:
+        candidate = f"{base[:26]}_{counter}"
+        counter += 1
+    return candidate
+
+
+def _normalize_pillars(raw_pillars: list[dict]) -> list[dict]:
+    if len(raw_pillars) < 1 or len(raw_pillars) > MAX_PILLARS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Configure between 1 and {MAX_PILLARS} life pillars.",
+        )
+    normalized: list[dict] = []
+    seen_ids: set[str] = set()
+    for item in raw_pillars:
+        name = str(item.get("name", "")).strip()[:40]
+        if not name:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Every life pillar requires a name.",
+            )
+        raw_id = str(item.get("id", "")).strip().lower()
+        pid = raw_id if (raw_id and re.match(r"^[a-z0-9_]{1,36}$", raw_id) and raw_id not in seen_ids) else _slugify_pillar(name, seen_ids)
+        seen_ids.add(pid)
+        color = str(item.get("color", "#D95D39")).strip()
+        if not HEX_COLOR_RE.match(color):
+            color = "#D95D39"
+        short = str(item.get("short", "")).strip()[:16] or name.split(" ")[0][:16]
+        normalized.append(
+            {
+                "id": pid,
+                "name": name,
+                "short": short,
+                "color": color,
+                "icon": str(item.get("icon", "spark"))[:24],
+                "weight": float(item.get("weight", 1.0)),
+                "description": str(item.get("description", "")).strip()[:160],
+            }
+        )
+    return normalized
 
 
 @router.get("/catalog")
@@ -42,12 +91,7 @@ async def update_studio_preferences(
         merged.update(payload.studio_config)
         user.studio_config = merged
     if payload.pillars_config is not None:
-        if len(payload.pillars_config) == 0 or len(payload.pillars_config) > 12:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Configure between 1 and 12 life pillars.",
-            )
-        user.pillars_config = payload.pillars_config
+        user.pillars_config = _normalize_pillars(payload.pillars_config)
 
     await record_audit(db, user_id=user.id, action="update", resource="studio", detail="Design studio updated.")
     await db.commit()
