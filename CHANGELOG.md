@@ -4,6 +4,12 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.7.2] - 2026-12-15
+
+### Fixed
+- Upgraded text input fields across Daily Pulse, Top 3 Outcomes, Decision Ledger, Quick Capture, and Design Studio to wrap seamlessly and auto-grow vertically whenever text exceeds the box width.
+- Added strict word wrapping (`overflow-wrap: anywhere`) across all journal, analytics, and business cards to prevent horizontal overflow.
+
 ## [0.7.1] - 2026-12-15
 
 ### Fixed

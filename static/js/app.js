@@ -198,6 +198,16 @@ function toast(message) {
   setTimeout(() => el.remove(), 3000);
 }
 
+function autoSizeTextarea(el) {
+  if (!el || el.tagName !== "TEXTAREA") return;
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+function refreshAutoWrapFields(root = document) {
+  root.querySelectorAll("textarea.auto-wrap-field, #capture-input, .edit-capture-textarea").forEach(autoSizeTextarea);
+}
+
 async function api(path, options = {}) {
   const headers = Object.assign({}, options.headers || {});
   if (state.csrfToken && options.method && options.method !== "GET") {
@@ -389,6 +399,7 @@ function renderChapter(chapter) {
 
   renderOutcomes(chapter.top_outcomes || []);
   renderCaptures(chapter.captures || []);
+  refreshAutoWrapFields();
 }
 
 function renderOutcomes(outcomes) {
@@ -1280,11 +1291,12 @@ function renderDesignStudio() {
       (p, idx) => `
       <div class="pillar-edit-card">
         <input type="color" value="${escapeHtml(p.color)}" data-pillar-color="${idx}" aria-label="Life theme color">
-        <input type="text" value="${escapeHtml(p.name)}" data-pillar-name="${idx}" maxlength="40" aria-label="Life theme name">
+        <textarea rows="1" class="auto-wrap-field" data-pillar-name="${idx}" maxlength="40" aria-label="Life theme name">${escapeHtml(p.name)}</textarea>
         <button type="button" class="btn btn-ghost btn-sm" data-pillar-remove="${idx}" ${pillars.length <= 1 ? "disabled" : ""} title="Remove life theme">Remove</button>
       </div>`
     )
     .join("");
+  refreshAutoWrapFields($("view-studio"));
 }
 
 /* Auth and Boot */
@@ -1562,9 +1574,22 @@ function bindEvents() {
   $("confirm-modal").onclick = (ev) => {
     if (ev.target === $("confirm-modal")) closeConfirmModal();
   };
+  document.addEventListener("input", (ev) => {
+    if (ev.target && ev.target.tagName === "TEXTAREA") {
+      autoSizeTextarea(ev.target);
+    }
+  });
+
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && !$("confirm-modal").classList.contains("hidden")) {
       closeConfirmModal();
+      return;
+    }
+    if (ev.key === "Enter" && ev.target && ev.target.classList && ev.target.classList.contains("auto-wrap-field")) {
+      ev.preventDefault();
+      if (ev.target.id === "new-outcome-title") $("btn-add-outcome").click();
+      else if (ev.target.id === "new-pillar-name") $("btn-add-pillar").click();
+      else if (ev.target.id === "dec-title" || ev.target.id === "dec-expected") $("decision-form").requestSubmit();
     }
   });
 
@@ -1618,6 +1643,7 @@ function bindEvents() {
       if (editBtn) {
         state.editingCaptureId = editBtn.dataset.editCapture;
         rerenderFn();
+        refreshAutoWrapFields(containerEl);
         return;
       }
 

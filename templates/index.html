@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.7.1">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.7.2">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -204,7 +204,7 @@
 
               <label class="field">
                 <span>Chapter Headline</span>
-                <input type="text" id="pulse-headline" placeholder="One line that defines today">
+                <textarea id="pulse-headline" rows="1" class="auto-wrap-field" maxlength="200" placeholder="One line that defines today"></textarea>
               </label>
 
               <div class="metric-grid">
@@ -252,7 +252,7 @@
               </div>
               <div id="outcomes-list" class="stack-sm"></div>
               <div class="inline-add">
-                <input type="text" id="new-outcome-title" placeholder="Add key outcome">
+                <textarea id="new-outcome-title" rows="1" class="auto-wrap-field" maxlength="200" placeholder="Add key outcome"></textarea>
                 <select id="new-outcome-domain" aria-label="Outcome domain">
                   <option value="business">Business</option>
                   <option value="personal">Personal</option>
@@ -457,8 +457,8 @@
             </div>
           </div>
           <form id="decision-form" class="decision-inline-form">
-            <input type="text" id="dec-title" required placeholder="Decision title">
-            <input type="text" id="dec-expected" placeholder="Expected outcome">
+            <textarea id="dec-title" rows="1" class="auto-wrap-field" required maxlength="240" placeholder="Decision title"></textarea>
+            <textarea id="dec-expected" rows="1" class="auto-wrap-field" maxlength="1000" placeholder="Expected outcome"></textarea>
             <input type="number" id="dec-confidence" min="1" max="10" value="7" title="Confidence 1 to 10">
             <input type="number" id="dec-days" min="1" max="365" value="30" title="Review in days">
             <button type="submit" class="btn btn-secondary btn-sm">Log Decision</button>
@@ -497,11 +497,11 @@
             <div class="metric-grid">
               <label class="field">
                 <span>Journal Title</span>
-                <input type="text" id="studio-title" maxlength="60">
+                <textarea id="studio-title" rows="1" class="auto-wrap-field" maxlength="60"></textarea>
               </label>
               <label class="field">
                 <span>Subtitle</span>
-                <input type="text" id="studio-subtitle" maxlength="100">
+                <textarea id="studio-subtitle" rows="1" class="auto-wrap-field" maxlength="100"></textarea>
               </label>
             </div>
           </article>
@@ -534,7 +534,7 @@
           <div id="pillar-editor-grid" class="pillar-editor-grid"></div>
           <div class="pillar-add-row">
             <input type="color" id="new-pillar-color" value="#7C5CFF" aria-label="New life theme color">
-            <input type="text" id="new-pillar-name" maxlength="40" placeholder="New life theme name (e.g. Faith, Creativity, Leadership)">
+            <textarea id="new-pillar-name" rows="1" class="auto-wrap-field" maxlength="40" placeholder="New life theme name (e.g. Faith, Creativity, Leadership)"></textarea>
             <button type="button" id="btn-add-pillar" class="btn btn-secondary btn-sm">Add Life Theme</button>
           </div>
         </article>
@@ -601,6 +601,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=0.7.1" defer></script>
+  <script src="/static/js/app.js?v=0.7.2" defer></script>
 </body>
 </html>

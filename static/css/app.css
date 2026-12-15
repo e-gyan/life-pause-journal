@@ -303,6 +303,37 @@ input:focus, textarea:focus, select:focus {
 textarea {
   resize: vertical;
   min-height: 92px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow-x: hidden;
+  line-height: 1.5;
+}
+
+textarea.auto-wrap-field {
+  min-height: 40px;
+  height: auto;
+  resize: none;
+  overflow: hidden;
+  line-height: 1.4;
+}
+
+.card,
+.capture-body,
+.formatted-body,
+.biz-signal-title,
+.biz-headline,
+.biz-story,
+.outcome-row,
+.decision-card,
+.digest-pre,
+.insight-box,
+.alert-box,
+.entity-card,
+.signal-row {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .btn {
