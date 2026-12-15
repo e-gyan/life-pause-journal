@@ -4,6 +4,11 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.4.2] - 2026-12-15
+
+### Changed
+- Standardized user-facing terminology across the Sign In page, Quick Capture selector, Daily Stream grouping, Personal Analytics balance chart, Design Studio, API validation messages, and README to "Life Themes".
+
 ## [0.4.1] - 2026-12-15
 
 ### Changed

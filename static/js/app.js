@@ -260,7 +260,7 @@ function populatePillarSelect() {
   const select = $("pillar-hint");
   if (!select || !state.user) return;
   const pillars = state.user.pillars_config || [];
-  select.innerHTML = '<option value="">Auto Pillar</option>' +
+  select.innerHTML = '<option value="">Auto Life Theme</option>' +
     pillars.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join("");
 }
 
@@ -715,7 +715,7 @@ function renderRadarSvg(pillars) {
           </div>
         </div>`
       )
-      .join("") || '<p class="muted-label">Add life pillars in Design Studio to view balance.</p>';
+      .join("") || '<p class="muted-label">Add life themes in Design Studio to view balance.</p>';
     return;
   }
   const size = 270;
@@ -762,7 +762,7 @@ function renderRadarSvg(pillars) {
   });
 
   $("radar-chart").innerHTML = `
-    <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="7 Pillar Life Balance">
+    <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Life Themes Balance">
       ${rings.join("")}
       ${axes.join("")}
       <polygon points="${dataPts}" fill="var(--primary)" fill-opacity="0.22" stroke="var(--primary)" stroke-width="2.5"/>
@@ -773,7 +773,7 @@ function renderRadarSvg(pillars) {
 function renderDriftAlerts(alerts) {
   $("drift-alerts").innerHTML = alerts.length
     ? alerts.map((a) => `<div class="alert-box">${escapeHtml(a)}</div>`).join("")
-    : '<div class="insight-box">All active life pillars are balanced within this window.</div>';
+    : '<div class="insight-box">All active life themes are balanced within this window.</div>';
 }
 
 function renderTrendsSvg(trends) {
@@ -969,27 +969,27 @@ function renderDesignStudio() {
 
   const pillars = state.user.pillars_config || [];
   if ($("pillar-count-badge")) {
-    $("pillar-count-badge").textContent = `${pillars.length} / 7 themes`;
+    $("pillar-count-badge").textContent = `${pillars.length} / 7 life themes`;
   }
   const atLimit = pillars.length >= 7;
   if ($("btn-add-pillar")) {
     $("btn-add-pillar").disabled = atLimit;
-    $("btn-add-pillar").title = atLimit ? "Maximum of 7 themes reached; remove one to add another." : "Add custom theme";
+    $("btn-add-pillar").title = atLimit ? "Maximum of 7 life themes reached; remove one to add another." : "Add custom life theme";
   }
   if ($("new-pillar-name")) {
     $("new-pillar-name").disabled = atLimit;
     $("new-pillar-name").placeholder = atLimit
-      ? "7 of 7 themes active; remove one to add a new theme"
-      : "New theme name (e.g. Faith, Creativity, Leadership)";
+      ? "7 of 7 life themes active; remove one to add a new life theme"
+      : "New life theme name (e.g. Faith, Creativity, Leadership)";
   }
 
   $("pillar-editor-grid").innerHTML = pillars
     .map(
       (p, idx) => `
       <div class="pillar-edit-card">
-        <input type="color" value="${escapeHtml(p.color)}" data-pillar-color="${idx}" aria-label="Theme color">
-        <input type="text" value="${escapeHtml(p.name)}" data-pillar-name="${idx}" maxlength="40" aria-label="Theme name">
-        <button type="button" class="btn btn-ghost btn-sm" data-pillar-remove="${idx}" ${pillars.length <= 1 ? "disabled" : ""} title="Remove theme">x</button>
+        <input type="color" value="${escapeHtml(p.color)}" data-pillar-color="${idx}" aria-label="Life theme color">
+        <input type="text" value="${escapeHtml(p.name)}" data-pillar-name="${idx}" maxlength="40" aria-label="Life theme name">
+        <button type="button" class="btn btn-ghost btn-sm" data-pillar-remove="${idx}" ${pillars.length <= 1 ? "disabled" : ""} title="Remove life theme">x</button>
       </div>`
     )
     .join("");
@@ -1536,22 +1536,22 @@ function bindEvents() {
     if (rIdx == null) return;
     const list = (state.user.pillars_config || []).slice();
     if (list.length <= 1) {
-      toast("Keep at least 1 active theme.");
+      toast("Keep at least 1 active life theme.");
       return;
     }
     list.splice(parseInt(rIdx, 10), 1);
-    persistPillarsNow(list, "Theme removed.");
+    persistPillarsNow(list, "Life theme removed.");
   };
 
   $("btn-add-pillar").onclick = () => {
     const list = (state.user.pillars_config || []).slice();
     if (list.length >= 7) {
-      toast("Maximum of 7 themes reached; remove one to add another.");
+      toast("Maximum of 7 life themes reached; remove one to add another.");
       return;
     }
     const name = $("new-pillar-name").value.trim();
     if (!name) {
-      toast("Enter a theme name first.");
+      toast("Enter a life theme name first.");
       return;
     }
     const color = $("new-pillar-color").value || "#7C5CFF";
@@ -1566,13 +1566,13 @@ function bindEvents() {
       description: "",
     });
     $("new-pillar-name").value = "";
-    persistPillarsNow(list, "Theme added.");
+    persistPillarsNow(list, "Life theme added.");
   };
 
   $("btn-reset-pillars").onclick = () => {
     if (!state.catalog || !state.catalog.default_pillars) return;
     const defaults = JSON.parse(JSON.stringify(state.catalog.default_pillars));
-    persistPillarsNow(defaults, "Default 7 themes restored.");
+    persistPillarsNow(defaults, "Default 7 life themes restored.");
   };
 
   $("btn-save-studio").onclick = async () => {

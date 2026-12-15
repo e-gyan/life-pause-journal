@@ -27,7 +27,7 @@
         <h1>Pause daily.<br>Build a clear year.</h1>
         <p>Personal reflection paired with quiet business intelligence. Encrypted at rest; swift on every device.</p>
         <div class="auth-pill-row">
-          <span class="art-chip">Themes</span>
+          <span class="art-chip">Life Themes</span>
           <span class="art-chip">Voice and Text</span>
           <span class="art-chip">Business Cockpit</span>
           <span class="art-chip">Zero-Code Studio</span>
@@ -159,8 +159,8 @@
 
               <div class="composer-bar">
                 <div class="composer-tools">
-                  <select id="pillar-hint" aria-label="Optional life pillar">
-                    <option value="">Auto Pillar</option>
+                  <select id="pillar-hint" aria-label="Optional life theme">
+                    <option value="">Auto Life Theme</option>
                   </select>
                   <select id="visibility-select" aria-label="Privacy visibility">
                     <option value="private">Private</option>
@@ -184,7 +184,7 @@
                 <span id="stream-count" class="muted-label">0 entries</span>
               </div>
               <div class="segmented" id="stream-group-toggle">
-                <button type="button" class="seg-btn active" data-group="pillar">By Pillar</button>
+                <button type="button" class="seg-btn active" data-group="pillar">By Life Theme</button>
                 <button type="button" class="seg-btn" data-group="timeline">Timeline</button>
               </div>
             </div>
@@ -291,7 +291,7 @@
         <div class="analytics-grid">
           <article class="card">
             <div class="card-header">
-              <h3>7-Pillar Life Balance</h3>
+              <h3>Life Themes Balance</h3>
             </div>
             <div id="radar-chart" class="radar-wrap"></div>
             <div id="drift-alerts" class="stack-sm"></div>
@@ -396,7 +396,7 @@
         <div class="section-row">
           <div>
             <h3>Design Studio</h3>
-            <p class="muted-label">Personalize colors, patterns, artwork, and themes without touching code.</p>
+            <p class="muted-label">Personalize colors, patterns, artwork, and life themes without touching code.</p>
           </div>
           <div class="btn-group">
             <button type="button" id="btn-export-theme" class="btn btn-soft btn-sm">Export Style</button>
@@ -447,19 +447,19 @@
         <article class="card stack-md">
           <div class="card-header">
             <div>
-              <h3>Themes</h3>
-              <p class="muted-label">Add, rename, recolor, or remove themes (up to 7 as you choose).</p>
+              <h3>Life Themes</h3>
+              <p class="muted-label">Add, rename, recolor, or remove life themes (up to 7 as you choose).</p>
             </div>
             <div class="btn-group">
-              <span id="pillar-count-badge" class="art-chip">7 / 7 themes</span>
+              <span id="pillar-count-badge" class="art-chip">7 / 7 life themes</span>
               <button type="button" id="btn-reset-pillars" class="btn btn-soft btn-sm">Reset Defaults</button>
             </div>
           </div>
           <div id="pillar-editor-grid" class="pillar-editor-grid"></div>
           <div class="pillar-add-row">
-            <input type="color" id="new-pillar-color" value="#7C5CFF" aria-label="New theme color">
-            <input type="text" id="new-pillar-name" maxlength="40" placeholder="New theme name (e.g. Faith, Creativity, Leadership)">
-            <button type="button" id="btn-add-pillar" class="btn btn-secondary btn-sm">Add Theme</button>
+            <input type="color" id="new-pillar-color" value="#7C5CFF" aria-label="New life theme color">
+            <input type="text" id="new-pillar-name" maxlength="40" placeholder="New life theme name (e.g. Faith, Creativity, Leadership)">
+            <button type="button" id="btn-add-pillar" class="btn btn-secondary btn-sm">Add Life Theme</button>
           </div>
         </article>
 

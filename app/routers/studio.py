@@ -38,7 +38,7 @@ def _normalize_pillars(raw_pillars: list[dict]) -> list[dict]:
     if len(raw_pillars) < 1 or len(raw_pillars) > MAX_PILLARS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Configure between 1 and {MAX_PILLARS} life pillars.",
+            detail=f"Configure between 1 and {MAX_PILLARS} life themes.",
         )
     normalized: list[dict] = []
     seen_ids: set[str] = set()
@@ -47,7 +47,7 @@ def _normalize_pillars(raw_pillars: list[dict]) -> list[dict]:
         if not name:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Every life pillar requires a name.",
+                detail="Every life theme requires a name.",
             )
         raw_id = str(item.get("id", "")).strip().lower()
         pid = raw_id if (raw_id and re.match(r"^[a-z0-9_]{1,36}$", raw_id) and raw_id not in seen_ids) else _slugify_pillar(name, seen_ids)

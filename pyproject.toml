@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "life-pause-journal"
-version = "0.4.1"
+version = "0.4.2"
 description = "Multi-user personal life and business intelligence journaling PWA built with Python."
 readme = "README.md"
 license = { file = "LICENSE" }

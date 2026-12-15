@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.4.1`  
+**Version:** `0.4.2`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -18,10 +18,10 @@ The platform separates private reflection from executive business signals, allow
 
 | Dimension | User and Business Value |
 | :--- | :--- |
-| **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), voice memo, photo, pillar-colored stream grouping with inline editing, and 60-second pulse sliders. |
-| **Personal Analytics** | Automatic 7-pillar life balance radar, streak tracking, sleep and deep-work correlations, and an entity energy matrix. |
+| **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), voice memo, photo, Life Theme colored stream grouping with inline editing, and 60-second pulse sliders. |
+| **Personal Analytics** | Automatic Life Themes balance radar, streak tracking, sleep and deep-work correlations, and an entity energy matrix. |
 | **Business Cockpit** | Isolated workspace surfacing market signals, business ideas, wins, blockers, decision calibration, and a 1-click executive digest. |
-| **Zero-Code Design Studio** | Users modify colorful palettes, artistic textures, background patterns, cover artwork, and life pillars directly in the UI or JSON config. |
+| **Zero-Code Design Studio** | Users modify colorful palettes, artistic textures, background patterns, cover artwork, and Life Themes directly in the UI or JSON config. |
 | **Enterprise PII Security** | Field-level authenticated encryption at rest, keyed blind-index lookup, memory-hard scrypt hashing, CSRF protection, and GDPR export or erasure. |
 | **Flexible Deployment** | Runs immediately on local SQLite in WAL mode for swift performance; scales to PostgreSQL via a single `DATABASE_URL` environment variable. |
 
@@ -44,7 +44,7 @@ FastAPI Async Layer (Security Headers, GZip, Cookie Auth, CSRF Guard)
 Domain Services
         +---> PIIVault (MultiFernet AES encryption, HMAC blind index, scrypt)
         +---> Intelligence Extractor (instant local NLP; optional Gemini API plug-in)
-        +---> Analytics Engine (7-pillar balance, correlations, business cockpit, search)
+        +---> Analytics Engine (Life Themes balance, correlations, business cockpit, search)
         +---> Compliance Service (redacted audit logs, GDPR export, right to erasure)
         |
         v
@@ -63,11 +63,11 @@ Async SQLAlchemy Storage (SQLite WAL default; PostgreSQL production ready)
 | `app/database.py` | Async SQLAlchemy engine configured with SQLite WAL pragmas and PostgreSQL compatibility. |
 | `app/models.py` | Multi-tenant ORM schema (`User`, `DailyChapter`, `Capture`, `LifeSignal`, `Decision`, `Entity`, `EntityMention`, `AuditLog`). |
 | `app/services/extractor.py` | Sub-5ms local signal, entity, and decision extraction with optional Gemini API plug-in. |
-| `app/services/analytics.py` | Computes 7-pillar balance, drift alerts, trends, correlations, business cockpit, executive digest, and Ask My Year search. |
+| `app/services/analytics.py` | Computes Life Themes balance, drift alerts, trends, correlations, business cockpit, executive digest, and Ask My Year search. |
 | `app/services/compliance.py` | Redacted audit trail, GDPR Article 20 portable JSON export, and GDPR Article 17 account erasure. |
 | `app/services/demo_seed.py` | Production-safe, idempotent demo account and 7-day sample dataset seeder (`development` only). |
 | `config/themes.json` | File-backed artistic palettes, canvas patterns, textures, and banner artwork presets. |
-| `config/pillars.json` | File-backed default 7 life pillars with colors, labels, and target weights. |
+| `config/pillars.json` | File-backed default 7 Life Themes with colors, labels, and target weights. |
 | `templates/index.html` | Semantic responsive Web and Mobile PWA shell. |
 | `static/css/app.css` | CSS-variable-driven colorful theme system with 12 artistic surface patterns and responsive mobile dock. |
 | `static/js/app.js` | Zero-dependency PWA client, MediaRecorder voice capture, SVG radar and trend charts, and live Design Studio. |
@@ -131,7 +131,7 @@ When `APP_ENV=development` and `ENABLE_DEMO_SEED=true`, startup automatically cr
 ## 7. Zero-Code UI Customization
 
 Users can tailor the visual experience without editing source code:
-- **In-App Design Studio:** Switch between 10 curated colorful palettes, adjust Primary, Secondary, Accent, and Canvas colors, choose from 12 surface textures and patterns with live miniature swatches, select from 8 cover artworks or upload custom art, edit journal title and subtitle, and add, rename, recolor, remove, or reset up to 7 custom themes.
+- **In-App Design Studio:** Switch between 10 curated colorful palettes, adjust Primary, Secondary, Accent, and Canvas colors, choose from 12 surface textures and patterns with live miniature swatches, select from 8 cover artworks or upload custom art, edit journal title and subtitle, and add, rename, recolor, remove, or reset up to 7 custom Life Themes.
 - **Configuration Files:** Administrators may add global presets directly in `config/themes.json` and `config/pillars.json`.
 
 ---
