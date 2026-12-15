@@ -952,7 +952,301 @@ textarea {
 
 .entity-meta { font-size: 0.75rem; color: var(--ink-muted); margin-top: 4px; }
 
-/* Business Cockpit */
+/* Business Cockpit Editorial Design */
+.biz-hero-card {
+  background:
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--secondary) 11%, var(--surface)) 0%,
+      color-mix(in srgb, var(--surface) 94%, var(--canvas)) 55%,
+      color-mix(in srgb, var(--accent) 12%, var(--surface)) 100%
+    );
+  border-left: 6px solid var(--secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.biz-hero-top {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 20px;
+  align-items: center;
+}
+
+.biz-hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.biz-kicker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.biz-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--secondary);
+  color: #FFFFFF;
+}
+
+.biz-status-pill[data-tone="warn"] { background: var(--primary); }
+.biz-status-pill[data-tone="steady"] { background: var(--accent); color: #1F2421; }
+
+.biz-headline {
+  font-size: clamp(1.22rem, 2.2vw, 1.62rem);
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.biz-story {
+  font-size: 0.96rem;
+  line-height: 1.6;
+  color: var(--ink-muted);
+  max-width: 72ch;
+}
+
+.biz-meta-strips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.biz-topic-chip {
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--primary) 34%, transparent);
+}
+
+.biz-person-chip {
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--secondary) 14%, var(--surface));
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--secondary) 34%, transparent);
+}
+
+.biz-momentum-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 124px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  border: 1px solid var(--border);
+}
+
+.biz-next-focus {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.biz-next-focus-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.biz-next-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.biz-digest-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Chronological Editorial Business Chronicle */
+.biz-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-left: 18px;
+}
+
+.biz-timeline::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: linear-gradient(180deg, var(--secondary), var(--accent), var(--primary));
+  border-radius: 99px;
+}
+
+.biz-chronicle-card {
+  position: relative;
+  --tone-color: var(--secondary);
+  background: color-mix(in srgb, var(--tone-color) 6%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tone-color) 28%, var(--border));
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.biz-chronicle-card::before {
+  content: "";
+  position: absolute;
+  left: -17px;
+  top: 18px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--tone-color);
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone-color) 35%, transparent);
+}
+
+.biz-chronicle-card[data-tone="win"] { --tone-color: #169873; }
+.biz-chronicle-card[data-tone="opportunity"] { --tone-color: #D98A2B; }
+.biz-chronicle-card[data-tone="blocker"] { --tone-color: #D95D39; }
+
+.biz-chronicle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.biz-date-tag {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.biz-type-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone-color) 18%, var(--surface));
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--tone-color) 42%, transparent);
+}
+
+/* Value Meter and Structured Opportunity / Win / Blocker Cards */
+.biz-signal-card {
+  --tone-color: var(--secondary);
+  background: color-mix(in srgb, var(--tone-color) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tone-color) 28%, var(--border));
+  border-left: 5px solid var(--tone-color);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.biz-signal-card[data-tone="win"] { --tone-color: #169873; }
+.biz-signal-card[data-tone="opportunity"] { --tone-color: #1D6FA5; }
+.biz-signal-card[data-tone="blocker"] { --tone-color: #D95D39; }
+
+.biz-signal-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.biz-signal-title {
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.value-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.value-pip {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.value-pip.filled {
+  background: var(--tone-color, var(--secondary));
+}
+
+/* Decision Ledger Cards */
+.decision-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--secondary);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.decision-card[data-status="due"] {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.decision-card[data-status="reviewed"] {
+  border-left-color: #169873;
+}
+
+.confidence-bar {
+  width: 110px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.confidence-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--secondary), var(--primary));
+  border-radius: 999px;
+}
+
 .digest-pre {
   margin: 0;
   padding: 14px;
@@ -980,6 +1274,10 @@ textarea {
   grid-template-columns: 1.5fr 1.4fr 80px 80px auto;
   gap: 8px;
   margin-bottom: 14px;
+}
+
+@media (max-width: 720px) {
+  .biz-hero-top { grid-template-columns: 1fr; }
 }
 
 /* Design Studio */

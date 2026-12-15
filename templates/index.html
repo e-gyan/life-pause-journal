@@ -351,26 +351,70 @@
           </div>
         </div>
 
+        <!-- Editorial Executive Briefing Hero -->
+        <article class="card biz-hero-card">
+          <div class="biz-hero-top">
+            <div class="biz-hero-copy">
+              <div class="biz-kicker-row">
+                <span id="biz-momentum-pill" class="biz-status-pill">Executive Briefing</span>
+                <span class="muted-label">Auto-synthesized from your documented business entries</span>
+              </div>
+              <h2 id="biz-briefing-headline" class="biz-headline">Loading your business story...</h2>
+              <p id="biz-briefing-story" class="biz-story"></p>
+
+              <div class="biz-meta-strips">
+                <div id="biz-focus-themes" class="chip-row"></div>
+                <div id="biz-key-people" class="chip-row"></div>
+              </div>
+            </div>
+
+            <div id="biz-momentum-ring" class="biz-momentum-box"></div>
+          </div>
+
+          <div id="biz-next-focus" class="biz-next-focus hidden"></div>
+
+          <div class="biz-digest-footer">
+            <button type="button" id="btn-toggle-raw-digest" class="btn btn-ghost btn-sm">View Plain Digest</button>
+          </div>
+          <pre id="executive-digest" class="digest-pre hidden"></pre>
+        </article>
+
         <div id="business-kpis" class="kpi-strip"></div>
 
-        <article class="card digest-card">
+        <!-- What Has Been Happening: Chronological Editorial Business Chronicle -->
+        <article class="card">
           <div class="card-header">
-            <h3>Executive Digest</h3>
+            <div>
+              <h3>What Has Been Happening</h3>
+              <p class="muted-label">Chronological record of your documented business progress, ideas, and shifts.</p>
+            </div>
+            <div class="segmented" id="biz-timeline-filter">
+              <button type="button" class="seg-btn active" data-bfilter="all">All</button>
+              <button type="button" class="seg-btn" data-bfilter="win">Wins</button>
+              <button type="button" class="seg-btn" data-bfilter="opportunity">Opportunities</button>
+              <button type="button" class="seg-btn" data-bfilter="blocker">Blockers</button>
+            </div>
           </div>
-          <pre id="executive-digest" class="digest-pre"></pre>
+          <div id="biz-timeline-list" class="biz-timeline"></div>
         </article>
 
         <div class="analytics-grid">
           <article class="card">
             <div class="card-header">
-              <h3>Ideas and Market Signals</h3>
+              <div>
+                <h3>Opportunity Radar</h3>
+                <p class="muted-label">Ideas and market signals ranked by business value.</p>
+              </div>
             </div>
             <div id="biz-ideas-list" class="stack-sm"></div>
           </article>
 
           <article class="card">
             <div class="card-header">
-              <h3>Wins and Blockers</h3>
+              <div>
+                <h3>Wins and Friction Watch</h3>
+                <p class="muted-label">Delivered traction alongside active blockers to clear.</p>
+              </div>
             </div>
             <div id="biz-wins-blockers" class="stack-sm"></div>
           </article>
@@ -378,7 +422,10 @@
 
         <article class="card">
           <div class="card-header">
-            <h3>Decision Journal</h3>
+            <div>
+              <h3>Decision Ledger</h3>
+              <p class="muted-label">Track confidence against real outcomes to sharpen strategic judgment.</p>
+            </div>
           </div>
           <form id="decision-form" class="decision-inline-form">
             <input type="text" id="dec-title" required placeholder="Decision title">
@@ -494,6 +541,32 @@
       <div class="modal-actions">
         <button type="button" id="btn-confirm-cancel" class="btn btn-soft btn-sm">Cancel</button>
         <button type="button" id="btn-confirm-proceed" class="btn btn-danger btn-sm">Remove Entry</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Decision Review Modal -->
+  <div id="decision-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="decision-modal-title">
+    <div class="modal-card">
+      <h3 id="decision-modal-title">Score Decision Outcome</h3>
+      <p id="decision-modal-subtitle" class="muted-label"></p>
+      <label class="field">
+        <span>Actual Outcome</span>
+        <textarea id="decision-actual-input" rows="3" placeholder="Summarize what happened and what you learned."></textarea>
+      </label>
+      <label class="field">
+        <span>Outcome Rating (1 to 5)</span>
+        <div class="segmented" id="decision-score-picker">
+          <button type="button" class="seg-btn" data-dscore="1">1</button>
+          <button type="button" class="seg-btn" data-dscore="2">2</button>
+          <button type="button" class="seg-btn" data-dscore="3">3</button>
+          <button type="button" class="seg-btn active" data-dscore="4">4</button>
+          <button type="button" class="seg-btn" data-dscore="5">5</button>
+        </div>
+      </label>
+      <div class="modal-actions">
+        <button type="button" id="btn-decision-cancel" class="btn btn-soft btn-sm">Cancel</button>
+        <button type="button" id="btn-decision-save" class="btn btn-primary btn-sm">Save Review</button>
       </div>
     </div>
   </div>

@@ -4,6 +4,13 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.5.0] - 2026-12-15
+
+### Added
+- Editorial Business Cockpit redesign featuring an Executive Briefing hero card, SVG Momentum Ring (0 to 100), auto-synthesized story narrative, focus topic chips, stakeholder mentions, and suggested next focus actions.
+- Chronological "What Has Been Happening" Business Chronicle rendering rich formatted business entries with category filters (`All`, `Wins`, `Opportunities`, `Blockers`) while strictly excluding private personal entries.
+- Visual 5-pip business value meters on Opportunity Radar cards, color-coded Wins and Friction Watch cards with quick status cycling, Decision Ledger confidence bars, and an in-app Decision Outcome Scoring modal.
+
 ## [0.4.2] - 2026-12-15
 
 ### Changed

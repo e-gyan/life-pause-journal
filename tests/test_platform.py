@@ -136,6 +136,10 @@ def test_end_to_end_journal_analytics_business_and_pii_security(isolated_env: Pa
         assert b_data["summary"]["total_business_signals"] >= 1
         assert b_data["summary"]["open_decisions"] >= 1
         assert "family calm" not in b_data["executive_digest"]
+        assert b_data["momentum"]["score"] >= 10
+        assert b_data["briefing"]["headline"]
+        assert len(b_data["timeline"]) >= 1
+        assert all("family calm" not in item["raw_text"] for item in b_data["timeline"])
 
         # Review extracted decision
         dec_id = b_data["decisions"][0]["id"]

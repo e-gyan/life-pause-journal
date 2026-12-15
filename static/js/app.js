@@ -11,6 +11,10 @@ const state = {
   streamGrouping: "pillar",
   editingCaptureId: null,
   pendingDeleteId: null,
+  reviewingDecisionId: null,
+  reviewingDecisionScore: 4,
+  bizData: null,
+  bizTimelineFilter: "all",
   analyticsDays: 30,
   analyticsRangeMode: "preset",
   analyticsStartDate: null,
@@ -838,19 +842,121 @@ function renderEntityMatrix(entities) {
 }
 
 /* Business Cockpit */
+function renderValuePips(score) {
+  const n = Math.max(0, Math.min(5, Number(score) || 0));
+  let html = '<span class="value-pips" title="Business value ' + n + ' of 5">';
+  for (let i = 1; i <= 5; i += 1) {
+    html += `<span class="value-pip ${i <= n ? "filled" : ""}"></span>`;
+  }
+  html += "</span>";
+  return html;
+}
+
+function renderMomentumRingSvg(momentum) {
+  const score = Math.max(0, Math.min(100, Number(momentum && momentum.score) || 0));
+  const r = 38;
+  const circ = 2 * Math.PI * r;
+  const dash = (score / 100) * circ;
+  const strokeColor = score >= 75 ? "#169873" : score >= 50 ? "var(--accent)" : "var(--primary)";
+  return `
+    <svg width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="Business momentum score ${score}">
+      <circle cx="48" cy="48" r="${r}" fill="none" stroke="var(--border)" stroke-width="8"/>
+      <circle cx="48" cy="48" r="${r}" fill="none" stroke="${strokeColor}" stroke-width="8" stroke-linecap="round"
+        stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 48 48)"/>
+      <text x="48" y="46" text-anchor="middle" font-family="var(--font-display)" font-size="22" font-weight="700" fill="var(--ink)">${score}</text>
+      <text x="48" y="61" text-anchor="middle" font-size="9" font-weight="600" fill="var(--ink-muted)">MOMENTUM</text>
+    </svg>`;
+}
+
+function classifyChronicleTone(signalType) {
+  if (["win", "milestone", "finance_event"].includes(signalType)) return "win";
+  if (["idea", "market_signal"].includes(signalType)) return "opportunity";
+  if (signalType === "blocker") return "blocker";
+  return "note";
+}
+
+function renderBusinessTimeline() {
+  const wrap = $("biz-timeline-list");
+  if (!wrap || !state.bizData) return;
+  const items = (state.bizData.timeline || []).filter((item) => {
+    if (state.bizTimelineFilter === "all") return true;
+    return classifyChronicleTone(item.signal_type) === state.bizTimelineFilter;
+  });
+
+  if (!items.length) {
+    wrap.innerHTML = '<p class="muted-label">No matching business entries in this date window. Document a Business or Both entry in Today to see your story build here.</p>';
+    return;
+  }
+
+  wrap.innerHTML = items
+    .map((item) => {
+      const tone = classifyChronicleTone(item.signal_type);
+      const datePretty = new Date(item.entry_date + "T12:00:00").toLocaleDateString(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      });
+      const typeLabel = String(item.signal_type || "update").replace("_", " ");
+      return `
+        <article class="biz-chronicle-card" data-tone="${escapeHtml(tone)}">
+          <div class="biz-chronicle-head">
+            <div class="btn-group">
+              <span class="biz-type-badge">${escapeHtml(typeLabel)}</span>
+              <span class="biz-date-tag">${escapeHtml(datePretty)} ; ${escapeHtml(item.domain)}</span>
+            </div>
+            ${renderValuePips(item.business_value_score)}
+          </div>
+          <div class="formatted-body">${renderFormattedText(item.raw_text)}</div>
+        </article>`;
+    })
+    .join("");
+}
+
 async function loadBusinessCockpit() {
   try {
     const data = await api(`/api/analytics/business?${buildAnalyticsQuery()}`);
+    state.bizData = data;
     if (data.start_date && data.end_date) {
       syncFilterInputs(data.start_date, data.end_date);
     }
     highlightActiveWindowButtons();
+
+    // Executive Briefing Hero
+    const momentum = data.momentum || { score: 0, label: "Awaiting Signal" };
+    const briefing = data.briefing || { headline: "", story: "", focus_themes: [], key_people: [], next_focus: [] };
+    const pill = $("biz-momentum-pill");
+    if (pill) {
+      pill.textContent = momentum.label;
+      pill.dataset.tone = momentum.score >= 75 ? "strong" : momentum.score >= 50 ? "steady" : "warn";
+    }
+    $("biz-briefing-headline").textContent = briefing.headline || "Executive Briefing";
+    $("biz-briefing-story").textContent = briefing.story || "";
+    $("biz-momentum-ring").innerHTML = renderMomentumRingSvg(momentum);
+
+    $("biz-focus-themes").innerHTML = (briefing.focus_themes || [])
+      .map((t) => `<span class="biz-topic-chip">#${escapeHtml(t.tag)} (${t.count})</span>`)
+      .join("");
+
+    $("biz-key-people").innerHTML = (briefing.key_people || [])
+      .map((p) => `<span class="biz-person-chip">@${escapeHtml(p.name)} ; ${p.mentions}x</span>`)
+      .join("");
+
+    const nextBox = $("biz-next-focus");
+    if (briefing.next_focus && briefing.next_focus.length) {
+      nextBox.classList.remove("hidden");
+      nextBox.innerHTML = `
+        <div class="biz-next-focus-title">Suggested Executive Focus</div>
+        <ul class="biz-next-list">${briefing.next_focus.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`;
+    } else {
+      nextBox.classList.add("hidden");
+    }
+
     const s = data.summary;
     const kpis = [
       ["Business Signals", s.total_business_signals],
       ["High-Value (4+)", s.high_value_signals],
-      ["Open Decisions", s.open_decisions],
-      ["Due Reviews", s.due_reviews],
+      ["Outcomes Hit", s.business_outcomes_pct != null ? `${s.business_outcomes_pct}%` : "n/a"],
+      ["Deep Work", `${s.deep_work_hours || 0}h`],
       ["Calibration", s.calibration_pct != null ? `${s.calibration_pct}%` : "Pending"],
     ];
     $("business-kpis").innerHTML = kpis
@@ -859,49 +965,64 @@ async function loadBusinessCockpit() {
 
     $("executive-digest").textContent = data.executive_digest;
 
+    renderBusinessTimeline();
+
     $("biz-ideas-list").innerHTML = data.ideas_and_market.length
       ? data.ideas_and_market
           .map(
             (sig) => `
-            <div class="signal-row">
-              <div>
-                <strong>${escapeHtml(sig.title)}</strong>
-                <div class="muted-label">${escapeHtml(sig.entry_date)} ; Value ${sig.business_value_score}/5 ; ${escapeHtml(sig.signal_type)}</div>
+            <article class="biz-signal-card" data-tone="opportunity">
+              <div class="biz-signal-top">
+                <span class="biz-type-badge">${escapeHtml(sig.signal_type.replace("_", " "))}</span>
+                ${renderValuePips(sig.business_value_score)}
               </div>
-              <button type="button" class="btn btn-soft btn-sm" data-signal-resolve="${escapeHtml(sig.id)}">${escapeHtml(sig.status)}</button>
-            </div>`
+              <div class="biz-signal-title">${escapeHtml(sig.title)}</div>
+              <div class="biz-chronicle-head">
+                <span class="muted-label">${escapeHtml(sig.entry_date)} ; Value ${sig.business_value_score}/5</span>
+                <button type="button" class="btn btn-soft btn-sm" data-signal-resolve="${escapeHtml(sig.id)}">${escapeHtml(sig.status)}</button>
+              </div>
+            </article>`
           )
           .join("")
-      : '<p class="muted-label">Log business ideas or client observations to build your opportunity pipeline.</p>';
+      : '<p class="muted-label">Log business ideas or client observations to build your opportunity radar.</p>';
 
-    const wb = data.wins.concat(data.blockers);
+    const wb = data.wins
+      .map((w) => Object.assign({ _tone: "win" }, w))
+      .concat(data.blockers.map((b) => Object.assign({ _tone: "blocker" }, b)));
     $("biz-wins-blockers").innerHTML = wb.length
       ? wb
           .map(
             (sig) => `
-            <div class="signal-row">
-              <div>
-                <strong>${escapeHtml(sig.title)}</strong>
-                <div class="muted-label">${escapeHtml(sig.entry_date)} ; ${escapeHtml(sig.signal_type)}</div>
+            <article class="biz-signal-card" data-tone="${escapeHtml(sig._tone)}">
+              <div class="biz-signal-top">
+                <span class="biz-type-badge">${escapeHtml(sig.signal_type.replace("_", " "))}</span>
+                <button type="button" class="btn btn-soft btn-sm" data-signal-resolve="${escapeHtml(sig.id)}">${escapeHtml(sig.status)}</button>
               </div>
-              <span class="signal-chip">${escapeHtml(sig.status)}</span>
-            </div>`
+              <div class="biz-signal-title">${escapeHtml(sig.title)}</div>
+              <div class="muted-label">${escapeHtml(sig.entry_date)} ; Energy ${sig.energy_impact >= 0 ? "+" : ""}${sig.energy_impact}</div>
+            </article>`
           )
           .join("")
-      : '<p class="muted-label">No wins or blockers logged yet.</p>';
+      : '<p class="muted-label">No wins or blockers logged in this date range yet.</p>';
 
     $("decisions-list").innerHTML = data.decisions.length
       ? data.decisions
           .map(
             (d) => `
-            <div class="signal-row">
-              <div>
-                <strong>${escapeHtml(d.title)}</strong>
-                <div class="muted-label">Confidence ${d.confidence_score}/10 ; Review ${escapeHtml(d.review_date)} ; Status: ${escapeHtml(d.status)}</div>
-                ${d.actual_outcome ? `<div class="muted-label">Outcome (${d.outcome_score}/5): ${escapeHtml(d.actual_outcome)}</div>` : ""}
+            <article class="decision-card" data-status="${escapeHtml(d.status)}">
+              <div class="biz-signal-top">
+                <div class="biz-signal-title">${escapeHtml(d.title)}</div>
+                ${d.status !== "reviewed"
+                  ? `<button type="button" class="btn btn-secondary btn-sm" data-review-dec="${escapeHtml(d.id)}" data-review-title="${escapeHtml(d.title)}">Score Outcome</button>`
+                  : `<span class="art-chip">Scored ${d.outcome_score}/5</span>`}
               </div>
-              ${d.status !== "reviewed" ? `<button type="button" class="btn btn-secondary btn-sm" data-review-dec="${escapeHtml(d.id)}">Score</button>` : '<span class="signal-chip">Reviewed</span>'}
-            </div>`
+              ${d.expected_outcome ? `<div class="muted-label">Expected: ${escapeHtml(d.expected_outcome)}</div>` : ""}
+              ${d.actual_outcome ? `<div class="insight-box">Actual Outcome: ${escapeHtml(d.actual_outcome)}</div>` : ""}
+              <div class="biz-chronicle-head">
+                <span class="muted-label">Confidence ${d.confidence_score}/10 <span class="confidence-bar"><span class="confidence-fill" style="width:${d.confidence_score * 10}%"></span></span></span>
+                <span class="muted-label">Review ${escapeHtml(d.review_date)} ; ${escapeHtml(d.status)}</span>
+              </div>
+            </article>`
           )
           .join("")
       : '<p class="muted-label">Log strategic decisions above or write "decided to..." in any journal note.</p>';
@@ -1407,10 +1528,26 @@ function bindEvents() {
     }
   };
 
-  $("biz-ideas-list").onclick = async (ev) => {
+  $("btn-toggle-raw-digest").onclick = () => {
+    const pre = $("executive-digest");
+    const showing = !pre.classList.contains("hidden");
+    pre.classList.toggle("hidden", showing);
+    $("btn-toggle-raw-digest").textContent = showing ? "View Plain Digest" : "Hide Plain Digest";
+  };
+
+  document.querySelectorAll("#biz-timeline-filter .seg-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.bizTimelineFilter = btn.dataset.bfilter;
+      document.querySelectorAll("#biz-timeline-filter .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      renderBusinessTimeline();
+    };
+  });
+
+  const handleSignalStatusCycle = async (ev) => {
     const id = ev.target.dataset.signalResolve;
     if (!id) return;
-    const next = ev.target.textContent === "resolved" ? "active" : "resolved";
+    const current = ev.target.textContent.trim();
+    const next = current === "active" ? "in_progress" : current === "in_progress" ? "resolved" : "active";
     try {
       await api(`/api/journal/signals/${id}`, { method: "PATCH", body: JSON.stringify({ status: next }) });
       loadBusinessCockpit();
@@ -1419,22 +1556,55 @@ function bindEvents() {
     }
   };
 
-  $("decisions-list").onclick = async (ev) => {
-    const id = ev.target.dataset.reviewDec;
-    if (!id) return;
-    const actual = window.prompt("Record the actual outcome:");
-    if (!actual) return;
-    const score = parseInt(window.prompt("Rate outcome from 1 to 5:", "4") || "4", 10);
+  $("biz-ideas-list").onclick = handleSignalStatusCycle;
+  $("biz-wins-blockers").onclick = handleSignalStatusCycle;
+
+  const closeDecisionModal = () => {
+    state.reviewingDecisionId = null;
+    $("decision-modal").classList.add("hidden");
+  };
+
+  document.querySelectorAll("#decision-score-picker .seg-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.reviewingDecisionScore = parseInt(btn.dataset.dscore, 10);
+      document.querySelectorAll("#decision-score-picker .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    };
+  });
+
+  $("btn-decision-cancel").onclick = closeDecisionModal;
+  $("decision-modal").onclick = (ev) => {
+    if (ev.target === $("decision-modal")) closeDecisionModal();
+  };
+
+  $("btn-decision-save").onclick = async () => {
+    const id = state.reviewingDecisionId;
+    const actual = $("decision-actual-input").value.trim();
+    if (!id || !actual) {
+      toast("Enter the actual outcome before saving.");
+      return;
+    }
     try {
       await api(`/api/journal/decisions/${id}/review`, {
         method: "PATCH",
-        body: JSON.stringify({ actual_outcome: actual, outcome_score: Math.max(1, Math.min(5, score)) }),
+        body: JSON.stringify({ actual_outcome: actual, outcome_score: state.reviewingDecisionScore }),
       });
-      toast("Decision reviewed.");
+      closeDecisionModal();
+      toast("Decision outcome scored.");
       loadBusinessCockpit();
     } catch (err) {
       toast(err.message);
     }
+  };
+
+  $("decisions-list").onclick = (ev) => {
+    const id = ev.target.dataset.reviewDec;
+    if (!id) return;
+    state.reviewingDecisionId = id;
+    state.reviewingDecisionScore = 4;
+    $("decision-modal-subtitle").textContent = ev.target.dataset.reviewTitle || "";
+    $("decision-actual-input").value = "";
+    document.querySelectorAll("#decision-score-picker .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.dscore === "4"));
+    $("decision-modal").classList.remove("hidden");
   };
 
   /* Design Studio Live Interactions */

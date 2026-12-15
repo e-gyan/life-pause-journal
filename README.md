@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.4.2`  
+**Version:** `0.5.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -20,7 +20,7 @@ The platform separates private reflection from executive business signals, allow
 | :--- | :--- |
 | **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), voice memo, photo, Life Theme colored stream grouping with inline editing, and 60-second pulse sliders. |
 | **Personal Analytics** | Automatic Life Themes balance radar, streak tracking, sleep and deep-work correlations, and an entity energy matrix. |
-| **Business Cockpit** | Isolated workspace surfacing market signals, business ideas, wins, blockers, decision calibration, and a 1-click executive digest. |
+| **Business Cockpit** | Editorial Executive Briefing with live momentum score, focus topics, stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, Decision Ledger, and 1-click executive digest. |
 | **Zero-Code Design Studio** | Users modify colorful palettes, artistic textures, background patterns, cover artwork, and Life Themes directly in the UI or JSON config. |
 | **Enterprise PII Security** | Field-level authenticated encryption at rest, keyed blind-index lookup, memory-hard scrypt hashing, CSRF protection, and GDPR export or erasure. |
 | **Flexible Deployment** | Runs immediately on local SQLite in WAL mode for swift performance; scales to PostgreSQL via a single `DATABASE_URL` environment variable. |
