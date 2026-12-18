@@ -244,5 +244,67 @@ export default async function pulseHandler(request: Request): Promise<Response> 
     });
   }
 
+  if (request.method === "POST" && path === "/cron/weekly-review") {
+    const cronAuthorized = verifyInternalSignature(request, "cron") || Boolean(await verifyBearerJwt(request));
+    if (!cronAuthorized) {
+      return jsonResponse({ error: "Unauthorized cron trigger." }, 401);
+    }
+
+    const [activeRes, dueRes, fatigueRes] = await Promise.all([
+      pool.query<{ active_users: string }>(
+        `SELECT COUNT(DISTINCT user_id)::text AS active_users
+         FROM daily_chapters
+         WHERE entry_date >= CURRENT_DATE - INTERVAL '7 days'`
+      ),
+      pool.query<{ due_decisions: string }>(
+        `SELECT COUNT(*)::text AS due_decisions
+         FROM decisions
+         WHERE status = 'open' AND review_date <= CURRENT_DATE`
+      ),
+      pool.query<{ high_stress_users: string }>(
+        `SELECT COUNT(DISTINCT user_id)::text AS high_stress_users
+         FROM daily_chapters
+         WHERE entry_date >= CURRENT_DATE - INTERVAL '7 days'
+           AND (stress_pm >= 4 OR (sleep_hours IS NOT NULL AND sleep_hours < 6.5))`
+      ),
+    ]);
+
+    let webhookStatus: number | null = null;
+    const webhookUrl = (process.env.APP_WEBHOOK_URL ?? "").trim().replace(/\/+$/, "");
+    if (webhookUrl && realtimeSecret) {
+      try {
+        const ts = String(Math.floor(Date.now() / 1000));
+        const sig = crypto
+          .createHmac("sha256", realtimeSecret)
+          .update(`${ts}.cron`)
+          .digest("hex");
+        const res = await fetch(`${webhookUrl}/api/neon/cron/weekly-review`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Pulse-Timestamp": ts,
+            "X-Pulse-User-Id": "cron",
+            "X-Pulse-Signature": sig,
+          },
+          body: JSON.stringify({ trigger: "neon_cron" }),
+        });
+        webhookStatus = res.status;
+      } catch {
+        webhookStatus = 0;
+      }
+    }
+
+    return jsonResponse({
+      status: "ok",
+      service: "life-pause-weekly-cron",
+      database: dbName,
+      active_users_7d: Number(activeRes.rows[0]?.active_users ?? 0),
+      due_decisions_total: Number(dueRes.rows[0]?.due_decisions ?? 0),
+      fatigue_watch_users: Number(fatigueRes.rows[0]?.high_stress_users ?? 0),
+      webhook_dispatched: Boolean(webhookUrl),
+      webhook_status: webhookStatus,
+    });
+  }
+
   return jsonResponse({ error: "Not found." }, 404);
 }

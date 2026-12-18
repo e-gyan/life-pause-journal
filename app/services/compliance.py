@@ -8,8 +8,9 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AuditLog, Capture, DailyChapter, Decision, Entity, LifeSignal, User
-from app.security import get_vault, redact_pii
+from app.models import AuditLog, Capture, DailyChapter, Decision, Entity, LifeSignal, User, WeeklyReview
+from app.security import generate_wrapped_dek, get_user_vault, get_vault, redact_pii
+from app.services.defaults import resolve_privacy_config
 from app.services.storage import delete_user_media
 
 
@@ -32,7 +33,7 @@ async def record_audit(
 
 async def export_user_data(db: AsyncSession, user: User) -> dict[str, Any]:
     """Export all personal records in portable JSON format (GDPR Article 20)."""
-    vault = get_vault()
+    vault = get_user_vault(user)
 
     chapters_res = await db.execute(
         select(DailyChapter).where(DailyChapter.user_id == user.id).order_by(DailyChapter.entry_date.asc())
@@ -49,6 +50,9 @@ async def export_user_data(db: AsyncSession, user: User) -> dict[str, Any]:
     entities_res = await db.execute(
         select(Entity).where(Entity.user_id == user.id).order_by(Entity.mention_count.desc())
     )
+    reviews_res = await db.execute(
+        select(WeeklyReview).where(WeeklyReview.user_id == user.id).order_by(WeeklyReview.week_start.desc())
+    )
 
     return {
         "exported_at": datetime.now(timezone.utc).isoformat(),
@@ -61,6 +65,9 @@ async def export_user_data(db: AsyncSession, user: User) -> dict[str, Any]:
             "business_role": user.business_role,
             "studio_config": user.studio_config,
             "pillars_config": user.pillars_config,
+            "privacy_config": resolve_privacy_config(user.privacy_config),
+            "envelope_encryption": bool(user.dek_wrapped),
+            "encryption_version": int(getattr(user, "encryption_version", 1) or 1),
             "created_at": user.created_at.isoformat(),
         },
         "daily_chapters": [
@@ -136,12 +143,104 @@ async def export_user_data(db: AsyncSession, user: User) -> dict[str, Any]:
             }
             for e in entities_res.scalars().all()
         ],
+        "weekly_reviews": [
+            {
+                "week_start": r.week_start.isoformat(),
+                "week_end": r.week_end.isoformat(),
+                "trigger_source": r.trigger_source,
+                "momentum_score": r.momentum_score,
+                "burnout_level": r.burnout_level,
+                "review_json": vault.decrypt(r.review_json_encrypted),
+            }
+            for r in reviews_res.scalars().all()
+        ],
+    }
+
+
+async def rotate_user_envelope_key(db: AsyncSession, user: User) -> dict[str, Any]:
+    """Generate a fresh per-user DEK and re-encrypt all tenant PII fields under the new envelope key."""
+    old_vault = get_user_vault(user)
+    _, new_wrapped_dek = generate_wrapped_dek()
+    new_vault = get_vault().for_user_dek(new_wrapped_dek)
+
+    def _reencrypt(token: str | None) -> str | None:
+        if token is None:
+            return None
+        plain = old_vault.decrypt(token)
+        return new_vault.encrypt(plain)
+
+    records_rotated = 0
+
+    user.email_encrypted = _reencrypt(user.email_encrypted) or ""
+    user.full_name_encrypted = _reencrypt(user.full_name_encrypted) or ""
+    records_rotated += 1
+
+    chapters = (await db.execute(select(DailyChapter).where(DailyChapter.user_id == user.id))).scalars().all()
+    for c in chapters:
+        if c.headline_encrypted is not None:
+            c.headline_encrypted = _reencrypt(c.headline_encrypted)
+            records_rotated += 1
+
+    captures = (await db.execute(select(Capture).where(Capture.user_id == user.id))).scalars().all()
+    for cap in captures:
+        if cap.raw_text_encrypted is not None:
+            cap.raw_text_encrypted = _reencrypt(cap.raw_text_encrypted)
+        if cap.transcript_encrypted is not None:
+            cap.transcript_encrypted = _reencrypt(cap.transcript_encrypted)
+        records_rotated += 1
+
+    signals = (await db.execute(select(LifeSignal).where(LifeSignal.user_id == user.id))).scalars().all()
+    for s in signals:
+        s.title_encrypted = _reencrypt(s.title_encrypted) or ""
+        if s.detail_encrypted is not None:
+            s.detail_encrypted = _reencrypt(s.detail_encrypted)
+        records_rotated += 1
+
+    decisions = (await db.execute(select(Decision).where(Decision.user_id == user.id))).scalars().all()
+    for d in decisions:
+        d.title_encrypted = _reencrypt(d.title_encrypted) or ""
+        if d.rationale_encrypted is not None:
+            d.rationale_encrypted = _reencrypt(d.rationale_encrypted)
+        if d.expected_outcome_encrypted is not None:
+            d.expected_outcome_encrypted = _reencrypt(d.expected_outcome_encrypted)
+        if d.actual_outcome_encrypted is not None:
+            d.actual_outcome_encrypted = _reencrypt(d.actual_outcome_encrypted)
+        records_rotated += 1
+
+    entities = (await db.execute(select(Entity).where(Entity.user_id == user.id))).scalars().all()
+    for e in entities:
+        e.name_encrypted = _reencrypt(e.name_encrypted) or ""
+        records_rotated += 1
+
+    reviews = (await db.execute(select(WeeklyReview).where(WeeklyReview.user_id == user.id))).scalars().all()
+    for r in reviews:
+        r.review_json_encrypted = _reencrypt(r.review_json_encrypted) or ""
+        records_rotated += 1
+
+    user.dek_wrapped = new_wrapped_dek
+    user.encryption_version = max(2, int(getattr(user, "encryption_version", 1) or 1) + 1)
+
+    await record_audit(
+        db,
+        user_id=user.id,
+        action="rotate_dek",
+        resource="vault",
+        detail=f"Rotated per-user envelope DEK to v{user.encryption_version} ({records_rotated} records).",
+    )
+    await db.commit()
+    return {
+        "status": "rotated",
+        "envelope_encryption": True,
+        "encryption_version": user.encryption_version,
+        "records_rotated": records_rotated,
     }
 
 
 async def erase_user_account(db: AsyncSession, user: User) -> None:
-    """Permanently purge user PII, media objects, and all associated tenant records (GDPR Article 17)."""
+    """Cryptographically shred tenant DEK and permanently purge all user PII and media (GDPR Article 17)."""
     uid = user.id
+    user.dek_wrapped = None
+    await db.flush()
     await delete_user_media(uid)
     await db.execute(delete(AuditLog).where(AuditLog.user_id == uid))
     await db.delete(user)

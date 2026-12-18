@@ -4,6 +4,18 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.18.0] - 2026-12-18
+
+### Added
+- **Phase 3: Executive Automation (`app/services/automation.py`, `app/models.py`, `functions/pulse.ts`, `POST /api/analytics/weekly-reviews/generate`, `POST /api/neon/cron/weekly-review`):**
+  - **Automated Weekly Executive Review:** Computes a strictly business-isolated 7-day executive summary with momentum score, burnout readiness, wins, opportunities, blockers, next-week priorities, and coaching note (via PII-redacted `gemini-4-carbon` or instant local fallback), stored encrypted at rest in `weekly_reviews` and triggerable on demand or via the HMAC-signed Neon Function `/cron/weekly-review` route.
+  - **Due Decision Review Reminders:** Continuously scans open decisions across all dates to surface overdue, due-today, and upcoming 7-day decisions in Business Cockpit with one-click outcome scoring.
+  - **Burnout Early Warning:** Evaluates trailing 14-day sleep streaks, sustained high evening stress, morning energy drops, and high deep-work load with low recovery to display a calibrated risk score (`low`, `elevated`, `high`) and concrete recovery steps across Personal Analytics and Business Cockpit.
+- **Phase 4: Enterprise Trust (`app/security.py`, `app/routers/auth.py`, `app/routers/deps.py`, `app/services/compliance.py`, Privacy Vault UI):**
+  - **Per-User Envelope Encryption:** Generates a dedicated per-tenant Data Encryption Key (DEK) wrapped by the master KEK on signup, transparently supports legacy KEK records, supports zero-downtime personal key rotation (`POST /api/auth/vault/rotate-key`), and cryptographically shreds the tenant DEK on GDPR account erasure.
+  - **Privacy Vault AI Consent Toggles (`GET /api/auth/privacy-status`, `PATCH /api/auth/privacy`):** Enforces per-user *Local-Only AI Mode*, *Exclude Private Entries from External AI*, and *Automated Weekly Review* opt-in across all extraction, voice transcription, semantic embedding, Ask My Year, theme brief, and evening closeout calls, paired with a redacted Security and AI Activity Log.
+  - **Login Rate Limiting and Active Session Revocation:** Enforces sliding-window `429 Too Many Requests` login protection (`Retry-After` header) and server-side `token_version` validation enabling instant "Sign Out All Other Devices" (`POST /api/auth/sessions/revoke-all`).
+
 ## [0.17.0] - 2026-12-18
 
 ### Added

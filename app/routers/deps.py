@@ -13,8 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.models import User
-from app.security import get_vault, hash_password, verify_session_token
-from app.services.defaults import default_user_studio_config, load_default_pillars
+from app.security import generate_wrapped_dek, get_vault, hash_password, verify_session_token
+from app.services.defaults import default_privacy_config, default_user_studio_config, load_default_pillars
 from app.services.neon_auth import verify_neon_jwt
 
 SESSION_COOKIE_NAME = "lpj_session"
@@ -45,17 +45,23 @@ async def _resolve_user_from_neon_claims(db: AsyncSession, claims: dict) -> User
     if not email:
         return None
 
-    # Auto-provision tenant profile for a verified Neon Auth user on first bearer request
+    # Auto-provision tenant profile with per-user envelope encryption DEK
+    _, wrapped_dek = generate_wrapped_dek()
+    user_vault = vault.for_user_dek(wrapped_dek)
     user = User(
         id=sub[:36],
         email_hash=vault.blind_index(email),
-        email_encrypted=vault.encrypt(email) or "",
-        full_name_encrypted=vault.encrypt(name) or "",
+        email_encrypted=user_vault.encrypt(email) or "",
+        full_name_encrypted=user_vault.encrypt(name) or "",
         password_hash=hash_password(secrets.token_urlsafe(32)),
         timezone="UTC",
         business_role="Builder and Strategist",
         studio_config=default_user_studio_config(),
         pillars_config=load_default_pillars(),
+        privacy_config=default_privacy_config(),
+        token_version=1,
+        dek_wrapped=wrapped_dek,
+        encryption_version=2,
     )
     db.add(user)
     await db.commit()
@@ -93,6 +99,12 @@ async def get_current_auth(
         user = result.scalar_one_or_none()
         if user is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account not found.")
+        token_ver = int(payload.get("ver", 1))
+        if token_ver != int(getattr(user, "token_version", 1) or 1):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session revoked. Please sign in again.",
+            )
         return user, payload
 
     # Fall through to Neon Managed Auth JWKS JWT verification for Bearer tokens

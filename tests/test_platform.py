@@ -1203,6 +1203,356 @@ def test_phase2_semantic_ask_my_year_living_theme_brief_and_typography_stacks(is
         assert brief_data["open_thread"]
 
 
+def test_phase3_executive_automation_burnout_reminders_weekly_review_and_neon_cron(
+    isolated_env: Path,
+    monkeypatch,
+) -> None:
+    import hashlib
+    import hmac
+    import time as time_mod
+    from datetime import timedelta
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+
+    monkeypatch.setenv("NEON_REALTIME_SECRET", "test-cron-hmac-secret-2027")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    app = create_app()
+    today = date.today()
+
+    with TestClient(app) as client:
+        user = _register_user(client, "phase3@example.com", "Phase Three Exec")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+
+        # 1. Log 4 consecutive high-stress, low-sleep, heavy deep-work days to trigger Burnout Early Warning
+        for offset in range(3, -1, -1):
+            d_str = (today - timedelta(days=offset)).isoformat()
+            res = client.put(
+                "/api/journal/chapter",
+                headers=headers,
+                json={
+                    "entry_date": d_str,
+                    "sleep_hours": 5.2,
+                    "energy_am": 2,
+                    "clarity_am": 3,
+                    "mood_pm": 2,
+                    "focus_pm": 3,
+                    "stress_pm": 5,
+                    "fulfillment_pm": 3,
+                    "deep_work_hours": 5.5,
+                    "top_outcomes": [
+                        {"id": f"o-{offset}", "title": "Close Q2 pricing milestone", "domain": "business", "done": offset == 0}
+                    ],
+                },
+            )
+            assert res.status_code == 200
+
+        # Log one business win and one private note (private note must never leak into weekly review)
+        assert (
+            client.post(
+                "/api/journal/captures",
+                headers=headers,
+                json={
+                    "entry_date": today.isoformat(),
+                    "modality": "text",
+                    "raw_text": "Closed enterprise pilot expansion win with Acme team #revenue #pricing",
+                    "domain": "business",
+                    "visibility": "business_workspace",
+                },
+            ).status_code
+            == 201
+        )
+        assert (
+            client.post(
+                "/api/journal/captures",
+                headers=headers,
+                json={
+                    "entry_date": today.isoformat(),
+                    "modality": "text",
+                    "raw_text": "Private reflection: feeling tired from late nights at home.",
+                    "domain": "personal",
+                    "visibility": "private",
+                },
+            ).status_code
+            == 201
+        )
+
+        # 2. Log one overdue decision and one upcoming decision due in 3 days
+        overdue_res = client.post(
+            "/api/journal/decisions",
+            headers=headers,
+            json={
+                "entry_date": (today - timedelta(days=10)).isoformat(),
+                "domain": "business",
+                "title": "Launch enterprise annual plan",
+                "expected_outcome": "Improve cash flow predictability.",
+                "confidence_score": 8,
+                "review_days": 5,
+            },
+        )
+        assert overdue_res.status_code == 201
+
+        upcoming_res = client.post(
+            "/api/journal/decisions",
+            headers=headers,
+            json={
+                "entry_date": today.isoformat(),
+                "domain": "business",
+                "title": "Hire fractional RevOps lead",
+                "expected_outcome": "Shorten onboarding cycle.",
+                "confidence_score": 7,
+                "review_days": 3,
+            },
+        )
+        assert upcoming_res.status_code == 201
+
+        # 3. Verify Burnout Early Warning in Personal Analytics and Business Cockpit
+        personal = client.get("/api/analytics/personal?days=14").json()
+        assert personal["burnout_warning"]["level"] == "high"
+        assert personal["burnout_warning"]["risk_score"] >= 60
+        assert len(personal["burnout_warning"]["signals"]) >= 2
+
+        biz = client.get("/api/analytics/business?days=30").json()
+        assert biz["burnout_warning"]["level"] == "high"
+        assert biz["decision_reminders"]["overdue_count"] == 1
+        assert biz["decision_reminders"]["upcoming_7d_count"] == 1
+        assert biz["decision_reminders"]["action_needed_count"] == 1
+        assert biz["decision_reminders"]["overdue"][0]["title"] == "Launch enterprise annual plan"
+
+        # 4. Generate Weekly Executive Review manually and verify encryption at rest (zero plaintext in SQLite)
+        gen = client.post("/api/analytics/weekly-reviews/generate", headers=headers)
+        assert gen.status_code == 200
+        review = gen.json()["latest"]
+        assert review["trigger_source"] == "manual"
+        assert review["burnout_level"] == "high"
+        assert review["due_decisions_count"] == 1
+        assert "Private reflection" not in review["week_in_review"]
+
+        conn = sqlite3.connect(isolated_env)
+        raw_blob = conn.execute("SELECT review_json_encrypted FROM weekly_reviews").fetchone()[0]
+        conn.close()
+        assert "Acme" not in raw_blob
+        assert "Weekly Executive Review" not in raw_blob
+
+        # 5. Verify Neon Function cron webhook rejects unsigned calls and accepts HMAC-signed cron calls
+        bad_cron = client.post("/api/neon/cron/weekly-review")
+        assert bad_cron.status_code == 401
+
+        ts = str(int(time_mod.time()))
+        sig = hmac.new(b"test-cron-hmac-secret-2027", f"{ts}.cron".encode("utf-8"), hashlib.sha256).hexdigest()
+        ok_cron = client.post(
+            "/api/neon/cron/weekly-review",
+            headers={
+                "X-Pulse-Timestamp": ts,
+                "X-Pulse-User-Id": "cron",
+                "X-Pulse-Signature": sig,
+            },
+        )
+        assert ok_cron.status_code == 200
+        cron_data = ok_cron.json()
+        assert cron_data["status"] == "completed"
+        assert cron_data["trigger"] == "neon_cron"
+        assert cron_data["users_processed"] == 1
+
+        history_res = client.get("/api/analytics/weekly-reviews")
+        assert history_res.status_code == 200
+        assert history_res.json()["latest"]["trigger_source"] == "neon_cron"
+
+
+def test_phase4_enterprise_trust_ai_consent_rate_limit_session_revocation_and_envelope_dek(
+    isolated_env: Path,
+    monkeypatch,
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    import google.genai as genai
+
+    from app.config import get_settings
+    from app.security import get_vault, reset_login_rate_limiter, reset_vault_cache
+
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-phase4-gemini-key")
+    monkeypatch.setenv("LOGIN_RATE_LIMIT_MAX_ATTEMPTS", "3")
+    monkeypatch.setenv("LOGIN_RATE_LIMIT_WINDOW_SEC", "120")
+    get_settings.cache_clear()
+    reset_vault_cache()
+    reset_login_rate_limiter()
+
+    gemini_calls: list[str] = []
+
+    class _FakeModels:
+        def embed_content(self, **kwargs):
+            gemini_calls.append("embed")
+            return SimpleNamespace(embeddings=[SimpleNamespace(values=[0.05] * 768)])
+
+    class _FakeInteractions:
+        def create(self, **kwargs):
+            gemini_calls.append("interact")
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "overall_sentiment": 0.4,
+                        "dominant_pillar": "work_business",
+                        "signals": [
+                            {
+                                "pillar": "work_business",
+                                "domain": "business",
+                                "signal_type": "win",
+                                "title": "Closed enterprise renewal",
+                                "detail": "Signed multi-year expansion.",
+                                "sentiment": 0.6,
+                                "energy_impact": 1,
+                                "business_value_score": 4,
+                                "tags": ["renewal"],
+                            }
+                        ],
+                        "decisions": [],
+                        "entities": [],
+                    }
+                )
+            )
+
+    class _FakeClient:
+        def __init__(self, api_key: str, http_options=None):
+            self.models = _FakeModels()
+            self.interactions = _FakeInteractions()
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+
+    app = create_app()
+    with TestClient(app) as client1, TestClient(app) as client2:
+        # 1. Register user and verify Per-User Envelope Encryption (DEK wrapped by KEK)
+        user = _register_user(client1, "vault@example.com", "Vault Owner")
+        assert user["envelope_encryption"] is True
+        assert user["encryption_version"] == 2
+        headers1 = {"X-CSRF-Token": user["csrf_token"]}
+
+        cap = client1.post(
+            "/api/journal/captures",
+            headers=headers1,
+            json={
+                "raw_text": "Confidential strategic milestone for 2027.",
+                "domain": "business",
+                "visibility": "business_workspace",
+            },
+        )
+        assert cap.status_code == 201
+        cap_id = cap.json()["id"]
+
+        # Verify DB ciphertext is encrypted with the user's unique DEK (NOT decryptable by shared KEK alone!)
+        conn = sqlite3.connect(isolated_env)
+        dek_wrapped, enc_text_before = conn.execute(
+            "SELECT u.dek_wrapped, c.raw_text_encrypted FROM users u JOIN captures c ON c.user_id = u.id WHERE c.id = ?",
+            (cap_id,),
+        ).fetchone()
+        conn.close()
+        assert dek_wrapped
+        kek_vault = get_vault()
+        try:
+            kek_vault.decrypt(enc_text_before)
+            raise AssertionError("Capture ciphertext should use per-user DEK, not shared KEK.")
+        except ValueError:
+            pass
+
+        # 2. Rotate per-user DEK and verify ciphertext rotates while plaintext decrypts seamlessly
+        rot = client1.post("/api/auth/vault/rotate-key", headers=headers1)
+        assert rot.status_code == 200
+        rot_data = rot.json()
+        assert rot_data["encryption_version"] == 3
+        assert rot_data["records_rotated"] >= 2
+
+        conn = sqlite3.connect(isolated_env)
+        dek_after, enc_text_after = conn.execute(
+            "SELECT u.dek_wrapped, c.raw_text_encrypted FROM users u JOIN captures c ON c.user_id = u.id WHERE c.id = ?",
+            (cap_id,),
+        ).fetchone()
+        conn.close()
+        assert dek_after != dek_wrapped
+        assert enc_text_after != enc_text_before
+        assert client1.get(f"/api/journal/chapter/{date.today().isoformat()}").json()["captures"][0]["raw_text"] == "Confidential strategic milestone for 2027."
+
+        # 3. Verify Privacy Vault AI Consent Controls (Local-Only and Exclude-Private)
+        gemini_calls.clear()
+        priv_local = client1.patch(
+            "/api/auth/privacy",
+            headers=headers1,
+            json={"ai_local_only": True, "ai_exclude_private": False},
+        )
+        assert priv_local.status_code == 200
+        assert client1.post(
+            "/api/journal/captures",
+            headers=headers1,
+            json={"raw_text": "Strict local-only business note #focus", "domain": "business", "visibility": "business_workspace"},
+        ).status_code == 201
+        assert len(gemini_calls) == 0
+
+        # Disable local-only, enable exclude-private: private personal entry must skip Gemini, business entry uses Gemini
+        assert client1.patch(
+            "/api/auth/privacy",
+            headers=headers1,
+            json={"ai_local_only": False, "ai_exclude_private": True},
+        ).status_code == 200
+        assert client1.post(
+            "/api/journal/captures",
+            headers=headers1,
+            json={"raw_text": "Very private personal journal thought.", "domain": "personal", "visibility": "private"},
+        ).status_code == 201
+        assert len(gemini_calls) == 0
+
+        assert client1.post(
+            "/api/journal/captures",
+            headers=headers1,
+            json={"raw_text": "Public business client expansion milestone.", "domain": "business", "visibility": "business_workspace"},
+        ).status_code == 201
+        assert len(gemini_calls) >= 1
+
+        # 4. Verify Active Session Revocation ("Sign Out All Other Devices")
+        login2 = client2.post(
+            "/api/auth/login",
+            json={"email": "vault@example.com", "password": "StrongPassword2027!"},
+        )
+        assert login2.status_code == 200
+        assert client2.get("/api/auth/me").status_code == 200
+
+        revoke_res = client1.post(
+            "/api/auth/sessions/revoke-all",
+            headers=headers1,
+            json={"keep_current": True},
+        )
+        assert revoke_res.status_code == 200
+        assert revoke_res.json()["token_version"] == 2
+        headers1 = {"X-CSRF-Token": revoke_res.json()["csrf_token"]}
+
+        # Device 2 must immediately be rejected with 401; Device 1 remains valid
+        assert client2.get("/api/auth/me").status_code == 401
+        assert client1.get("/api/auth/me").status_code == 200
+
+        # 5. Verify Privacy Status returns redacted compliance audit log
+        pstatus = client1.get("/api/auth/privacy-status")
+        assert pstatus.status_code == 200
+        actions = {log["action"] for log in pstatus.json()["audit_logs"]}
+        assert {"rotate_dek", "update_privacy", "revoke_all_sessions"}.issubset(actions)
+
+        # 6. Verify Login Rate Limiting returns 429 after max failed attempts
+        for _ in range(3):
+            bad = client2.post(
+                "/api/auth/login",
+                json={"email": "vault@example.com", "password": "WrongPassword!"},
+            )
+            assert bad.status_code == 401
+
+        blocked = client2.post(
+            "/api/auth/login",
+            json={"email": "vault@example.com", "password": "StrongPassword2027!"},
+        )
+        assert blocked.status_code == 429
+        assert "retry-after" in {k.lower() for k in blocked.headers.keys()}
+
+
+
 
 
 

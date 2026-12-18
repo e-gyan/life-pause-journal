@@ -115,6 +115,24 @@ def _ensure_additive_migrations(sync_conn) -> None:
     dialect = sync_conn.dialect.name
     tables = set(inspector.get_table_names())
 
+    if "users" in tables:
+        user_cols = {col["name"] for col in inspector.get_columns("users")}
+        if "privacy_config" not in user_cols:
+            if dialect == "postgresql":
+                sync_conn.execute(
+                    text("ALTER TABLE users ADD COLUMN privacy_config JSON NOT NULL DEFAULT '{}'::json")
+                )
+            else:
+                sync_conn.execute(
+                    text("ALTER TABLE users ADD COLUMN privacy_config TEXT NOT NULL DEFAULT '{}'")
+                )
+        if "token_version" not in user_cols:
+            sync_conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"))
+        if "dek_wrapped" not in user_cols:
+            sync_conn.execute(text("ALTER TABLE users ADD COLUMN dek_wrapped TEXT"))
+        if "encryption_version" not in user_cols:
+            sync_conn.execute(text("ALTER TABLE users ADD COLUMN encryption_version INTEGER NOT NULL DEFAULT 1"))
+
     if "captures" in tables:
         cols = {col["name"] for col in inspector.get_columns("captures")}
         if "is_pinned" not in cols:

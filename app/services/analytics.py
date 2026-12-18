@@ -10,7 +10,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Capture, DailyChapter, Decision, Entity, EntityMention, LifeSignal, User
-from app.security import get_vault
+from app.security import get_user_vault
+from app.services.automation import compute_burnout_early_warning, compute_due_decision_reminders, list_weekly_reviews
 from app.services.defaults import load_default_pillars
 
 
@@ -44,7 +45,7 @@ async def compute_personal_analytics(
     end_date: date | None = None,
 ) -> dict[str, Any]:
     """Compute Life Themes balance, daily metric trends, streaks, correlations, and entity matrix."""
-    vault = get_vault()
+    vault = get_user_vault(user)
     since, until, span_days = _resolve_bounds(days, start_date, end_date)
 
     chapters = (
@@ -220,6 +221,18 @@ async def compute_personal_analytics(
         for row in entity_rows
     ]
 
+    recent_14d_chapters = (
+        await db.execute(
+            select(DailyChapter)
+            .where(
+                DailyChapter.user_id == user.id,
+                DailyChapter.entry_date >= date.today() - timedelta(days=13),
+            )
+            .order_by(DailyChapter.entry_date.asc())
+        )
+    ).scalars().all()
+    burnout_warning = compute_burnout_early_warning(recent_14d_chapters)
+
     return {
         "window_days": span_days,
         "start_date": since.isoformat(),
@@ -230,6 +243,7 @@ async def compute_personal_analytics(
         "trends": trends,
         "correlations": correlations,
         "entity_matrix": entity_matrix,
+        "burnout_warning": burnout_warning,
     }
 
 
@@ -241,7 +255,7 @@ async def compute_business_cockpit(
     end_date: date | None = None,
 ) -> dict[str, Any]:
     """Build executive business cockpit strictly isolating business and both domain signals."""
-    vault = get_vault()
+    vault = get_user_vault(user)
     since, until, span_days = _resolve_bounds(days, start_date, end_date)
 
     biz_signals = (
@@ -507,6 +521,20 @@ async def compute_business_cockpit(
     if blockers:
         digest_lines.append("Key Risks to Clear: " + "; ".join(b["title"] for b in blockers[:3]) + ".")
 
+    recent_14d_chapters = (
+        await db.execute(
+            select(DailyChapter)
+            .where(
+                DailyChapter.user_id == user.id,
+                DailyChapter.entry_date >= date.today() - timedelta(days=13),
+            )
+            .order_by(DailyChapter.entry_date.asc())
+        )
+    ).scalars().all()
+    burnout_warning = compute_burnout_early_warning(recent_14d_chapters)
+    decision_reminders = await compute_due_decision_reminders(db, user)
+    recent_reviews = await list_weekly_reviews(db, user, limit=4)
+
     return {
         "window_days": span_days,
         "start_date": since.isoformat(),
@@ -515,7 +543,7 @@ async def compute_business_cockpit(
             "total_business_signals": len(biz_signals),
             "high_value_signals": sum(1 for s in biz_signals if s.business_value_score >= 4),
             "open_decisions": sum(1 for d in decisions if d.status == "open"),
-            "due_reviews": due_count,
+            "due_reviews": max(due_count, decision_reminders["action_needed_count"]),
             "calibration_pct": calibration_pct,
             "business_outcomes_done": biz_outcomes_done,
             "business_outcomes_total": biz_outcomes_total,
@@ -540,6 +568,10 @@ async def compute_business_cockpit(
         "blockers": blockers,
         "lessons": lessons,
         "decisions": decision_items,
+        "decision_reminders": decision_reminders,
+        "burnout_warning": burnout_warning,
+        "latest_weekly_review": recent_reviews[0] if recent_reviews else None,
+        "weekly_reviews_history": recent_reviews,
         "executive_digest": "\n".join(digest_lines),
     }
 
@@ -551,7 +583,7 @@ async def search_my_year(
     domain_filter: str | None = None,
 ) -> dict[str, Any]:
     """Search decrypted captures, signals, and decisions strictly scoped to the current user."""
-    vault = get_vault()
+    vault = get_user_vault(user)
     q = query.strip().lower()
     if not q:
         return {"query": query, "matches": []}

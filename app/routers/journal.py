@@ -32,8 +32,8 @@ from app.schemas import (
     SignalStatusUpdateRequest,
     ThemeBriefRequest,
 )
-from app.security import get_vault
-from app.services.defaults import load_default_pillars
+from app.security import PIIVault, get_user_vault, get_vault
+from app.services.defaults import is_external_ai_allowed, load_default_pillars, resolve_privacy_config
 from app.services.extractor import (
     AUDIO_MIME_BY_EXT,
     extract_intelligence,
@@ -51,8 +51,8 @@ router = APIRouter(prefix="/api/journal", tags=["journal"])
 ALLOWED_MEDIA_EXT = {".png", ".jpg", ".jpeg", ".webp", ".webm", ".ogg", ".mp3", ".wav", ".m4a"}
 
 
-def _serialize_signal(s: LifeSignal) -> SignalOut:
-    vault = get_vault()
+def _serialize_signal(s: LifeSignal, vault: PIIVault | None = None) -> SignalOut:
+    v = vault or get_vault()
     return SignalOut(
         id=s.id,
         capture_id=s.capture_id,
@@ -60,8 +60,8 @@ def _serialize_signal(s: LifeSignal) -> SignalOut:
         pillar=s.pillar,
         domain=s.domain,
         signal_type=s.signal_type,
-        title=vault.decrypt(s.title_encrypted) or "",
-        detail=vault.decrypt(s.detail_encrypted),
+        title=v.decrypt(s.title_encrypted) or "",
+        detail=v.decrypt(s.detail_encrypted),
         sentiment=s.sentiment,
         energy_impact=s.energy_impact,
         business_value_score=s.business_value_score,
@@ -70,28 +70,32 @@ def _serialize_signal(s: LifeSignal) -> SignalOut:
     )
 
 
-def _serialize_capture(c: Capture, signals_override: Optional[list[LifeSignal]] = None) -> CaptureOut:
-    vault = get_vault()
+def _serialize_capture(
+    c: Capture,
+    signals_override: Optional[list[LifeSignal]] = None,
+    vault: PIIVault | None = None,
+) -> CaptureOut:
+    v = vault or get_vault()
     sigs = signals_override if signals_override is not None else (c.signals or [])
     return CaptureOut(
         id=c.id,
         entry_date=c.entry_date,
         captured_at=c.captured_at,
         modality=c.modality,
-        raw_text=vault.decrypt(c.raw_text_encrypted),
-        transcript=vault.decrypt(c.transcript_encrypted),
+        raw_text=v.decrypt(c.raw_text_encrypted),
+        transcript=v.decrypt(c.transcript_encrypted),
         media_url=c.media_url,
         audio_duration_sec=c.audio_duration_sec,
         domain=c.domain,
         visibility=c.visibility,
         sentiment_score=c.sentiment_score,
         is_pinned=bool(getattr(c, "is_pinned", False)),
-        signals=[_serialize_signal(s) for s in sigs],
+        signals=[_serialize_signal(s, vault=v) for s in sigs],
     )
 
 
-def _serialize_chapter(chapter: DailyChapter) -> DailyChapterOut:
-    vault = get_vault()
+def _serialize_chapter(chapter: DailyChapter, vault: PIIVault | None = None) -> DailyChapterOut:
+    v = vault or get_vault()
     ordered_captures = sorted(chapter.captures or [], key=lambda x: x.captured_at, reverse=True)
     return DailyChapterOut(
         id=chapter.id,
@@ -105,11 +109,11 @@ def _serialize_chapter(chapter: DailyChapter) -> DailyChapterOut:
         fulfillment_pm=chapter.fulfillment_pm,
         deep_work_hours=chapter.deep_work_hours,
         top_outcomes=chapter.top_outcomes or [],
-        headline=vault.decrypt(chapter.headline_encrypted),
+        headline=v.decrypt(chapter.headline_encrypted),
         cover_image_url=chapter.cover_image_url,
         sentiment_avg=chapter.sentiment_avg,
         dominant_pillar=chapter.dominant_pillar,
-        captures=[_serialize_capture(cap) for cap in ordered_captures],
+        captures=[_serialize_capture(cap, vault=v) for cap in ordered_captures],
     )
 
 
@@ -141,15 +145,19 @@ async def get_daily_chapter(
     chapter = res.scalar_one_or_none()
     if chapter is None:
         return DailyChapterOut(id="", entry_date=entry_date, top_outcomes=[], captures=[])
-    return _serialize_chapter(chapter)
+    return _serialize_chapter(chapter, vault=get_user_vault(user))
 
 
 @router.get("/ai-status")
 async def journal_ai_status(
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> dict:
-    """Return active AI model, thinking levels, and SDK readiness for journaling intelligence."""
-    return get_ai_engine_status()
+    """Return active AI model, thinking levels, Privacy Vault consent, and SDK readiness."""
+    status_data = get_ai_engine_status()
+    privacy = resolve_privacy_config(getattr(user, "privacy_config", None))
+    status_data["privacy_local_only"] = privacy["ai_local_only"]
+    status_data["privacy_exclude_private"] = privacy["ai_exclude_private"]
+    return status_data
 
 
 @router.post("/card-descriptions")
@@ -158,11 +166,13 @@ async def generate_empty_card_descriptions(
     user: User = Depends(get_current_user),
 ) -> dict:
     """Generate tailored Gemini descriptions for empty Journal, Analytics, or Business cards by title."""
+    privacy = resolve_privacy_config(getattr(user, "privacy_config", None))
     return await generate_card_descriptions_ai(
         section=payload.section,
         cards=[{"id": c.id, "title": c.title, "context": c.context} for c in payload.cards],
         business_role=user.business_role or "Builder and Strategist",
         user_id=user.id,
+        allow_external_ai=not privacy["ai_local_only"],
     )
 
 
@@ -173,7 +183,7 @@ async def suggest_capture_metadata(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Suggest relevant #tags, @mentions, and Life Theme for an unsaved Quick Capture draft using AI."""
-    vault = get_vault()
+    vault = get_user_vault(user)
     people_res = await db.execute(
         select(Entity)
         .where(Entity.user_id == user.id, Entity.entity_type == "person")
@@ -191,6 +201,11 @@ async def suggest_capture_metadata(
         for e in people_res.scalars().all()
     ]
     known_topics = [vault.decrypt(e.name_encrypted) or "" for e in topics_res.scalars().all()]
+    allow_ai = is_external_ai_allowed(
+        user.privacy_config,
+        domain=payload.domain,
+        visibility="business_workspace" if payload.domain == "business" else "private",
+    )
     return await suggest_for_draft_ai(
         payload.raw_text,
         requested_domain=payload.domain,
@@ -198,6 +213,7 @@ async def suggest_capture_metadata(
         known_topics=known_topics,
         user_pillars=user.pillars_config or load_default_pillars(),
         user_id=user.id,
+        allow_external_ai=allow_ai,
     )
 
 
@@ -218,7 +234,7 @@ async def journal_stream_summary(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return fast Life Theme Bookshelf summary with counts, latest snippets, top tags, and pinned gems."""
-    vault = get_vault()
+    vault = get_user_vault(user)
     stmt = (
         select(Capture)
         .options(selectinload(Capture.signals))
@@ -356,7 +372,8 @@ async def list_journal_stream(
         stmt = stmt.where(Capture.is_pinned.is_(True))
 
     rows = (await db.execute(stmt)).scalars().all()
-    serialized_all = [_serialize_capture(c) for c in rows]
+    vault = get_user_vault(user)
+    serialized_all = [_serialize_capture(c, vault=vault) for c in rows]
 
     theme_counts: dict[str, int] = {}
     matched: list[dict] = []
@@ -399,7 +416,7 @@ async def list_chapters(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    vault = get_vault()
+    vault = get_user_vault(user)
     res = await db.execute(
         select(DailyChapter)
         .where(DailyChapter.user_id == user.id)
@@ -430,7 +447,7 @@ async def upsert_daily_chapter(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> DailyChapterOut:
-    vault = get_vault()
+    vault = get_user_vault(user)
     chapter = await _get_or_create_chapter(db, user.id, payload.entry_date)
 
     for field_name in [
@@ -460,7 +477,7 @@ async def upsert_daily_chapter(
         .options(selectinload(DailyChapter.captures).selectinload(Capture.signals))
         .where(DailyChapter.id == chapter.id)
     )
-    return _serialize_chapter(res.scalar_one())
+    return _serialize_chapter(res.scalar_one(), vault=vault)
 
 
 @router.post("/captures", response_model=CaptureOut, status_code=status.HTTP_201_CREATED)
@@ -471,16 +488,22 @@ async def create_capture(
     db: AsyncSession = Depends(get_db),
 ) -> CaptureOut:
     """Save an encrypted capture and extract analytics-ready signals, decisions, and entities."""
-    vault = get_vault()
+    vault = get_user_vault(user)
     target_date = payload.entry_date or date.today()
     chapter = await _get_or_create_chapter(db, user.id, target_date)
 
     source_text = (payload.transcript or payload.raw_text).strip()
+    allow_ai = is_external_ai_allowed(
+        user.privacy_config,
+        domain=payload.domain,
+        visibility=payload.visibility,
+    )
     extracted = await extract_intelligence(
         source_text,
         requested_domain=payload.domain,
         pillar_hint=payload.pillar_hint,
         user_pillars=user.pillars_config or load_default_pillars(),
+        allow_external_ai=allow_ai,
     )
 
     capture = Capture(
@@ -593,13 +616,14 @@ async def create_capture(
         entry_date=target_date,
         domain=payload.domain,
         raw_text=source_text,
+        allow_external_ai=allow_ai,
     )
 
     txid = await get_pg_txid(db)
     await db.commit()
     if txid:
         response.headers["X-Neon-Txid"] = txid
-    return _serialize_capture(capture, signals_override=created_signals)
+    return _serialize_capture(capture, signals_override=created_signals, vault=vault)
 
 
 @router.patch("/captures/{capture_id}", response_model=CaptureOut)
@@ -611,7 +635,7 @@ async def update_capture(
     db: AsyncSession = Depends(get_db),
 ) -> CaptureOut:
     """Update an existing Daily Stream entry and refresh its extracted signals."""
-    vault = get_vault()
+    vault = get_user_vault(user)
     res = await db.execute(
         select(Capture).where(Capture.id == capture_id, Capture.user_id == user.id)
     )
@@ -627,11 +651,17 @@ async def update_capture(
     if payload.is_pinned is not None:
         capture.is_pinned = payload.is_pinned
 
+    allow_ai = is_external_ai_allowed(
+        user.privacy_config,
+        domain=capture.domain,
+        visibility=capture.visibility,
+    )
     extracted = await extract_intelligence(
         cleaned_text,
         requested_domain=capture.domain,
         pillar_hint=payload.pillar_hint,
         user_pillars=user.pillars_config or load_default_pillars(),
+        allow_external_ai=allow_ai,
     )
 
     capture.raw_text_encrypted = vault.encrypt(cleaned_text)
@@ -684,13 +714,14 @@ async def update_capture(
         entry_date=capture.entry_date,
         domain=capture.domain,
         raw_text=cleaned_text,
+        allow_external_ai=allow_ai,
     )
 
     txid = await get_pg_txid(db)
     await db.commit()
     if txid:
         response.headers["X-Neon-Txid"] = txid
-    return _serialize_capture(capture, signals_override=refreshed_signals)
+    return _serialize_capture(capture, signals_override=refreshed_signals, vault=vault)
 
 
 @router.patch("/captures/{capture_id}/pin")
@@ -777,7 +808,7 @@ async def voice_transcribe_to_insight(
     filename = f"voice_{secrets.token_hex(8)}{suffix}"
     stored = await put_user_media(user.id, filename, content, content_type=mime_type)
 
-    vault = get_vault()
+    vault = get_user_vault(user)
     people_res = await db.execute(
         select(Entity)
         .where(Entity.user_id == user.id, Entity.entity_type == "person")
@@ -793,6 +824,11 @@ async def voice_transcribe_to_insight(
     known_people = [(vault.decrypt(e.name_encrypted) or "", e.domain) for e in people_res.scalars().all()]
     known_topics = [vault.decrypt(e.name_encrypted) or "" for e in topics_res.scalars().all()]
     safe_domain = domain if domain in {"personal", "business", "both"} else "personal"
+    allow_ai = is_external_ai_allowed(
+        user.privacy_config,
+        domain=safe_domain,
+        visibility="business_workspace" if safe_domain == "business" else "private",
+    )
 
     result = await transcribe_voice_to_insight(
         content,
@@ -802,6 +838,7 @@ async def voice_transcribe_to_insight(
         known_topics=known_topics,
         user_pillars=user.pillars_config or load_default_pillars(),
         user_id=user.id,
+        allow_external_ai=allow_ai,
     )
     return {
         "media_url": f"/api/media/{filename}",
@@ -817,7 +854,8 @@ async def generate_chapter_closeout_draft(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Generate a 30-second AI-guided evening closeout draft from today's captures and outcomes."""
-    vault = get_vault()
+    vault = get_user_vault(user)
+    privacy = resolve_privacy_config(getattr(user, "privacy_config", None))
     res = await db.execute(
         select(DailyChapter)
         .options(selectinload(DailyChapter.captures))
@@ -833,13 +871,21 @@ async def generate_chapter_closeout_draft(
             avg_sentiment=None,
             existing_pulse={},
             business_role=user.business_role or "Builder and Strategist",
+            allow_external_ai=not privacy["ai_local_only"],
         )
 
+    captures_for_ai = [
+        c
+        for c in sorted(chapter.captures or [], key=lambda x: x.captured_at)
+        if is_external_ai_allowed(privacy, domain=c.domain, visibility=c.visibility)
+    ]
+    all_captures = sorted(chapter.captures or [], key=lambda x: x.captured_at)
     captures_text = [
         (vault.decrypt(c.raw_text_encrypted) or vault.decrypt(c.transcript_encrypted) or "").strip()
-        for c in sorted(chapter.captures or [], key=lambda x: x.captured_at)
+        for c in (captures_for_ai if (not privacy["ai_local_only"] and privacy["ai_exclude_private"]) else all_captures)
     ]
     captures_text = [t for t in captures_text if t]
+    allow_ai = (not privacy["ai_local_only"]) and (bool(captures_for_ai) or not privacy["ai_exclude_private"])
     return await generate_evening_closeout_ai(
         entry_date=entry_date.isoformat(),
         existing_headline=vault.decrypt(chapter.headline_encrypted),
@@ -853,6 +899,7 @@ async def generate_chapter_closeout_draft(
             "fulfillment_pm": chapter.fulfillment_pm,
         },
         business_role=user.business_role or "Builder and Strategist",
+        allow_external_ai=allow_ai,
     )
 
 
@@ -869,7 +916,7 @@ async def update_signal_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Signal not found.")
     signal.status = payload.status
     await db.commit()
-    return _serialize_signal(signal)
+    return _serialize_signal(signal, vault=get_user_vault(user))
 
 
 @router.post("/decisions", status_code=status.HTTP_201_CREATED)
@@ -878,7 +925,7 @@ async def create_decision(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    vault = get_vault()
+    vault = get_user_vault(user)
     target_date = payload.entry_date or date.today()
     row = Decision(
         user_id=user.id,
@@ -911,7 +958,7 @@ async def review_decision(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    vault = get_vault()
+    vault = get_user_vault(user)
     res = await db.execute(select(Decision).where(Decision.id == decision_id, Decision.user_id == user.id))
     row = res.scalar_one_or_none()
     if row is None:

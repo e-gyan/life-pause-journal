@@ -3228,3 +3228,158 @@ body[data-mode="dark"] .card {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* =========================================================================
+   Phase 3: Executive Automation (Burnout Guard, Weekly Review, Reminders)
+   ========================================================================= */
+.burnout-card {
+  padding: 16px 18px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.burnout-card[data-level="low"] {
+  border-color: color-mix(in srgb, #169873 35%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, #169873 9%, var(--surface)), var(--surface));
+}
+
+.burnout-card[data-level="elevated"] {
+  border-color: color-mix(in srgb, #E8A838 45%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, #E8A838 12%, var(--surface)), var(--surface));
+}
+
+.burnout-card[data-level="high"] {
+  border-color: color-mix(in srgb, #D95D39 55%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, #D95D39 14%, var(--surface)), var(--surface));
+}
+
+.burnout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.burnout-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--primary) 14%, var(--canvas));
+  color: var(--ink);
+}
+
+.burnout-card[data-level="low"] .burnout-pill {
+  background: color-mix(in srgb, #169873 16%, var(--canvas));
+  color: #107356;
+}
+
+.burnout-card[data-level="elevated"] .burnout-pill {
+  background: color-mix(in srgb, #E8A838 22%, var(--canvas));
+  color: #8A5A00;
+}
+
+.burnout-card[data-level="high"] .burnout-pill {
+  background: color-mix(in srgb, #D95D39 20%, var(--canvas));
+  color: #A63618;
+}
+
+.biz-automation-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 16px;
+}
+
+.weekly-review-card,
+.reminder-guard-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reminder-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+}
+
+.reminder-item[data-urgency="overdue"] {
+  border-color: color-mix(in srgb, #D95D39 45%, var(--border));
+}
+
+.reminder-item[data-urgency="due_today"] {
+  border-color: color-mix(in srgb, #E8A838 45%, var(--border));
+}
+
+/* =========================================================================
+   Phase 4: Enterprise Trust Privacy Vault
+   ========================================================================= */
+.privacy-section {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.privacy-toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.privacy-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.privacy-toggle-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.audit-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.audit-log-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+}
+
+@media (max-width: 720px) {
+  .biz-automation-grid {
+    grid-template-columns: 1fr;
+  }
+}

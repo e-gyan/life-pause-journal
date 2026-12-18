@@ -19,6 +19,40 @@ def load_default_pillars() -> list[dict[str, Any]]:
     return data.get("pillars", [])
 
 
+def default_privacy_config() -> dict[str, bool]:
+    """Default per-user Privacy Vault AI consent and automation settings."""
+    return {
+        "ai_local_only": False,
+        "ai_exclude_private": False,
+        "pii_redaction_proxy": True,
+        "weekly_auto_review": True,
+    }
+
+
+def resolve_privacy_config(raw: dict[str, Any] | None) -> dict[str, bool]:
+    base = default_privacy_config()
+    if isinstance(raw, dict):
+        for key in base:
+            if key in raw:
+                base[key] = bool(raw[key])
+    return base
+
+
+def is_external_ai_allowed(
+    privacy_config: dict[str, Any] | None,
+    *,
+    domain: str = "personal",
+    visibility: str = "private",
+) -> bool:
+    """Enforce user Privacy Vault AI consent controls before any external AI call."""
+    cfg = resolve_privacy_config(privacy_config)
+    if cfg["ai_local_only"]:
+        return False
+    if cfg["ai_exclude_private"] and domain == "personal" and visibility == "private":
+        return False
+    return True
+
+
 def default_user_studio_config() -> dict[str, Any]:
     catalog = load_theme_catalog()
     default_id = catalog.get("default_theme_id", "sunlit-terracotta")

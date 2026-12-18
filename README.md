@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.17.0`  
+**Version:** `0.18.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -21,9 +21,9 @@ The platform separates private reflection from executive business signals, allow
 | **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), real-time `#tag`, `@mention`, and Life Theme draft suggestions, voice memo, photo, Life Theme colored stream grouping with inline editing, and 60-second pulse sliders. |
 | **Journal Stream** | Apple-style Life Theme Bookshelf Bento Grid with Pinned Reference Gems, Focused Master-Detail Reader, pagination (`25` per page), search, domain filter, Open Day jump, and inline modification. |
 | **Personal Analytics** | Interactive Life Themes balance radar with live Theme Spotlight and Stream drilldown, multi-metric Rhythm Explorer (Energy, Focus, Mood, Stress, Sleep, Deep Work), 2D Energy vs. Sentiment Quadrant bubble plot, and peak-day correlations. |
-| **Business Cockpit** | Editorial Executive Briefing with live momentum score, clickable Signal Mix bar (Wins, Opportunities, Blockers), interactive focus topics and stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, dual-bar Decision Calibration Ledger, and 1-click executive digest. |
-| **Zero-Code Design Studio** | Users modify colorful palettes, artistic textures, background patterns, cover artwork, and Life Themes directly in the UI or JSON config. |
-| **Enterprise PII Security** | Field-level authenticated encryption at rest, keyed blind-index lookup, memory-hard scrypt hashing, CSRF protection, and GDPR export or erasure. |
+| **Business Cockpit** | Editorial Executive Briefing with live momentum score, clickable Signal Mix bar (Wins, Opportunities, Blockers), automated Weekly Executive Review (on-demand or Neon cron), Due Decision Review Reminders, Burnout Early Warning, interactive focus topics and stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, dual-bar Decision Calibration Ledger, and 1-click executive digest. |
+| **Zero-Code Design Studio** | Users modify colorful palettes, typography pairings, artistic textures, background patterns, cover artwork, and Life Themes directly in the UI or JSON config. |
+| **Enterprise PII Security** | Per-user envelope encryption (DEK wrapped by KEK) with on-demand key rotation and cryptographic tenant shredding, keyed blind-index lookup, memory-hard scrypt hashing, login brute-force rate limiting (`429`), global session revocation, Privacy Vault AI consent toggles, CSRF protection, and GDPR export or erasure. |
 | **Flexible Deployment** | Runs immediately on local SQLite in WAL mode for swift performance; scales seamlessly on Neon with Lakebase Postgres, Neon Auth, Object Storage, AI Gateway, Functions, and Realtime. |
 
 ---
@@ -68,7 +68,8 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `app/services/pii_proxy.py` | Reversible per-request PII Redaction Proxy masking emails, phones, IDs, account numbers, and URL secrets before external AI calls and restoring them locally. |
 | `app/services/extractor.py` | AI-powered signal, entity, decision extraction (`gemini-4-carbon`, `thinking_level=high`), Voice-to-Insight transcription (`gemini-transcribe-1`, `v1beta`), 30-second evening closeout synthesis, AI card descriptions, and instant local NLP fallback. |
 | `app/services/memory.py` | Phase 2 semantic memory engine: `gemini-embedding-2` vectors with Neon `pgvector` cosine retrieval, grounded Ask My Year synthesis, and Living Theme Briefs. |
-| `app/services/analytics.py` | Computes Life Themes balance, drift alerts, trends, correlations, business cockpit, executive digest, and Ask My Year search. |
+| `app/services/automation.py` | Phase 3 executive automation engine: Burnout Early Warning, Due Decision Review Reminders, encrypted Weekly Executive Reviews, and Neon cron batch runner. |
+| `app/services/analytics.py` | Computes Life Themes balance, drift alerts, trends, correlations, burnout guard, business cockpit, executive digest, and Ask My Year search. |
 | `app/services/compliance.py` | Redacted audit trail, GDPR Article 20 portable JSON export, and GDPR Article 17 account erasure. |
 | `app/services/demo_seed.py` | Production-safe, idempotent demo account and 7-day sample dataset seeder (`development` only). |
 | `config/themes.json` | File-backed artistic palettes, canvas patterns, textures, and banner artwork presets. |
@@ -89,10 +90,11 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 
 Life Pause Journal enforces defense-in-depth controls designed to support GDPR, CCPA, and OWASP ASVS requirements:
 
-1. **Encryption at Rest:** Sensitive PII (`email`, `full_name`, `raw_text`, `transcript`, `headline`, signal details, decision rationale, entity names) is encrypted with authenticated `MultiFernet` (AES-128-CBC with HMAC-SHA256). Comma-separated `ENCRYPTION_KEYS` enable zero-downtime key rotation.
+1. **Per-User Envelope Encryption at Rest:** Each new account receives a unique Data Encryption Key (DEK) wrapped by the application Key Encryption Key (`MultiFernet` KEK), encrypting sensitive PII (`email`, `full_name`, `raw_text`, `transcript`, `headline`, signal details, decision rationale, entity names, weekly executive reviews) while transparently supporting legacy KEK rows and zero-downtime key rotation (`POST /api/auth/vault/rotate-key`).
 2. **Encrypted Equality Lookup:** Login lookup uses a deterministic keyed HMAC-SHA256 blind index (`email_hash`), avoiding plaintext email storage in database indexes.
-3. **Password Storage:** Passwords use memory-hard `scrypt` (`N=16384, r=8, p=1`) with unique 16-byte salts and constant-time comparison.
-4. **Session and CSRF Security:** Sessions use HMAC-SHA256 signed `HttpOnly`, `SameSite=Lax` cookies paired with `X-CSRF-Token` validation on state-changing requests.
+3. **Password Storage and Brute-Force Guard:** Passwords use memory-hard `scrypt` (`N=16384, r=8, p=1`) with unique 16-byte salts and constant-time comparison; login enforces sliding-window rate limiting (`429 Too Many Requests` with `Retry-After`).
+4. **Session Revocation and CSRF Security:** Sessions use HMAC-SHA256 signed `HttpOnly`, `SameSite=Lax` cookies carrying a server-validated `token_version` for instant cross-device revocation (`POST /api/auth/sessions/revoke-all`) paired with `X-CSRF-Token` validation.
+5. **Privacy Vault AI Consent and PII Proxy:** Users can enforce strict *Local-Only AI Mode* or *Exclude Private Entries from External AI* (`PATCH /api/auth/privacy`); all permitted outbound AI requests pass through the reversible `PIIRedactionSession` proxy.
 5. **Tenant and Domain Isolation:** Every query and media route filters strictly by authenticated `user_id`. Business Cockpit queries strictly exclude `personal`-only signals.
 6. **Security Headers:** Enforces `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy`.
 7. **Data Subject Rights:**
@@ -151,11 +153,11 @@ Users can tailor the visual experience without editing source code:
 | Domain | Endpoints |
 | :--- | :--- |
 | **Health** | `GET /api/health` |
-| **Auth and Compliance** | `GET /api/auth/demo-status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/profile`, `GET /api/auth/export`, `DELETE /api/auth/account` |
+| **Auth and Compliance** | `GET /api/auth/demo-status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/profile`, `GET /api/auth/privacy-status`, `PATCH /api/auth/privacy`, `POST /api/auth/sessions/revoke-all`, `POST /api/auth/vault/rotate-key`, `GET /api/auth/export`, `DELETE /api/auth/account` |
 | **Design Studio** | `GET /api/studio/catalog`, `PATCH /api/studio/preferences`, `POST /api/studio/banner-upload` |
 | **Daily Journal** | `GET /api/journal/ai-status`, `POST /api/journal/card-descriptions`, `POST /api/journal/voice-transcribe`, `POST /api/journal/chapter/{entry_date}/closeout-draft`, `POST /api/journal/stream/theme-brief`, `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `GET /api/journal/stream/summary`, `GET /api/journal/stream`, `PUT /api/journal/chapter`, `POST /api/journal/suggest`, `POST /api/journal/captures`, `PATCH /api/journal/captures/{id}`, `PATCH /api/journal/captures/{id}/pin`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
-| **Analytics** | `GET /api/analytics/personal` (`days`, `start_date`, `end_date`), `GET /api/analytics/business` (`days`, `start_date`, `end_date`), `GET /api/analytics/search`, `POST /api/analytics/ask` |
-| **Neon Services** | `GET /api/neon/status`, `GET /api/neon/pulse`, `POST /api/neon/realtime/seal` |
+| **Analytics** | `GET /api/analytics/personal` (`days`, `start_date`, `end_date`), `GET /api/analytics/business` (`days`, `start_date`, `end_date`), `GET /api/analytics/search`, `POST /api/analytics/ask`, `GET /api/analytics/weekly-reviews`, `POST /api/analytics/weekly-reviews/generate` |
+| **Neon Services** | `GET /api/neon/status`, `GET /api/neon/pulse`, `POST /api/neon/realtime/seal`, `POST /api/neon/cron/weekly-review` |
 | **Private Media** | `GET /api/media/{filename}` (strictly authenticated owner only; backed by Neon Object Storage or local disk) |
 
 ---

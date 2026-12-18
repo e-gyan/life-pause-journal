@@ -1181,8 +1181,16 @@ async def extract_intelligence(
     requested_domain: str = "personal",
     pillar_hint: Optional[str] = None,
     user_pillars: list[dict[str, Any]] | None = None,
+    allow_external_ai: bool = True,
 ) -> ExtractionResult:
     """Route to Gemini 4 (high thinking) or Neon AI Gateway; fall back swiftly to local extraction."""
+    if not allow_external_ai:
+        return extract_local(
+            text,
+            requested_domain=requested_domain,
+            pillar_hint=pillar_hint,
+            user_pillars=user_pillars,
+        )
     settings = get_settings()
     provider = settings.ai_provider.lower().strip()
 
@@ -1422,11 +1430,12 @@ async def suggest_for_draft_ai(
     known_topics: list[str] | None = None,
     user_pillars: list[dict[str, Any]] | None = None,
     user_id: str = "",
+    allow_external_ai: bool = True,
 ) -> dict[str, Any]:
     """Generate AI-powered Life Theme, #tag, and @mention suggestions with caching and local fallback."""
     pillars = _normalize_user_pillars(user_pillars)
     cleaned = text.strip()
-    if len(cleaned) < 12:
+    if len(cleaned) < 12 or not allow_external_ai:
         return suggest_for_draft(
             cleaned,
             requested_domain=requested_domain,
@@ -1559,6 +1568,7 @@ async def generate_card_descriptions_ai(
     cards: list[dict[str, str]],
     business_role: str = "Builder and Strategist",
     user_id: str = "",
+    allow_external_ai: bool = True,
 ) -> dict[str, Any]:
     """Generate tailored empty-state card descriptions per card title using Gemini with caching."""
     now = time.monotonic()
@@ -1573,7 +1583,7 @@ async def generate_card_descriptions_ai(
         if not cid or not title:
             continue
         cache_key = hashlib.sha256(
-            f"{user_id}|{section}|{cid}|{title.lower()}|{business_role.lower()}".encode("utf-8")
+            f"{user_id}|{section}|{cid}|{title.lower()}|{business_role.lower()}|{allow_external_ai}".encode("utf-8")
         ).hexdigest()
         hit = _CARD_DESC_CACHE.get(cache_key)
         if hit and (now - hit[0]) <= _CARD_DESC_CACHE_TTL_SEC:
@@ -1587,7 +1597,7 @@ async def generate_card_descriptions_ai(
     model_name = settings.gemini_model.strip() or "gemini-4-carbon"
     provider = settings.ai_provider.strip().lower()
 
-    if missing_cards and provider != "local":
+    if allow_external_ai and missing_cards and provider != "local":
         card_lines = "\n".join(
             f"- id={c['id']} ; title={c['title']}" + (f" ; context={c['context']}" if c["context"] else "")
             for c in missing_cards
@@ -1717,6 +1727,7 @@ async def transcribe_voice_to_insight(
     known_topics: list[str] | None = None,
     user_pillars: list[dict[str, Any]] | None = None,
     user_id: str = "",
+    allow_external_ai: bool = True,
 ) -> dict[str, Any]:
     """Transcribe a voice pause with gemini-transcribe-1 (v1beta smart mode) and generate AI suggestions."""
     settings = get_settings()
@@ -1728,7 +1739,8 @@ async def transcribe_voice_to_insight(
     transcription_source = "fallback"
 
     if (
-        audio_bytes
+        allow_external_ai
+        and audio_bytes
         and provider != "local"
         and settings.is_gemini_enabled()
         and _is_google_genai_installed()
@@ -1877,6 +1889,7 @@ async def generate_evening_closeout_ai(
     avg_sentiment: float | None,
     existing_pulse: dict[str, int | None],
     business_role: str = "Builder and Strategist",
+    allow_external_ai: bool = True,
 ) -> dict[str, Any]:
     """Synthesize a 30-second guided evening closeout using Gemini 4 through the PII Redaction Proxy."""
     fallback = _local_evening_closeout(
@@ -1890,7 +1903,7 @@ async def generate_evening_closeout_ai(
 
     settings = get_settings()
     provider = settings.ai_provider.strip().lower()
-    if provider == "local" or not captures_text:
+    if not allow_external_ai or provider == "local" or not captures_text:
         return fallback
 
     pii = PIIRedactionSession()

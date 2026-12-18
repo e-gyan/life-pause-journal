@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     blind_index_secret: str = ""
     session_cookie_secure: bool = False
     session_ttl_hours: int = 168
+    login_rate_limit_max_attempts: int = 5
+    login_rate_limit_window_sec: int = 300
 
     # Optional AI enrichment provider ("auto", "gemini", "neon", "local")
     ai_provider: str = "auto"

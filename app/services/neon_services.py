@@ -89,3 +89,43 @@ async def seal_neon_realtime_query(user_id: str, scope: str = "captures") -> dic
             "scope": safe_scope,
             "sealed_query": sealed,
         }
+
+
+def verify_neon_cron_signature(
+    *,
+    timestamp: str | None,
+    user_id: str | None,
+    signature: str | None,
+) -> bool:
+    """Verify HMAC-SHA256 signature sent by the Neon Function weekly cron trigger."""
+    settings = get_settings()
+    secret = settings.neon_realtime_secret.strip()
+    if not secret or not timestamp or not user_id or not signature:
+        return False
+    if user_id != "cron":
+        return False
+    try:
+        ts_num = int(timestamp)
+    except ValueError:
+        return False
+    if abs(int(time.time()) - ts_num) > 180:
+        return False
+    expected = hmac.new(secret.encode("utf-8"), f"{timestamp}.{user_id}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(signature.strip(), expected)
+
+
+async def trigger_neon_weekly_cron() -> dict[str, Any]:
+    """Invoke the deployed Neon Function /cron/weekly-review endpoint."""
+    settings = get_settings()
+    fn_url = settings.neon_function_url()
+    secret = settings.neon_realtime_secret.strip()
+    if not fn_url or not secret:
+        return {"enabled": False, "status": "unconfigured"}
+    headers = {
+        "Content-Type": "application/json",
+        **_sign_pulse_request("cron", secret),
+    }
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        res = await client.post(f"{fn_url}/cron/weekly-review", headers=headers, json={})
+        res.raise_for_status()
+        return res.json()

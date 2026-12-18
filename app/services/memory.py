@@ -17,8 +17,8 @@ from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
 from app.models import Capture, CaptureEmbedding, Decision, User, utc_now
-from app.security import get_vault
-from app.services.defaults import load_default_pillars
+from app.security import get_user_vault
+from app.services.defaults import is_external_ai_allowed, load_default_pillars, resolve_privacy_config
 from app.services.extractor import _clean_card_sentence, _is_google_genai_installed
 from app.services.pii_proxy import PIIRedactionSession
 
@@ -100,7 +100,12 @@ def _vector_literal(vec: list[float]) -> str:
     return "[" + ",".join(f"{x:.6f}" for x in vec) + "]"
 
 
-async def embed_text_ai(raw_text: str, *, dimensions: int | None = None) -> tuple[list[float], str]:
+async def embed_text_ai(
+    raw_text: str,
+    *,
+    dimensions: int | None = None,
+    allow_external_ai: bool = True,
+) -> tuple[list[float], str]:
     """Generate a PII-masked embedding using gemini-embedding-2, with deterministic local fallback."""
     settings = get_settings()
     dims = dimensions or settings.embedding_dimensions or 768
@@ -111,7 +116,7 @@ async def embed_text_ai(raw_text: str, *, dimensions: int | None = None) -> tupl
     provider = settings.ai_provider.strip().lower()
     embed_model = settings.gemini_embedding_model.strip() or "gemini-embedding-2"
 
-    if provider != "local" and settings.is_gemini_enabled() and _is_google_genai_installed():
+    if allow_external_ai and provider != "local" and settings.is_gemini_enabled() and _is_google_genai_installed():
         pii = PIIRedactionSession()
         masked = pii.mask(cleaned[:4000])
         try:
@@ -143,9 +148,10 @@ async def upsert_capture_embedding(
     entry_date: date,
     domain: str,
     raw_text: str,
+    allow_external_ai: bool = True,
 ) -> str:
     """Compute and persist a capture's semantic embedding (both portable JSON and Postgres pgvector)."""
-    vec, model_used = await embed_text_ai(raw_text)
+    vec, model_used = await embed_text_ai(raw_text, allow_external_ai=allow_external_ai)
     existing = await db.execute(
         select(CaptureEmbedding).where(CaptureEmbedding.capture_id == capture_id)
     )
@@ -189,12 +195,12 @@ async def upsert_capture_embedding(
     return model_used
 
 
-async def _backfill_missing_embeddings(db: AsyncSession, user_id: str, max_items: int = 35) -> None:
+async def _backfill_missing_embeddings(db: AsyncSession, user: User, max_items: int = 35) -> None:
     """Lazily compute embeddings for existing captures that predate Phase 2."""
-    vault = get_vault()
+    vault = get_user_vault(user)
     cap_res = await db.execute(
         select(Capture)
-        .where(Capture.user_id == user_id)
+        .where(Capture.user_id == user.id)
         .order_by(Capture.entry_date.desc(), Capture.captured_at.desc())
         .limit(120)
     )
@@ -203,7 +209,7 @@ async def _backfill_missing_embeddings(db: AsyncSession, user_id: str, max_items
         return
 
     emb_res = await db.execute(
-        select(CaptureEmbedding.capture_id).where(CaptureEmbedding.user_id == user_id)
+        select(CaptureEmbedding.capture_id).where(CaptureEmbedding.user_id == user.id)
     )
     existing_ids = set(emb_res.scalars().all())
     missing = [c for c in captures if c.id not in existing_ids][:max_items]
@@ -214,13 +220,15 @@ async def _backfill_missing_embeddings(db: AsyncSession, user_id: str, max_items
         body = (vault.decrypt(cap.raw_text_encrypted) or vault.decrypt(cap.transcript_encrypted) or "").strip()
         if not body:
             continue
+        allow_ai = is_external_ai_allowed(user.privacy_config, domain=cap.domain, visibility=cap.visibility)
         await upsert_capture_embedding(
             db,
-            user_id=user_id,
+            user_id=user.id,
             capture_id=cap.id,
             entry_date=cap.entry_date,
             domain=cap.domain,
             raw_text=body,
+            allow_external_ai=allow_ai,
         )
     await db.commit()
 
@@ -246,9 +254,11 @@ async def semantic_ask_my_year(
             "matches": [],
         }
 
-    await _backfill_missing_embeddings(db, user.id)
-    q_vec, emb_source = await embed_text_ai(cleaned_q)
-    vault = get_vault()
+    privacy = resolve_privacy_config(getattr(user, "privacy_config", None))
+    allow_query_ai = not privacy["ai_local_only"]
+    await _backfill_missing_embeddings(db, user)
+    q_vec, emb_source = await embed_text_ai(cleaned_q, allow_external_ai=allow_query_ai)
+    vault = get_user_vault(user)
 
     # Load user's captures with signals for hybrid scoring and rich response metadata
     caps_res = await db.execute(
@@ -325,6 +335,7 @@ async def semantic_ask_my_year(
                     "id": cap.id,
                     "entry_date": cap.entry_date.isoformat(),
                     "domain": cap.domain,
+                    "visibility": cap.visibility,
                     "pillar": primary_pillar,
                     "similarity": round(combined, 3),
                     "snippet": body[:240],
@@ -385,53 +396,63 @@ async def semantic_ask_my_year(
     answer_source = "local"
     pii_count = 0
 
-    if provider in {"auto", "gemini"} and settings.is_gemini_enabled() and _is_google_genai_installed():
-        pii = PIIRedactionSession()
-        evidence_lines = "\n".join(
-            f"- [{m['entry_date']} ; {m['type']} ; {m['domain']}] {pii.mask(m['_full_text'])}"
+    if allow_query_ai and provider in {"auto", "gemini"} and settings.is_gemini_enabled() and _is_google_genai_installed():
+        ai_eligible = [
+            m
             for m in top_items[:6]
-        )
-        masked_q = pii.mask(cleaned_q)
-        prompt = f"User question: {masked_q}\n\nMatched Journal Evidence:\n{evidence_lines}"
-        sys_inst = (
-            "You answer the user's question about their own journal archive using ONLY the provided dated entries. "
-            "Never invent events or facts. Cite relevant dates naturally. "
-            "Keep writing simple, clear, brief, minimalist, and professional; omit '&' and em-dash."
-        )
-        try:
-            from google import genai
-
-            model_name = settings.gemini_model.strip() or "gemini-4-carbon"
-            thinking = settings.gemini_suggest_thinking_level.strip().lower() or "low"
-            client = genai.Client(api_key=settings.resolved_gemini_api_key())
-            interaction = await asyncio.to_thread(
-                client.interactions.create,
-                model=model_name,
-                system_instruction=sys_inst,
-                input=prompt,
-                store=False,
-                timeout=20.0,
-                generation_config={"thinking_level": thinking},
-                response_format={
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": _GeminiAskAnswerSchema.model_json_schema(),
-                },
+            if is_external_ai_allowed(
+                privacy,
+                domain=str(m.get("domain", "personal")),
+                visibility=str(m.get("visibility", "private")),
             )
-            raw_json = getattr(interaction, "output_text", None) or "{}"
-            parsed = _GeminiAskAnswerSchema.model_validate_json(raw_json)
-            restored = pii.restore_obj(parsed.model_dump())
-            answer_text = _clean_card_sentence(str(restored.get("answer") or ""))
-            takeaways = [
-                _clean_card_sentence(str(t))
-                for t in (restored.get("takeaways") or [])
-                if str(t).strip()
-            ][:3]
-            if answer_text:
-                answer_source = "gemini"
-                pii_count = pii.redacted_count
-        except Exception:
-            answer_text = ""
+        ]
+        if ai_eligible:
+            pii = PIIRedactionSession()
+            evidence_lines = "\n".join(
+                f"- [{m['entry_date']} ; {m['type']} ; {m['domain']}] {pii.mask(m['_full_text'])}"
+                for m in ai_eligible
+            )
+            masked_q = pii.mask(cleaned_q)
+            prompt = f"User question: {masked_q}\n\nMatched Journal Evidence:\n{evidence_lines}"
+            sys_inst = (
+                "You answer the user's question about their own journal archive using ONLY the provided dated entries. "
+                "Never invent events or facts. Cite relevant dates naturally. "
+                "Keep writing simple, clear, brief, minimalist, and professional; omit '&' and em-dash."
+            )
+            try:
+                from google import genai
+
+                model_name = settings.gemini_model.strip() or "gemini-4-carbon"
+                thinking = settings.gemini_suggest_thinking_level.strip().lower() or "low"
+                client = genai.Client(api_key=settings.resolved_gemini_api_key())
+                interaction = await asyncio.to_thread(
+                    client.interactions.create,
+                    model=model_name,
+                    system_instruction=sys_inst,
+                    input=prompt,
+                    store=False,
+                    timeout=20.0,
+                    generation_config={"thinking_level": thinking},
+                    response_format={
+                        "type": "text",
+                        "mime_type": "application/json",
+                        "schema": _GeminiAskAnswerSchema.model_json_schema(),
+                    },
+                )
+                raw_json = getattr(interaction, "output_text", None) or "{}"
+                parsed = _GeminiAskAnswerSchema.model_validate_json(raw_json)
+                restored = pii.restore_obj(parsed.model_dump())
+                answer_text = _clean_card_sentence(str(restored.get("answer") or ""))
+                takeaways = [
+                    _clean_card_sentence(str(t))
+                    for t in (restored.get("takeaways") or [])
+                    if str(t).strip()
+                ][:3]
+                if answer_text:
+                    answer_source = "gemini"
+                    pii_count = pii.redacted_count
+            except Exception:
+                answer_text = ""
 
     if not answer_text:
         dates = sorted({m["entry_date"] for m in top_items[:4]}, reverse=True)
@@ -478,7 +499,8 @@ async def generate_living_theme_brief(
         .order_by(Capture.is_pinned.desc(), Capture.entry_date.desc(), Capture.captured_at.desc())
     )
     rows = (await db.execute(stmt)).scalars().all()
-    vault = get_vault()
+    vault = get_user_vault(user)
+    privacy = resolve_privacy_config(getattr(user, "privacy_config", None))
 
     matched_entries: list[dict[str, Any]] = []
     pinned_count = 0
@@ -500,6 +522,8 @@ async def generate_living_theme_brief(
             {
                 "id": cap.id,
                 "entry_date": cap.entry_date.isoformat(),
+                "domain": cap.domain,
+                "visibility": cap.visibility,
                 "is_pinned": is_pinned,
                 "sentiment": cap.sentiment_score if cap.sentiment_score is not None else 0.0,
                 "text": body[:450],
@@ -523,7 +547,7 @@ async def generate_living_theme_brief(
         }
 
     cache_sig = hashlib.sha256(
-        f"{user.id}|{pillar_id}|{entry_count}|{pinned_count}|{matched_entries[0]['id']}".encode("utf-8")
+        f"{user.id}|{pillar_id}|{entry_count}|{pinned_count}|{matched_entries[0]['id']}|{privacy['ai_local_only']}|{privacy['ai_exclude_private']}".encode("utf-8")
     ).hexdigest()
     now = time.monotonic()
     hit = _THEME_BRIEF_CACHE.get(cache_sig)
@@ -561,65 +585,70 @@ async def generate_living_theme_brief(
     provider = settings.ai_provider.strip().lower()
     result = local_brief
 
-    if provider in {"auto", "gemini"} and settings.is_gemini_enabled() and _is_google_genai_installed():
-        pii = PIIRedactionSession()
-        sample = matched_entries[:14]
-        notes_block = "\n".join(
-            f"- [{e['entry_date']}{' ; PINNED' if e['is_pinned'] else ''}] {pii.mask(e['text'])}"
-            for e in sample
-        )
-        prompt = (
-            f"Life Theme: {pillar_name}\n"
-            f"Total entries: {entry_count} ; Pinned gems: {pinned_count} ; Avg sentiment: {round(avg_sent, 2)}\n\n"
-            f"Entries:\n{notes_block}"
-        )
-        sys_inst = (
-            "You write a Living Theme Brief ('Chapter So Far') for a personal and business journal Life Theme. "
-            "Ground every insight strictly in the user's dated entries and prioritize pinned entries. "
-            "Never invent details. Keep prose simple, clear, brief, minimalist, and professional; omit '&' and em-dash."
-        )
-        try:
-            from google import genai
-
-            model_name = settings.gemini_model.strip() or "gemini-4-carbon"
-            thinking = settings.gemini_suggest_thinking_level.strip().lower() or "low"
-            client = genai.Client(api_key=settings.resolved_gemini_api_key())
-            interaction = await asyncio.to_thread(
-                client.interactions.create,
-                model=model_name,
-                system_instruction=sys_inst,
-                input=prompt,
-                store=False,
-                timeout=20.0,
-                generation_config={"thinking_level": thinking},
-                response_format={
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": _GeminiThemeBriefSchema.model_json_schema(),
-                },
+    if (not privacy["ai_local_only"]) and provider in {"auto", "gemini"} and settings.is_gemini_enabled() and _is_google_genai_installed():
+        ai_sample = [
+            e
+            for e in matched_entries[:14]
+            if is_external_ai_allowed(privacy, domain=e["domain"], visibility=e["visibility"])
+        ]
+        if ai_sample:
+            pii = PIIRedactionSession()
+            notes_block = "\n".join(
+                f"- [{e['entry_date']}{' ; PINNED' if e['is_pinned'] else ''}] {pii.mask(e['text'])}"
+                for e in ai_sample
             )
-            raw_json = getattr(interaction, "output_text", None) or "{}"
-            parsed = _GeminiThemeBriefSchema.model_validate_json(raw_json)
-            restored = pii.restore_obj(parsed.model_dump())
-            result = {
-                "pillar_id": pillar_id or "all",
-                "pillar_name": pillar_name,
-                "entry_count": entry_count,
-                "pinned_count": pinned_count,
-                "momentum_tone": restored.get("momentum_tone") or local_tone,
-                "chapter_so_far": _clean_card_sentence(str(restored.get("chapter_so_far") or local_brief["chapter_so_far"])),
-                "recurring_patterns": [
-                    _clean_card_sentence(str(p))
-                    for p in (restored.get("recurring_patterns") or [])
-                    if str(p).strip()
-                ][:3],
-                "open_thread": _clean_card_sentence(str(restored.get("open_thread") or local_brief["open_thread"])),
-                "pii_redacted_count": pii.redacted_count,
-                "source": "gemini",
-                "model": model_name,
-            }
-        except Exception:
-            result = local_brief
+            prompt = (
+                f"Life Theme: {pillar_name}\n"
+                f"Total entries: {entry_count} ; Pinned gems: {pinned_count} ; Avg sentiment: {round(avg_sent, 2)}\n\n"
+                f"Entries:\n{notes_block}"
+            )
+            sys_inst = (
+                "You write a Living Theme Brief ('Chapter So Far') for a personal and business journal Life Theme. "
+                "Ground every insight strictly in the user's dated entries and prioritize pinned entries. "
+                "Never invent details. Keep prose simple, clear, brief, minimalist, and professional; omit '&' and em-dash."
+            )
+            try:
+                from google import genai
+
+                model_name = settings.gemini_model.strip() or "gemini-4-carbon"
+                thinking = settings.gemini_suggest_thinking_level.strip().lower() or "low"
+                client = genai.Client(api_key=settings.resolved_gemini_api_key())
+                interaction = await asyncio.to_thread(
+                    client.interactions.create,
+                    model=model_name,
+                    system_instruction=sys_inst,
+                    input=prompt,
+                    store=False,
+                    timeout=20.0,
+                    generation_config={"thinking_level": thinking},
+                    response_format={
+                        "type": "text",
+                        "mime_type": "application/json",
+                        "schema": _GeminiThemeBriefSchema.model_json_schema(),
+                    },
+                )
+                raw_json = getattr(interaction, "output_text", None) or "{}"
+                parsed = _GeminiThemeBriefSchema.model_validate_json(raw_json)
+                restored = pii.restore_obj(parsed.model_dump())
+                result = {
+                    "pillar_id": pillar_id or "all",
+                    "pillar_name": pillar_name,
+                    "entry_count": entry_count,
+                    "pinned_count": pinned_count,
+                    "momentum_tone": restored.get("momentum_tone") or local_tone,
+                    "chapter_so_far": _clean_card_sentence(str(restored.get("chapter_so_far") or local_brief["chapter_so_far"])),
+                    "recurring_patterns": [
+                        _clean_card_sentence(str(p))
+                        for p in (restored.get("recurring_patterns") or [])
+                        if str(p).strip()
+                    ][:3],
+                    "open_thread": _clean_card_sentence(str(restored.get("open_thread") or local_brief["open_thread"])),
+                    "pii_redacted_count": pii.redacted_count,
+                    "source": "gemini",
+                    "model": model_name,
+                }
+            except Exception:
+                result = local_brief
 
     if len(_THEME_BRIEF_CACHE) >= _THEME_BRIEF_CACHE_MAX_SIZE:
         _THEME_BRIEF_CACHE.clear()

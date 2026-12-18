@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.17.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.18.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -371,6 +371,8 @@
 
         <div id="analytics-kpis" class="kpi-strip"></div>
 
+        <div id="analytics-burnout-banner" class="hidden"></div>
+
         <!-- Stage A: Analytics Bento Hub -->
         <div id="analytics-hub-stage" class="bookshelf-grid"></div>
 
@@ -495,6 +497,8 @@
           </article>
 
           <div id="business-kpis" class="kpi-strip"></div>
+
+          <div id="biz-automation-grid" class="biz-automation-grid"></div>
 
           <div id="business-bento-grid" class="bookshelf-grid"></div>
         </div>
@@ -654,15 +658,72 @@
             </div>
           </article>
 
-          <article class="card privacy-card hub-panel hidden" data-studio-view="privacy">
+          <article class="card privacy-card stack-md hub-panel hidden" data-studio-view="privacy">
             <div class="card-header">
-              <h3>Privacy and Compliance Vault</h3>
-              <span class="art-chip">AES / Fernet Encrypted PII</span>
+              <div>
+                <h3>Privacy and Enterprise Trust Vault</h3>
+                <p class="muted-label">Control AI boundaries, per-user envelope encryption, active device sessions, and GDPR rights.</p>
+              </div>
+              <span id="vault-encryption-pill" class="art-chip">Per-User Envelope DEK</span>
             </div>
-            <p class="muted-label">Export your complete decrypted journal in portable JSON (GDPR Article 20) or erase your account permanently (GDPR Article 17).</p>
-            <div class="btn-group">
-              <button type="button" id="btn-gdpr-export" class="btn btn-secondary btn-sm">Export All Data</button>
-              <button type="button" id="btn-gdpr-erase" class="btn btn-danger btn-sm">Erase Account</button>
+
+            <div class="privacy-section stack-sm">
+              <div class="card-header">
+                <h4>AI Consent Controls</h4>
+                <span class="art-chip">PII Redaction Proxy Active</span>
+              </div>
+              <div class="privacy-toggle-list">
+                <label class="privacy-toggle-row">
+                  <div>
+                    <strong>Local-Only AI Mode</strong>
+                    <div class="muted-label">Strictly zero external AI calls; runs local NLP and local semantic search only.</div>
+                  </div>
+                  <input type="checkbox" id="priv-ai-local-only">
+                </label>
+                <label class="privacy-toggle-row">
+                  <div>
+                    <strong>Exclude Private Entries from External AI</strong>
+                    <div class="muted-label">Only Business or Shareable entries may reach Gemini; Private notes stay local.</div>
+                  </div>
+                  <input type="checkbox" id="priv-ai-exclude-private">
+                </label>
+                <label class="privacy-toggle-row">
+                  <div>
+                    <strong>Automated Weekly Executive Review</strong>
+                    <div class="muted-label">Allow scheduled Neon cron runs to prepare your encrypted weekly executive brief.</div>
+                  </div>
+                  <input type="checkbox" id="priv-weekly-auto-review" checked>
+                </label>
+              </div>
+            </div>
+
+            <div class="privacy-section stack-sm">
+              <h4>Encryption Keys and Session Security</h4>
+              <div class="chip-row">
+                <span id="vault-key-version-pill" class="art-chip">Key Version v1</span>
+                <span id="vault-session-pill" class="art-chip">Session Gen v1</span>
+                <span id="vault-ratelimit-pill" class="art-chip">Login Guard: 5 tries / 5m</span>
+              </div>
+              <p class="muted-label">Each account uses a dedicated Data Encryption Key (DEK) wrapped by the master KEK. Rotate your key or sign out all other devices anytime.</p>
+              <div class="btn-group">
+                <button type="button" id="btn-rotate-dek" class="btn btn-secondary btn-sm">Rotate Personal Key</button>
+                <button type="button" id="btn-revoke-sessions" class="btn btn-soft btn-sm">Sign Out All Other Devices</button>
+              </div>
+            </div>
+
+            <div class="privacy-section stack-sm">
+              <h4>GDPR Data Portability and Erasure</h4>
+              <p class="muted-label">Export your complete decrypted journal in portable JSON (GDPR Article 20) or cryptographically shred your key and erase your account (GDPR Article 17).</p>
+              <div class="btn-group">
+                <button type="button" id="btn-gdpr-export" class="btn btn-secondary btn-sm">Export All Data</button>
+                <button type="button" id="btn-gdpr-erase" class="btn btn-danger btn-sm">Erase Account</button>
+              </div>
+            </div>
+
+            <div class="privacy-section stack-sm">
+              <h4>Security and AI Activity Log</h4>
+              <p class="muted-label">Recent redacted compliance events (zero raw PII stored).</p>
+              <div id="privacy-audit-list" class="audit-log-list"></div>
             </div>
           </article>
         </div>
@@ -818,8 +879,8 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.17.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.17.0" defer></script>
-  <script src="/static/js/app.js?v=0.17.0" defer></script>
+  <script src="/static/js/offline.js?v=0.18.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.18.0" defer></script>
+  <script src="/static/js/app.js?v=0.18.0" defer></script>
 </body>
 </html>

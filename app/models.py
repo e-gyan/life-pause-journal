@@ -50,6 +50,12 @@ class User(Base):
     studio_config: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     pillars_config: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
+    # Phase 4: Enterprise Trust (AI consent, session revocation, per-user envelope DEK)
+    privacy_config: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    dek_wrapped: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    encryption_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
@@ -237,6 +243,30 @@ class CaptureEmbedding(Base):
     model: Mapped[str] = mapped_column(String(64), default="local-semantic", nullable=False)
     dimensions: Mapped[int] = mapped_column(Integer, default=768, nullable=False)
     embedding_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class WeeklyReview(Base):
+    """Phase 3: Encrypted Weekly Executive Review snapshot (manual or Neon cron triggered)."""
+
+    __tablename__ = "weekly_reviews"
+    __table_args__ = (
+        UniqueConstraint("user_id", "week_start", name="uq_weekly_review_user_week"),
+        Index("idx_weekly_reviews_user_week", "user_id", "week_start"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    week_start: Mapped[date] = mapped_column(Date, nullable=False)
+    week_end: Mapped[date] = mapped_column(Date, nullable=False)
+    trigger_source: Mapped[str] = mapped_column(String(32), default="manual", nullable=False)
+    momentum_score: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False)
+    burnout_level: Mapped[str] = mapped_column(String(16), default="low", nullable=False)
+    due_decisions_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    review_json_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )

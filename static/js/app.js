@@ -1542,6 +1542,9 @@ function setHubPanel(hub, panelKey) {
       btn.classList.toggle("active", btn.dataset[`${hub}Panel`] === panelKey);
     });
     refreshAutoWrapFields(detailStage);
+    if (hub === "studio" && panelKey === "privacy") {
+      loadPrivacyVaultStatus();
+    }
   }
 }
 
@@ -1772,11 +1775,44 @@ function renderStudioBentoHub() {
     <button type="button" class="theme-book-card" style="--book-color:#7C5CFF" data-open-studio="privacy">
       <div class="book-card-top">
         <div class="book-card-title">Privacy and Vault</div>
-        <span class="book-count-pill">AES Encrypted</span>
+        <span class="book-count-pill">${escapeHtml(state.user.envelope_encryption ? `DEK v${state.user.encryption_version || 2}` : "AES Vault")}</span>
       </div>
-      <div class="book-snippet">Field-level PII encryption, portable GDPR Article 20 JSON export, and permanent account erasure.</div>
-      <div class="book-card-foot"><span>Compliance Controls</span><span>Open →</span></div>
+      <div class="book-snippet">${escapeHtml(
+        state.user.privacy_config && state.user.privacy_config.ai_local_only
+          ? "Local-Only AI active; zero external AI calls. Manage per-user keys, active sessions, and GDPR controls."
+          : "AI consent toggles, per-user envelope DEK rotation, session revocation, and GDPR portability."
+      )}</div>
+      <div class="book-card-foot"><span>Enterprise Trust</span><span>Open →</span></div>
     </button>`;
+}
+
+function renderBurnoutBanner(containerId, warning) {
+  const host = $(containerId);
+  if (!host) return;
+  if (!warning) {
+    host.classList.add("hidden");
+    return;
+  }
+  const level = warning.level || "low";
+  const signalsHtml = (warning.signals || []).length
+    ? `<ul class="theme-brief-list">${warning.signals.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`
+    : "";
+  const actionsHtml = (warning.recommended_actions || []).length
+    ? `<div class="muted-label"><strong>Next Step:</strong> ${escapeHtml(warning.recommended_actions[0])}</div>`
+    : "";
+  host.classList.remove("hidden");
+  host.innerHTML = `
+    <article class="burnout-card" data-level="${escapeHtml(level)}">
+      <div class="burnout-head">
+        <div>
+          <strong>Burnout Early Warning</strong>
+          <div class="muted-label">${escapeHtml(warning.headline || "")}</div>
+        </div>
+        <span class="burnout-pill">${escapeHtml(warning.label || "Sustainable Pace")} ; Risk ${Number(warning.risk_score || 0)}/100</span>
+      </div>
+      ${signalsHtml}
+      ${actionsHtml}
+    </article>`;
 }
 
 async function loadPersonalAnalytics() {
@@ -1789,6 +1825,7 @@ async function loadPersonalAnalytics() {
     highlightActiveWindowButtons();
     $("hero-streak-badge").textContent = `${data.kpis.current_streak}-day streak`;
     renderAnalyticsKpis(data.kpis);
+    renderBurnoutBanner("analytics-burnout-banner", data.burnout_warning);
     renderAnalyticsBentoHub(data);
     renderRadarSvg(data.pillar_radar);
     renderDriftAlerts(data.drift_alerts);
@@ -2296,6 +2333,173 @@ function classifyChronicleTone(signalType) {
   return "note";
 }
 
+function openDecisionReviewModal(id, title) {
+  state.reviewingDecisionId = id;
+  state.reviewingDecisionScore = 4;
+  $("decision-modal-subtitle").textContent = title || "";
+  $("decision-actual-input").value = "";
+  document.querySelectorAll("#decision-score-picker .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.dscore === "4"));
+  $("decision-modal").classList.remove("hidden");
+}
+
+function renderBusinessAutomation(data) {
+  const host = $("biz-automation-grid");
+  if (!host || !data) return;
+  const review = data.latest_weekly_review;
+  const reminders = data.decision_reminders || { overdue: [], due_today: [], upcoming_7d: [], action_needed_count: 0 };
+  const burnout = data.burnout_warning || { level: "low", label: "Sustainable Pace", risk_score: 0, headline: "" };
+
+  const reviewHtml = review
+    ? `
+      <div class="theme-brief-meta">
+        <span>${escapeHtml(review.week_start)} to ${escapeHtml(review.week_end)}</span>
+        <span class="art-chip">Momentum ${Number(review.momentum_score || 0)}/100</span>
+        <span class="art-chip">${escapeHtml(review.trigger_source === "neon_cron" ? "Neon Auto Cron" : "Manual Brief")}</span>
+      </div>
+      <div class="biz-signal-title">${escapeHtml(review.executive_headline || "Weekly Executive Review")}</div>
+      <p class="theme-brief-narrative">${escapeHtml(review.week_in_review || "")}</p>
+      ${(review.next_week_priorities || []).length ? `<ul class="theme-brief-list">${review.next_week_priorities.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>` : ""}
+      ${review.coaching_note ? `<div class="muted-label"><strong>Pace Note:</strong> ${escapeHtml(review.coaching_note)}</div>` : ""}`
+    : `<p class="muted-label">Generate your encrypted 7-day Weekly Executive Review combining business traction, blockers, due decisions, and burnout readiness.</p>`;
+
+  const urgentItems = [].concat(reminders.overdue || [], reminders.due_today || [], (reminders.upcoming_7d || []).slice(0, 2));
+  const remindersHtml = urgentItems.length
+    ? urgentItems
+        .slice(0, 4)
+        .map((d) => {
+          const badge =
+            d.urgency === "overdue"
+              ? `${d.days_overdue}d overdue`
+              : d.urgency === "due_today"
+                ? "Due today"
+                : `In ${d.days_until_due}d`;
+          return `
+            <div class="reminder-item" data-urgency="${escapeHtml(d.urgency)}">
+              <div>
+                <strong>${escapeHtml(d.title)}</strong>
+                <div class="muted-label">${escapeHtml(badge)} ; Confidence ${d.confidence_score}/10</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" data-review-dec="${escapeHtml(d.id)}" data-review-title="${escapeHtml(d.title)}">Score</button>
+            </div>`;
+        })
+        .join("")
+    : '<p class="muted-label">No decision reviews due in the next 7 days.</p>';
+
+  host.innerHTML = `
+    <article class="card weekly-review-card">
+      <div class="card-header">
+        <div>
+          <h3>Weekly Executive Review</h3>
+          <p class="muted-label">Automated via Neon cron or generated on demand.</p>
+        </div>
+        <button type="button" id="btn-generate-weekly-review" class="btn btn-primary btn-sm">${review ? "Refresh Review" : "Generate Review"}</button>
+      </div>
+      ${reviewHtml}
+    </article>
+
+    <article class="card reminder-guard-card">
+      <div class="card-header">
+        <div>
+          <h3>Decision Reminders and Pace Guard</h3>
+          <p class="muted-label">${reminders.action_needed_count || 0} due now ; ${reminders.upcoming_7d_count || 0} upcoming in 7 days.</p>
+        </div>
+        <span class="burnout-pill" style="background:${burnout.level === "high" ? "color-mix(in srgb, #D95D39 20%, var(--canvas))" : burnout.level === "elevated" ? "color-mix(in srgb, #E8A838 22%, var(--canvas))" : "color-mix(in srgb, #169873 16%, var(--canvas))"}">${escapeHtml(burnout.label)} (${Number(burnout.risk_score || 0)})</span>
+      </div>
+      <div class="muted-label">${escapeHtml(burnout.headline || "")}</div>
+      <div class="stack-sm">${remindersHtml}</div>
+    </article>`;
+
+  const genBtn = $("btn-generate-weekly-review");
+  if (genBtn) {
+    genBtn.onclick = async () => {
+      genBtn.disabled = true;
+      genBtn.textContent = "Generating...";
+      try {
+        const res = await api("/api/analytics/weekly-reviews/generate", { method: "POST" });
+        if (state.bizData) {
+          state.bizData.latest_weekly_review = res.latest;
+          state.bizData.decision_reminders = res.decision_reminders || state.bizData.decision_reminders;
+          renderBusinessAutomation(state.bizData);
+        }
+        toast("Weekly Executive Review saved and encrypted.");
+      } catch (err) {
+        toast(err.message);
+        genBtn.disabled = false;
+        genBtn.textContent = "Generate Review";
+      }
+    };
+  }
+
+  host.onclick = (ev) => {
+    const btn = ev.target.closest("[data-review-dec]");
+    if (!btn) return;
+    openDecisionReviewModal(btn.dataset.reviewDec, btn.dataset.reviewTitle);
+  };
+}
+
+async function loadPrivacyVaultStatus() {
+  try {
+    const data = await api("/api/auth/privacy-status");
+    renderPrivacyVault(data);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function renderPrivacyVault(data) {
+  if (!data) return;
+  const cfg = data.privacy_config || {};
+  if ($("priv-ai-local-only")) $("priv-ai-local-only").checked = Boolean(cfg.ai_local_only);
+  if ($("priv-ai-exclude-private")) $("priv-ai-exclude-private").checked = Boolean(cfg.ai_exclude_private);
+  if ($("priv-weekly-auto-review")) $("priv-weekly-auto-review").checked = cfg.weekly_auto_review !== false;
+
+  if (state.user) {
+    state.user.privacy_config = cfg;
+    state.user.envelope_encryption = Boolean(data.envelope_encryption);
+    state.user.encryption_version = data.encryption_version || 1;
+    state.user.token_version = data.token_version || 1;
+    renderStudioBentoHub();
+  }
+
+  if ($("vault-encryption-pill")) {
+    $("vault-encryption-pill").textContent = data.envelope_encryption
+      ? `Per-User Envelope DEK v${data.encryption_version}`
+      : "Legacy Shared KEK v1";
+  }
+  if ($("vault-key-version-pill")) {
+    $("vault-key-version-pill").textContent = `Key Version v${data.encryption_version || 1}`;
+  }
+  if ($("vault-session-pill")) {
+    $("vault-session-pill").textContent = `Session Gen v${data.token_version || 1}`;
+  }
+  if ($("vault-ratelimit-pill") && data.rate_limit) {
+    const mins = Math.max(1, Math.round((data.rate_limit.window_seconds || 300) / 60));
+    $("vault-ratelimit-pill").textContent = `Login Guard: ${data.rate_limit.max_attempts || 5} tries / ${mins}m`;
+  }
+  if ($("btn-rotate-dek")) {
+    $("btn-rotate-dek").textContent = data.envelope_encryption ? "Rotate Personal Key" : "Upgrade to Per-User Key";
+  }
+
+  const auditHost = $("privacy-audit-list");
+  if (auditHost) {
+    const logs = data.audit_logs || [];
+    auditHost.innerHTML = logs.length
+      ? logs
+          .map(
+            (item) => `
+            <div class="audit-log-item">
+              <div>
+                <strong>${escapeHtml(item.action)}</strong> <span class="muted-label">(${escapeHtml(item.resource)})</span>
+                <div class="muted-label">${escapeHtml(item.detail || "")}</div>
+              </div>
+              <span class="muted-label">${escapeHtml(new Date(item.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }))}</span>
+            </div>`
+          )
+          .join("")
+      : '<p class="muted-label">No audit events recorded yet.</p>';
+  }
+}
+
 function renderBusinessTimeline() {
   const wrap = $("biz-timeline-list");
   if (!wrap || !state.bizData) return;
@@ -2441,6 +2645,7 @@ async function loadBusinessCockpit() {
       .join("");
 
     $("executive-digest").textContent = data.executive_digest;
+    renderBusinessAutomation(data);
     renderBusinessBentoHub(data);
     renderBusinessTimeline();
 
@@ -3648,12 +3853,7 @@ function bindEvents() {
   $("decisions-list").onclick = (ev) => {
     const id = ev.target.dataset.reviewDec;
     if (!id) return;
-    state.reviewingDecisionId = id;
-    state.reviewingDecisionScore = 4;
-    $("decision-modal-subtitle").textContent = ev.target.dataset.reviewTitle || "";
-    $("decision-actual-input").value = "";
-    document.querySelectorAll("#decision-score-picker .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.dscore === "4"));
-    $("decision-modal").classList.remove("hidden");
+    openDecisionReviewModal(id, ev.target.dataset.reviewTitle || "");
   };
 
   /* Bento Hub Navigation for Analytics, Business, and Design Studio */
@@ -3874,6 +4074,67 @@ function bindEvents() {
     a.download = "life-pause-studio-theme.json";
     a.click();
   };
+
+  const savePrivacyToggles = async () => {
+    try {
+      const payload = {
+        ai_local_only: Boolean($("priv-ai-local-only") && $("priv-ai-local-only").checked),
+        ai_exclude_private: Boolean($("priv-ai-exclude-private") && $("priv-ai-exclude-private").checked),
+        weekly_auto_review: Boolean($("priv-weekly-auto-review") && $("priv-weekly-auto-review").checked),
+      };
+      await api("/api/auth/privacy", { method: "PATCH", body: JSON.stringify(payload) });
+      toast("Privacy Vault preferences saved.");
+      loadPrivacyVaultStatus();
+      loadAiEngineStatus();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  if ($("priv-ai-local-only")) $("priv-ai-local-only").onchange = savePrivacyToggles;
+  if ($("priv-ai-exclude-private")) $("priv-ai-exclude-private").onchange = savePrivacyToggles;
+  if ($("priv-weekly-auto-review")) $("priv-weekly-auto-review").onchange = savePrivacyToggles;
+
+  if ($("btn-rotate-dek")) {
+    $("btn-rotate-dek").onclick = async () => {
+      const ok = await showConfirmDialog({
+        title: "Rotate Personal Encryption Key",
+        message: "Generate a fresh per-user Data Encryption Key (DEK) and re-encrypt all your protected journal records?",
+        proceedLabel: "Rotate Key",
+      });
+      if (!ok) return;
+      try {
+        const res = await api("/api/auth/vault/rotate-key", { method: "POST" });
+        toast(`Personal key rotated to v${res.encryption_version} (${res.records_rotated} records).`);
+        loadPrivacyVaultStatus();
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  }
+
+  if ($("btn-revoke-sessions")) {
+    $("btn-revoke-sessions").onclick = async () => {
+      const ok = await showConfirmDialog({
+        title: "Sign Out All Other Devices",
+        message: "Immediately invalidate every other active browser or mobile session while keeping this session signed in?",
+        proceedLabel: "Revoke Other Sessions",
+      });
+      if (!ok) return;
+      try {
+        const res = await api("/api/auth/sessions/revoke-all", {
+          method: "POST",
+          body: JSON.stringify({ keep_current: true }),
+        });
+        if (res.csrf_token) {
+          state.csrfToken = res.csrf_token;
+        }
+        toast(`All other sessions revoked (Session Gen v${res.token_version}).`);
+        loadPrivacyVaultStatus();
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  }
 
   $("btn-gdpr-export").onclick = async () => {
     try {

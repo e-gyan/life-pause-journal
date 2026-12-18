@@ -43,7 +43,21 @@ class UserProfileResponse(BaseModel):
     business_role: str
     studio_config: dict[str, Any]
     pillars_config: list[dict[str, Any]]
+    privacy_config: dict[str, bool] = Field(default_factory=dict)
+    envelope_encryption: bool = False
+    encryption_version: int = 1
+    token_version: int = 1
     csrf_token: Optional[str] = None
+
+
+class PrivacyConfigUpdateRequest(BaseModel):
+    ai_local_only: Optional[bool] = None
+    ai_exclude_private: Optional[bool] = None
+    weekly_auto_review: Optional[bool] = None
+
+
+class RevokeSessionsRequest(BaseModel):
+    keep_current: bool = True
 
 
 class OutcomeItem(BaseModel):

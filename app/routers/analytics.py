@@ -13,6 +13,12 @@ from app.models import User
 from app.routers.deps import get_current_user
 from app.schemas import SemanticAskRequest
 from app.services.analytics import compute_business_cockpit, compute_personal_analytics, search_my_year
+from app.services.automation import (
+    compute_burnout_early_warning,
+    compute_due_decision_reminders,
+    generate_weekly_executive_review,
+    list_weekly_reviews,
+)
 from app.services.memory import semantic_ask_my_year
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
@@ -68,3 +74,50 @@ async def semantic_ask_my_year_endpoint(
 ) -> dict:
     """Hybrid pgvector/cosine semantic retrieval plus grounded Gemini synthesis for Ask My Year."""
     return await semantic_ask_my_year(db, user, query=payload.query, limit=payload.limit)
+
+
+@router.get("/weekly-reviews")
+async def get_weekly_reviews(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return encrypted weekly executive review history, due decision reminders, and burnout warning."""
+    from datetime import timedelta
+    from sqlalchemy import select
+    from app.models import DailyChapter
+
+    reviews = await list_weekly_reviews(db, user, limit=8)
+    reminders = await compute_due_decision_reminders(db, user)
+    recent_chapters = (
+        await db.execute(
+            select(DailyChapter)
+            .where(
+                DailyChapter.user_id == user.id,
+                DailyChapter.entry_date >= date.today() - timedelta(days=13),
+            )
+            .order_by(DailyChapter.entry_date.asc())
+        )
+    ).scalars().all()
+    burnout = compute_burnout_early_warning(recent_chapters)
+    return {
+        "latest": reviews[0] if reviews else None,
+        "history": reviews,
+        "decision_reminders": reminders,
+        "burnout_warning": burnout,
+    }
+
+
+@router.post("/weekly-reviews/generate")
+async def trigger_weekly_review(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Generate or refresh the authenticated user's 7-day Weekly Executive Review."""
+    latest = await generate_weekly_executive_review(db, user, trigger_source="manual")
+    history = await list_weekly_reviews(db, user, limit=8)
+    reminders = await compute_due_decision_reminders(db, user)
+    return {
+        "latest": latest,
+        "history": history,
+        "decision_reminders": reminders,
+    }

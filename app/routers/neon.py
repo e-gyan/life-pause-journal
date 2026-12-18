@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,12 +13,14 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import User
 from app.routers.deps import get_current_user
+from app.services.automation import run_scheduled_weekly_reviews
 from app.services.extractor import check_neon_ai_gateway_status, get_ai_engine_status
 from app.services.neon_auth import check_neon_auth_health
 from app.services.neon_services import (
     check_neon_function_health,
     fetch_neon_user_pulse,
     seal_neon_realtime_query,
+    verify_neon_cron_signature,
 )
 from app.services.storage import check_object_storage_health
 
@@ -109,3 +111,23 @@ async def neon_realtime_seal(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Unable to seal live query: {str(exc)[:160]}",
         )
+
+
+@router.post("/cron/weekly-review")
+async def neon_cron_weekly_review(
+    x_pulse_timestamp: str | None = Header(default=None),
+    x_pulse_user_id: str | None = Header(default=None),
+    x_pulse_signature: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Webhook invoked by the Neon Function weekly cron schedule to generate encrypted weekly reviews."""
+    if not verify_neon_cron_signature(
+        timestamp=x_pulse_timestamp,
+        user_id=x_pulse_user_id,
+        signature=x_pulse_signature,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Neon cron signature.",
+        )
+    return await run_scheduled_weekly_reviews(db)
