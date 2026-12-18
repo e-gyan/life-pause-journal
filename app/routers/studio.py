@@ -16,6 +16,7 @@ from app.routers.deps import get_current_user
 from app.schemas import StudioUpdateRequest
 from app.services.compliance import record_audit
 from app.services.defaults import default_user_studio_config, load_default_pillars, load_theme_catalog
+from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
 
@@ -122,10 +123,8 @@ async def upload_custom_banner(
             detail=f"Image exceeds {settings.max_upload_mb} MB limit.",
         )
 
-    user_dir = settings.upload_dir / user.id
-    user_dir.mkdir(parents=True, exist_ok=True)
     filename = f"banner_{secrets.token_hex(8)}{suffix}"
-    (user_dir / filename).write_bytes(content)
+    await put_user_media(user.id, filename, content, content_type=file.content_type)
 
     url = f"/api/media/{filename}"
     merged = dict(user.studio_config or default_user_studio_config())

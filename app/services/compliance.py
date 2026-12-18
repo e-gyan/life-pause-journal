@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AuditLog, Capture, DailyChapter, Decision, Entity, LifeSignal, User
 from app.security import get_vault, redact_pii
+from app.services.storage import delete_user_media
 
 
 async def record_audit(
@@ -139,8 +140,9 @@ async def export_user_data(db: AsyncSession, user: User) -> dict[str, Any]:
 
 
 async def erase_user_account(db: AsyncSession, user: User) -> None:
-    """Permanently purge user PII and all associated tenant records (GDPR Article 17)."""
+    """Permanently purge user PII, media objects, and all associated tenant records (GDPR Article 17)."""
     uid = user.id
+    await delete_user_media(uid)
     await db.execute(delete(AuditLog).where(AuditLog.user_id == uid))
     await db.delete(user)
     await db.commit()

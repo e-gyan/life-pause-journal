@@ -1,20 +1,65 @@
-"""Authentication, tenant isolation, and CSRF verification dependencies."""
+"""Authentication, tenant isolation, Neon Auth JWKS verification, and CSRF dependencies."""
 
 from __future__ import annotations
 
 import hmac
+import secrets
 from typing import Optional
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import get_db
 from app.models import User
-from app.security import verify_session_token
+from app.security import get_vault, hash_password, verify_session_token
+from app.services.defaults import default_user_studio_config, load_default_pillars
+from app.services.neon_auth import verify_neon_jwt
 
 SESSION_COOKIE_NAME = "lpj_session"
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+async def _resolve_user_from_neon_claims(db: AsyncSession, claims: dict) -> User | None:
+    """Resolve or provision the encrypted tenant User record from verified Neon Auth JWT claims."""
+    sub = str(claims.get("sub", "")).strip()
+    email = str(claims.get("email", "")).strip().lower()
+    name = str(claims.get("name", "")).strip() or "Journal Member"
+    if not sub:
+        return None
+
+    vault = get_vault()
+    if email:
+        email_hash = vault.blind_index(email)
+        res = await db.execute(select(User).where(User.email_hash == email_hash))
+        user = res.scalar_one_or_none()
+        if user is not None:
+            return user
+
+    res = await db.execute(select(User).where(User.id == sub))
+    user = res.scalar_one_or_none()
+    if user is not None:
+        return user
+
+    if not email:
+        return None
+
+    # Auto-provision tenant profile for a verified Neon Auth user on first bearer request
+    user = User(
+        id=sub[:36],
+        email_hash=vault.blind_index(email),
+        email_encrypted=vault.encrypt(email) or "",
+        full_name_encrypted=vault.encrypt(name) or "",
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+        timezone="UTC",
+        business_role="Builder and Strategist",
+        studio_config=default_user_studio_config(),
+        pillars_config=load_default_pillars(),
+    )
+    db.add(user)
+    await db.commit()
+    return user
 
 
 async def get_current_auth(
@@ -24,7 +69,7 @@ async def get_current_auth(
     authorization: Optional[str] = Header(default=None),
     x_csrf_token: Optional[str] = Header(default=None),
 ) -> tuple[User, dict]:
-    """Authenticate caller, enforce CSRF on cookie sessions, and return tenant User."""
+    """Authenticate caller via session cookie, HMAC token, or Neon Auth JWKS JWT."""
     token: Optional[str] = None
     via_cookie = False
 
@@ -38,19 +83,27 @@ async def get_current_auth(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
 
     payload = verify_session_token(token)
-    if not payload or not payload.get("sub"):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or invalid.")
+    if payload and payload.get("sub"):
+        if via_cookie and request.method.upper() in UNSAFE_METHODS:
+            expected_csrf = str(payload.get("csrf", ""))
+            if not x_csrf_token or not hmac.compare_digest(x_csrf_token, expected_csrf):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")
 
-    if via_cookie and request.method.upper() in UNSAFE_METHODS:
-        expected_csrf = str(payload.get("csrf", ""))
-        if not x_csrf_token or not hmac.compare_digest(x_csrf_token, expected_csrf):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid CSRF token.")
+        result = await db.execute(select(User).where(User.id == payload["sub"]))
+        user = result.scalar_one_or_none()
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account not found.")
+        return user, payload
 
-    result = await db.execute(select(User).where(User.id == payload["sub"]))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account not found.")
-    return user, payload
+    # Fall through to Neon Managed Auth JWKS JWT verification for Bearer tokens
+    if not via_cookie and get_settings().is_neon_auth_enabled():
+        neon_claims = await verify_neon_jwt(token)
+        if neon_claims:
+            user = await _resolve_user_from_neon_claims(db, neon_claims)
+            if user is not None:
+                return user, {"sub": user.id, "auth_provider": "neon_auth", "csrf": ""}
+
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or invalid.")
 
 
 async def get_current_user(auth: tuple[User, dict] = Depends(get_current_auth)) -> User:

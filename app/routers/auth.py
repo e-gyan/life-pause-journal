@@ -14,6 +14,7 @@ from app.schemas import LoginRequest, ProfileUpdateRequest, RegisterRequest, Use
 from app.security import create_session_token, get_vault, hash_password, verify_password
 from app.services.compliance import erase_user_account, export_user_data, record_audit
 from app.services.defaults import default_user_studio_config, load_default_pillars
+from app.services.neon_auth import neon_auth_sign_in, neon_auth_sign_up
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -71,7 +72,15 @@ async def register(
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
 
+    neon_res = await neon_auth_sign_up(
+        email=payload.email,
+        password=payload.password,
+        name=payload.full_name.strip(),
+    )
+    neon_user_id = str((neon_res.get("user") or {}).get("id", "")).strip()
+
     user = User(
+        **({"id": neon_user_id[:36]} if neon_user_id else {}),
         email_hash=email_hash,
         email_encrypted=vault.encrypt(payload.email) or "",
         full_name_encrypted=vault.encrypt(payload.full_name.strip()) or "",
@@ -88,6 +97,8 @@ async def register(
 
     token, csrf_token = create_session_token(user.id)
     _set_session_cookie(response, token)
+    if neon_res.get("token"):
+        response.headers["X-Neon-Auth-Token"] = str(neon_res["token"])
     return _profile_out(user, csrf_token=csrf_token)
 
 
@@ -101,7 +112,26 @@ async def login(
     email_hash = vault.blind_index(payload.email)
     res = await db.execute(select(User).where(User.email_hash == email_hash))
     user = res.scalar_one_or_none()
-    if user is None or not verify_password(payload.password, user.password_hash):
+
+    neon_res = await neon_auth_sign_in(email=payload.email, password=payload.password)
+    if user is None and neon_res.get("ok"):
+        neon_user = neon_res.get("user") or {}
+        neon_user_id = str(neon_user.get("id", "")).strip()
+        user = User(
+            **({"id": neon_user_id[:36]} if neon_user_id else {}),
+            email_hash=email_hash,
+            email_encrypted=vault.encrypt(payload.email.strip().lower()) or "",
+            full_name_encrypted=vault.encrypt(str(neon_user.get("name") or "Journal Member")) or "",
+            password_hash=hash_password(payload.password),
+            timezone="UTC",
+            business_role="Builder and Strategist",
+            studio_config=default_user_studio_config(),
+            pillars_config=load_default_pillars(),
+        )
+        db.add(user)
+        await db.flush()
+
+    if user is None or (not verify_password(payload.password, user.password_hash) and not neon_res.get("ok")):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
 
     await record_audit(db, user_id=user.id, action="login", resource="session", detail="User signed in.")
@@ -109,6 +139,8 @@ async def login(
 
     token, csrf_token = create_session_token(user.id)
     _set_session_cookie(response, token)
+    if neon_res.get("token"):
+        response.headers["X-Neon-Auth-Token"] = str(neon_res["token"])
     return _profile_out(user, csrf_token=csrf_token)
 
 

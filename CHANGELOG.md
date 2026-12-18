@@ -4,6 +4,16 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.12.0] - 2026-12-18
+
+### Added
+- **Neon Cloud Platform Integration (`neon.ts`, `app/routers/neon.py`):** Initialized and deployed all six Neon services (`postgres`, `auth`, `ai-gateway`, `object-storage`, `functions`, `realtime`) on the `production` branch with automatic `.env.local` loading in `app/config.py`.
+- **Lakebase Postgres Driver Support (`app/database.py`):** Added asyncpg URL normalization (stripping libpq `sslmode` and `channel_binding` query params, enabling TLS, disabling prepared statement caching for `-pooler` endpoints), direct `DATABASE_URL_UNPOOLED` DDL migrations, and `X-Neon-Txid` transaction headers on writes.
+- **Neon Managed Auth Bridge (`app/services/neon_auth.py`, `app/routers/deps.py`, `app/routers/auth.py`):** Wired Neon Auth email sign-up and sign-in synchronization plus cryptographic `NEON_AUTH_JWKS_URL` Bearer JWT verification alongside encrypted PII profiles.
+- **Neon Object Storage (`app/services/storage.py`):** Wired path-style SigV4 S3 uploads and authenticated reads into `/api/journal/media`, `/api/studio/banner-upload`, `/api/media/{filename}`, and GDPR erasure with seamless local disk fallback.
+- **Neon AI Gateway (`app/services/extractor.py`):** Wired OpenAI-compatible `/v1/chat/completions` enrichment and `/v1/models` health probing via `NEON_AI_GATEWAY_BASE_URL` and `NEON_AI_GATEWAY_TOKEN` with instant local NLP fallback.
+- **Neon Functions and Realtime (`functions/pulse.ts`, `src/realtime-client.ts`, `scripts/build.mjs`):** Deployed Node 24 `pulse` Function with `pg` pooling, `@neon/functions`, `jose` JWKS / HMAC authentication, and `@neon/realtime/server` query sealing; bundled browser `@neon/realtime/client` for live multi-device capture sync and added `npm run build` plus `scripts/verify_neon_e2e.mjs`.
+
 ## [0.11.0] - 2026-12-18
 
 ### Added

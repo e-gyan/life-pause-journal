@@ -2058,6 +2058,49 @@ async function bootApp() {
   }
 }
 
+let realtimeRefreshTimer = null;
+
+async function startNeonRealtimeSync() {
+  if (!window.LPJRealtime || !navigator.onLine || !state.user) return;
+  try {
+    const sealed = await api("/api/neon/realtime/seal", {
+      method: "POST",
+      body: JSON.stringify({ scope: "captures" }),
+    });
+    if (!sealed || !sealed.enabled || !sealed.realtime_url || !sealed.sealed_query) {
+      return;
+    }
+    let initialized = false;
+    window.LPJRealtime.connect({
+      realtimeUrl: sealed.realtime_url,
+      sealedQuery: sealed.sealed_query,
+      refreshQuery: async () => {
+        if (!state.user || !navigator.onLine) return null;
+        const next = await api("/api/neon/realtime/seal", {
+          method: "POST",
+          body: JSON.stringify({ scope: "captures" }),
+        });
+        return next && next.sealed_query ? next.sealed_query : null;
+      },
+      onChange: (snapshot) => {
+        if (snapshot.status !== "live") return;
+        if (!initialized) {
+          initialized = true;
+          return;
+        }
+        clearTimeout(realtimeRefreshTimer);
+        realtimeRefreshTimer = setTimeout(() => {
+          if (!state.user) return;
+          if (state.activeView === "today") loadChapter();
+          else if (state.activeView === "stream") loadJournalStream();
+        }, 350);
+      },
+    });
+  } catch (_) {
+    // Graceful fallback when running offline or without Neon Realtime enabled
+  }
+}
+
 function onAuthenticated(profile) {
   state.user = profile;
   state.csrfToken = profile.csrf_token || "";
@@ -2073,7 +2116,10 @@ function onAuthenticated(profile) {
   updateSyncStatusPill();
   loadChapter();
   loadPersonalAnalytics();
-  if (navigator.onLine) syncOfflineQueue(false);
+  if (navigator.onLine) {
+    syncOfflineQueue(false);
+    startNeonRealtimeSync();
+  }
 }
 
 /* Event Bindings */
@@ -2136,6 +2182,7 @@ function bindEvents() {
 
   $("btn-logout").onclick = async () => {
     const uid = state.user && state.user.id;
+    if (window.LPJRealtime) window.LPJRealtime.disconnect();
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
     if (window.LPJOffline) {
       await window.LPJOffline.clearUserOfflineData(uid);
@@ -2963,6 +3010,7 @@ function bindEvents() {
     if (!ok) return;
     try {
       const uid = state.user && state.user.id;
+      if (window.LPJRealtime) window.LPJRealtime.disconnect();
       await api("/api/auth/account", { method: "DELETE" });
       if (window.LPJOffline) {
         await window.LPJOffline.clearUserOfflineData(uid);

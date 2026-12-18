@@ -8,13 +8,13 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
-from app.database import get_db
+from app.database import get_db, get_pg_txid
 from app.models import Capture, DailyChapter, Decision, Entity, EntityMention, LifeSignal, User, utc_now
 from app.routers.deps import get_current_user
 from app.schemas import (
@@ -33,6 +33,7 @@ from app.schemas import (
 from app.security import get_vault
 from app.services.defaults import load_default_pillars
 from app.services.extractor import extract_intelligence, suggest_for_draft
+from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
@@ -420,6 +421,7 @@ async def upsert_daily_chapter(
 @router.post("/captures", response_model=CaptureOut, status_code=status.HTTP_201_CREATED)
 async def create_capture(
     payload: CaptureCreateRequest,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> CaptureOut:
@@ -538,7 +540,10 @@ async def create_capture(
         chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
     chapter.dominant_pillar = extracted.dominant_pillar
 
+    txid = await get_pg_txid(db)
     await db.commit()
+    if txid:
+        response.headers["X-Neon-Txid"] = txid
     return _serialize_capture(capture, signals_override=created_signals)
 
 
@@ -546,6 +551,7 @@ async def create_capture(
 async def update_capture(
     capture_id: str,
     payload: CaptureUpdateRequest,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> CaptureOut:
@@ -615,7 +621,10 @@ async def update_capture(
             chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
         chapter.dominant_pillar = extracted.dominant_pillar
 
+    txid = await get_pg_txid(db)
     await db.commit()
+    if txid:
+        response.headers["X-Neon-Txid"] = txid
     return _serialize_capture(capture, signals_override=refreshed_signals)
 
 
@@ -672,11 +681,9 @@ async def upload_capture_media(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"File exceeds {settings.max_upload_mb} MB limit.",
         )
-    user_dir = settings.upload_dir / user.id
-    user_dir.mkdir(parents=True, exist_ok=True)
     filename = f"media_{secrets.token_hex(8)}{suffix}"
-    (user_dir / filename).write_bytes(content)
-    return {"media_url": f"/api/media/{filename}"}
+    stored = await put_user_media(user.id, filename, content, content_type=file.content_type)
+    return {"media_url": f"/api/media/{filename}", "storage": stored["backend"]}
 
 
 @router.patch("/signals/{signal_id}", response_model=SignalOut)

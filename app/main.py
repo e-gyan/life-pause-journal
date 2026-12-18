@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.gzip import GZipMiddleware
@@ -14,9 +15,25 @@ from app import ROOT_DIR, __version__
 from app.config import get_settings
 from app.database import close_db, init_db
 from app.models import User
-from app.routers import analytics, auth, journal, studio
+from app.routers import analytics, auth, journal, neon, studio
 from app.routers.deps import get_current_user
 from app.services.demo_seed import ensure_demo_account
+from app.services.storage import get_user_media
+
+
+def _build_connect_src() -> str:
+    settings = get_settings()
+    sources = ["'self'"]
+    for raw_url in [settings.neon_realtime_url, settings.neon_auth_base_url]:
+        val = raw_url.strip()
+        if not val:
+            continue
+        parsed = urlsplit(val)
+        if parsed.scheme and parsed.netloc:
+            sources.append(f"{parsed.scheme}://{parsed.netloc}")
+            if parsed.scheme == "https":
+                sources.append(f"wss://{parsed.netloc}")
+    return " ".join(dict.fromkeys(sources))
 
 
 @asynccontextmanager
@@ -41,6 +58,7 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def security_headers(request: Request, call_next) -> Response:
         response = await call_next(request)
+        connect_src = _build_connect_src()
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -52,7 +70,7 @@ def create_app() -> FastAPI:
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com data:; "
             "script-src 'self'; "
-            "connect-src 'self';"
+            f"connect-src {connect_src};"
         )
         return response
 
@@ -60,6 +78,7 @@ def create_app() -> FastAPI:
     app.include_router(studio.router)
     app.include_router(journal.router)
     app.include_router(analytics.router)
+    app.include_router(neon.router)
 
     static_dir = ROOT_DIR / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
@@ -73,13 +92,17 @@ def create_app() -> FastAPI:
     async def serve_private_media(
         filename: str,
         user: User = Depends(get_current_user),
-    ) -> FileResponse:
+    ) -> Response:
         safe_name = Path(filename).name
-        target = (settings.upload_dir / user.id / safe_name).resolve()
-        owner_root = (settings.upload_dir / user.id).resolve()
-        if not str(target).startswith(str(owner_root)) or not target.exists():
+        loaded = await get_user_media(user.id, safe_name)
+        if loaded is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media file not found.")
-        return FileResponse(path=str(target))
+        content, media_type = loaded
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Cache-Control": "private, max-age=300"},
+        )
 
     @app.get("/manifest.webmanifest")
     async def pwa_manifest() -> FileResponse:

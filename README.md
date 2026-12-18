@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.11.0`  
+**Version:** `0.12.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -24,7 +24,7 @@ The platform separates private reflection from executive business signals, allow
 | **Business Cockpit** | Editorial Executive Briefing with live momentum score, focus topics, stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, Decision Ledger, and 1-click executive digest. |
 | **Zero-Code Design Studio** | Users modify colorful palettes, artistic textures, background patterns, cover artwork, and Life Themes directly in the UI or JSON config. |
 | **Enterprise PII Security** | Field-level authenticated encryption at rest, keyed blind-index lookup, memory-hard scrypt hashing, CSRF protection, and GDPR export or erasure. |
-| **Flexible Deployment** | Runs immediately on local SQLite in WAL mode for swift performance; scales to PostgreSQL via a single `DATABASE_URL` environment variable. |
+| **Flexible Deployment** | Runs immediately on local SQLite in WAL mode for swift performance; scales seamlessly on Neon with Lakebase Postgres, Neon Auth, Object Storage, AI Gateway, Functions, and Realtime. |
 
 ---
 
@@ -40,16 +40,18 @@ FastAPI Async Layer (Security Headers, GZip, Cookie Auth, CSRF Guard)
         +---> Design Studio Router (/api/studio)
         +---> Daily Journal Router (/api/journal)
         +---> Analytics and Business Router (/api/analytics)
+        +---> Neon Cloud Services Router (/api/neon)
         |
         v
 Domain Services
         +---> PIIVault (MultiFernet AES encryption, HMAC blind index, scrypt)
-        +---> Intelligence Extractor (instant local NLP; optional Gemini API plug-in)
+        +---> Intelligence Extractor (Neon AI Gateway; optional Gemini plug-in; instant local NLP fallback)
         +---> Analytics Engine (Life Themes balance, correlations, business cockpit, search)
         +---> Compliance Service (redacted audit logs, GDPR export, right to erasure)
+        +---> Neon Cloud Bridges (Managed Auth JWKS, S3 Object Storage, Pulse Function, Realtime live SQL)
         |
         v
-Async SQLAlchemy Storage (SQLite WAL default; PostgreSQL production ready)
+Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production ready)
 ```
 
 ---
@@ -75,6 +77,9 @@ Async SQLAlchemy Storage (SQLite WAL default; PostgreSQL production ready)
 | `static/js/app.js` | Zero-dependency PWA client, MediaRecorder voice capture, SVG radar and trend charts, and live Design Studio. |
 | `static/sw.js` | Service Worker caching the application shell and artwork for full offline PWA booting. |
 | `Dockerfile` / `DEPLOYMENT.md` | Production non-root container image, `Procfile`, and step-by-step cloud deployment guide. |
+| `neon.ts` / `functions/pulse.ts` | Neon infrastructure-as-code config and deployed Node 24 Neon Function for in-region Postgres pulse metrics and `@neon/realtime/server` query sealing. |
+| `app/services/neon_auth.py` / `storage.py` / `neon_services.py` | Neon Managed Better Auth JWKS verifier, tenant-isolated S3 Object Storage client, and signed Neon Function client. |
+| `src/realtime-client.ts` / `app/routers/neon.py` | Browser `@neon/realtime/client` bundle (`static/js/neon-realtime.bundle.js`) and `/api/neon/*` health, pulse, and query-sealing endpoints. |
 
 ---
 
@@ -148,7 +153,8 @@ Users can tailor the visual experience without editing source code:
 | **Design Studio** | `GET /api/studio/catalog`, `PATCH /api/studio/preferences`, `POST /api/studio/banner-upload` |
 | **Daily Journal** | `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `GET /api/journal/stream/summary`, `GET /api/journal/stream`, `PUT /api/journal/chapter`, `POST /api/journal/suggest`, `POST /api/journal/captures`, `PATCH /api/journal/captures/{id}`, `PATCH /api/journal/captures/{id}/pin`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
 | **Analytics** | `GET /api/analytics/personal` (`days`, `start_date`, `end_date`), `GET /api/analytics/business` (`days`, `start_date`, `end_date`), `GET /api/analytics/search` |
-| **Private Media** | `GET /api/media/{filename}` (strictly authenticated owner only) |
+| **Neon Services** | `GET /api/neon/status`, `GET /api/neon/pulse`, `POST /api/neon/realtime/seal` |
+| **Private Media** | `GET /api/media/{filename}` (strictly authenticated owner only; backed by Neon Object Storage or local disk) |
 
 ---
 

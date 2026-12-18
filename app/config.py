@@ -1,4 +1,4 @@
-"""Flexible environment configuration for Life Pause Journal."""
+"""Flexible environment configuration for Life Pause Journal and Neon services."""
 
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ from app import ROOT_DIR
 
 
 class Settings(BaseSettings):
-    """Central settings loaded from environment variables or .env file."""
+    """Central settings loaded from environment variables, .env, and .env.local."""
 
     model_config = SettingsConfigDict(
-        env_file=str(ROOT_DIR / ".env"),
+        env_file=(str(ROOT_DIR / ".env"), str(ROOT_DIR / ".env.local")),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -29,8 +29,37 @@ class Settings(BaseSettings):
     app_port: int = 8000
     debug: bool = False
 
-    # Flexible database URL: defaults to swift SQLite WAL; supports PostgreSQL
+    # Flexible database URL: defaults to swift SQLite WAL; supports Neon Lakebase Postgres
     database_url: str = f"sqlite+aiosqlite:///{(ROOT_DIR / 'data' / 'life_pause.db').as_posix()}"
+    database_url_unpooled: str = ""
+
+    # Neon branch metadata
+    neon_branch: str = ""
+    neon_branch_id: str = ""
+
+    # Neon Managed Auth
+    neon_auth_base_url: str = ""
+    neon_auth_jwks_url: str = ""
+
+    # Neon AI Gateway
+    neon_ai_gateway_base_url: str = ""
+    neon_ai_gateway_token: str = ""
+    neon_ai_gateway_model: str = "openai/gpt-4o-mini"
+
+    # Neon Functions
+    neon_function_host_suffix: str = ""
+    neon_function_slug: str = "pulse"
+
+    # Neon Realtime
+    neon_realtime_url: str = ""
+    neon_realtime_secret: str = ""
+
+    # Neon Object Storage (S3-compatible)
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
+    aws_endpoint_url_s3: str = ""
+    aws_region: str = "auto"
+    neon_storage_bucket: str = "uploads"
 
     # Security and PII Encryption
     encryption_keys: str = ""
@@ -39,8 +68,8 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = False
     session_ttl_hours: int = 168
 
-    # Optional AI enrichment provider
-    ai_provider: str = "local"
+    # Optional AI enrichment provider ("auto", "neon", "gemini", "local")
+    ai_provider: str = "auto"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
 
@@ -58,6 +87,34 @@ class Settings(BaseSettings):
 
     def is_demo_allowed(self) -> bool:
         return self.enable_demo_seed and self.app_env.lower() not in {"production", "testing"}
+
+    def is_postgres(self) -> bool:
+        low = self.database_url.strip().lower()
+        return low.startswith("postgres://") or low.startswith("postgresql://") or low.startswith("postgresql+")
+
+    def is_neon_auth_enabled(self) -> bool:
+        return bool(self.neon_auth_base_url.strip() and self.neon_auth_jwks_url.strip())
+
+    def is_neon_ai_gateway_enabled(self) -> bool:
+        return bool(self.neon_ai_gateway_base_url.strip() and self.neon_ai_gateway_token.strip())
+
+    def is_object_storage_enabled(self) -> bool:
+        return bool(
+            self.aws_endpoint_url_s3.strip()
+            and self.aws_access_key_id.strip()
+            and self.aws_secret_access_key.strip()
+        )
+
+    def is_neon_realtime_enabled(self) -> bool:
+        return bool(self.neon_realtime_url.strip() and self.neon_realtime_secret.strip())
+
+    def neon_function_url(self, slug: str | None = None) -> str | None:
+        branch_id = self.neon_branch_id.strip()
+        suffix = self.neon_function_host_suffix.strip().lstrip(".")
+        target_slug = (slug or self.neon_function_slug).strip()
+        if not branch_id or not suffix or not target_slug:
+            return None
+        return f"https://{branch_id}-{target_slug}.{suffix}"
 
     def ensure_directories(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

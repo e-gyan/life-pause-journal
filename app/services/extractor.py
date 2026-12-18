@@ -1,4 +1,4 @@
-"""Swift signal, entity, and decision extraction engine with optional Gemini plug-in."""
+"""Swift signal, entity, and decision extraction engine with Neon AI Gateway and Gemini plug-ins."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
+
+import httpx
 
 from app.config import get_settings
 
@@ -406,15 +408,184 @@ def suggest_for_draft(
     }
 
 
+def _parse_ai_extraction(
+    parsed: dict[str, Any],
+    *,
+    text: str,
+    requested_domain: str,
+    pillar_hint: Optional[str],
+) -> ExtractionResult:
+    return ExtractionResult(
+        overall_sentiment=float(parsed.get("overall_sentiment", 0.0)),
+        dominant_pillar=str(parsed.get("dominant_pillar", pillar_hint or "mind")),
+        signals=[
+            ExtractedSignal(
+                pillar=str(s.get("pillar", "mind")),
+                domain=str(s.get("domain", requested_domain)),
+                signal_type=str(s.get("signal_type", "lesson")),
+                title=str(s.get("title", text[:80])),
+                detail=str(s.get("detail", text[:300])),
+                sentiment=float(s.get("sentiment", 0.0)),
+                energy_impact=int(s.get("energy_impact", 0)),
+                business_value_score=int(s.get("business_value_score", 0)),
+                tags=[str(t) for t in s.get("tags", [])][:6],
+            )
+            for s in parsed.get("signals", [])
+        ]
+        or extract_local(text, requested_domain=requested_domain, pillar_hint=pillar_hint).signals,
+        decisions=[
+            ExtractedDecision(
+                domain=str(d.get("domain", requested_domain)),
+                title=str(d.get("title", "")),
+                rationale=str(d.get("rationale", "")),
+                expected_outcome=str(d.get("expected_outcome", "")),
+                confidence_score=max(1, min(10, int(d.get("confidence_score", 7)))),
+                review_days=max(1, min(365, int(d.get("review_days", 30)))),
+            )
+            for d in parsed.get("decisions", [])
+            if d.get("title")
+        ],
+        entities=[
+            ExtractedEntity(
+                entity_type=str(e.get("entity_type", "topic")),
+                name=str(e.get("name", "")),
+                domain=str(e.get("domain", requested_domain)),
+                sentiment=float(e.get("sentiment", 0.0)),
+                energy_impact=int(e.get("energy_impact", 0)),
+            )
+            for e in parsed.get("entities", [])
+            if e.get("name")
+        ],
+    )
+
+
+async def check_neon_ai_gateway_status() -> dict[str, Any]:
+    """Query Neon AI Gateway /v1/models to verify token and model availability."""
+    settings = get_settings()
+    if not settings.is_neon_ai_gateway_enabled():
+        return {"enabled": False, "status": "local_fallback"}
+
+    base = settings.neon_ai_gateway_base_url.strip().rstrip("/")
+    token = settings.neon_ai_gateway_token.strip()
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            res = await client.get(
+                f"{base}/v1/models",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            )
+            if res.status_code == 200:
+                payload = res.json()
+                models = payload.get("data", []) if isinstance(payload, dict) else []
+                enabled_models = [m.get("id") for m in models if isinstance(m, dict) and m.get("enabled", True)]
+                if not enabled_models:
+                    return {
+                        "enabled": True,
+                        "status": "credits_required",
+                        "models_total": len(models),
+                        "models_enabled": 0,
+                        "detail": "AI Gateway is reachable; add AI Gateway credits in Neon Billing to enable models.",
+                    }
+                return {
+                    "enabled": True,
+                    "status": "ready",
+                    "models_total": len(models),
+                    "models_enabled": len(enabled_models),
+                    "default_model": settings.neon_ai_gateway_model,
+                }
+            if res.status_code in {402, 403}:
+                return {
+                    "enabled": True,
+                    "status": "credits_required",
+                    "http_status": res.status_code,
+                    "detail": res.text[:220],
+                }
+            return {
+                "enabled": True,
+                "status": "error",
+                "http_status": res.status_code,
+                "detail": res.text[:220],
+            }
+    except Exception as exc:
+        return {"enabled": True, "status": "error", "detail": str(exc)[:180]}
+
+
+async def _extract_via_neon_ai_gateway(
+    text: str,
+    *,
+    requested_domain: str,
+    pillar_hint: Optional[str],
+) -> ExtractionResult | None:
+    """Call Neon AI Gateway OpenAI-compatible Chat Completions endpoint."""
+    settings = get_settings()
+    if not settings.is_neon_ai_gateway_enabled():
+        return None
+
+    base = settings.neon_ai_gateway_base_url.strip().rstrip("/")
+    token = settings.neon_ai_gateway_token.strip()
+    prompt = (
+        "Extract structured JSON from this personal and business journal note. "
+        "Return valid JSON with keys: overall_sentiment (-1 to 1), dominant_pillar "
+        "(one of mind, body, work_business, finances, relationships, growth, story), "
+        "signals (list of {pillar, domain, signal_type, title, detail, sentiment, "
+        "energy_impact, business_value_score, tags}), decisions (list of {domain, title, "
+        "rationale, expected_outcome, confidence_score, review_days}), entities (list of "
+        "{entity_type, name, domain, sentiment, energy_impact}). Note:\n"
+        f"{text}"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            res = await client.post(
+                f"{base}/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": settings.neon_ai_gateway_model,
+                    "messages": [
+                        {"role": "system", "content": "Return compact valid JSON only."},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.2,
+                },
+            )
+            if res.status_code != 200:
+                return None
+            data = res.json()
+            content = data["choices"][0]["message"]["content"]
+            parsed = json.loads(content or "{}")
+            return _parse_ai_extraction(
+                parsed,
+                text=text,
+                requested_domain=requested_domain,
+                pillar_hint=pillar_hint,
+            )
+    except Exception:
+        return None
+
+
 async def extract_intelligence(
     text: str,
     *,
     requested_domain: str = "personal",
     pillar_hint: Optional[str] = None,
 ) -> ExtractionResult:
-    """Route to Gemini API when configured; fall back seamlessly to instant local extraction."""
+    """Route to Neon AI Gateway or Gemini when configured; fall back swiftly to local extraction."""
     settings = get_settings()
-    if settings.ai_provider.lower() == "gemini" and settings.gemini_api_key.strip():
+    provider = settings.ai_provider.lower().strip()
+
+    if provider in {"auto", "neon"} and settings.is_neon_ai_gateway_enabled():
+        neon_result = await _extract_via_neon_ai_gateway(
+            text,
+            requested_domain=requested_domain,
+            pillar_hint=pillar_hint,
+        )
+        if neon_result is not None:
+            return neon_result
+
+    if provider == "gemini" and settings.gemini_api_key.strip():
         try:
             from google import genai
 
@@ -435,47 +606,11 @@ async def extract_intelligence(
                 config={"response_mime_type": "application/json"},
             )
             parsed: dict[str, Any] = json.loads(response.text or "{}")
-            return ExtractionResult(
-                overall_sentiment=float(parsed.get("overall_sentiment", 0.0)),
-                dominant_pillar=str(parsed.get("dominant_pillar", pillar_hint or "mind")),
-                signals=[
-                    ExtractedSignal(
-                        pillar=str(s.get("pillar", "mind")),
-                        domain=str(s.get("domain", requested_domain)),
-                        signal_type=str(s.get("signal_type", "lesson")),
-                        title=str(s.get("title", text[:80])),
-                        detail=str(s.get("detail", text[:300])),
-                        sentiment=float(s.get("sentiment", 0.0)),
-                        energy_impact=int(s.get("energy_impact", 0)),
-                        business_value_score=int(s.get("business_value_score", 0)),
-                        tags=[str(t) for t in s.get("tags", [])][:6],
-                    )
-                    for s in parsed.get("signals", [])
-                ]
-                or extract_local(text, requested_domain=requested_domain, pillar_hint=pillar_hint).signals,
-                decisions=[
-                    ExtractedDecision(
-                        domain=str(d.get("domain", requested_domain)),
-                        title=str(d.get("title", "")),
-                        rationale=str(d.get("rationale", "")),
-                        expected_outcome=str(d.get("expected_outcome", "")),
-                        confidence_score=max(1, min(10, int(d.get("confidence_score", 7)))),
-                        review_days=max(1, min(365, int(d.get("review_days", 30)))),
-                    )
-                    for d in parsed.get("decisions", [])
-                    if d.get("title")
-                ],
-                entities=[
-                    ExtractedEntity(
-                        entity_type=str(e.get("entity_type", "topic")),
-                        name=str(e.get("name", "")),
-                        domain=str(e.get("domain", requested_domain)),
-                        sentiment=float(e.get("sentiment", 0.0)),
-                        energy_impact=int(e.get("energy_impact", 0)),
-                    )
-                    for e in parsed.get("entities", [])
-                    if e.get("name")
-                ],
+            return _parse_ai_extraction(
+                parsed,
+                text=text,
+                requested_domain=requested_domain,
+                pillar_hint=pillar_hint,
             )
         except Exception:
             return extract_local(text, requested_domain=requested_domain, pillar_hint=pillar_hint)

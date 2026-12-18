@@ -1,8 +1,10 @@
-"""Async SQLAlchemy database engine configured for swift performance and flexibility."""
+"""Async SQLAlchemy database engine configured for swift SQLite and Neon Lakebase Postgres."""
 
 from __future__ import annotations
 
-from typing import AsyncGenerator
+import ssl
+from typing import Any, AsyncGenerator
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
@@ -19,18 +21,62 @@ _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
-def build_engine(database_url: str | None = None) -> AsyncEngine:
-    url = database_url or get_settings().database_url
-    connect_args = {}
+def normalize_async_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
+    """Normalize PostgreSQL and Neon URLs for asyncpg while preserving SQLite URLs."""
+    url = raw_url.strip()
     if url.startswith("sqlite"):
-        connect_args = {"timeout": 15}
-    engine = create_async_engine(
-        url,
-        echo=False,
-        future=True,
-        pool_pre_ping=True,
-        connect_args=connect_args,
-    )
+        return url, {"timeout": 15}
+
+    if url.startswith("postgres://"):
+        url = "postgresql+asyncpg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+
+    connect_args: dict[str, Any] = {}
+    if url.startswith("postgresql+asyncpg://"):
+        parts = urlsplit(url)
+        query_items = parse_qsl(parts.query, keep_blank_values=True)
+        filtered_query: list[tuple[str, str]] = []
+        ssl_mode: str | None = None
+
+        for key, value in query_items:
+            low_key = key.lower()
+            if low_key == "sslmode":
+                ssl_mode = value.lower()
+                continue
+            if low_key == "channel_binding":
+                continue
+            filtered_query.append((key, value))
+
+        if ssl_mode in {"require", "verify-ca", "verify-full"}:
+            connect_args["ssl"] = ssl.create_default_context()
+        elif ssl_mode == "disable":
+            connect_args["ssl"] = False
+
+        # Neon pooled endpoints use PgBouncer transaction pooling; disable asyncpg statement cache
+        if "-pooler" in (parts.hostname or ""):
+            connect_args["statement_cache_size"] = 0
+
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(filtered_query), parts.fragment))
+
+    return url, connect_args
+
+
+def build_engine(database_url: str | None = None) -> AsyncEngine:
+    raw_url = database_url or get_settings().database_url
+    url, connect_args = normalize_async_database_url(raw_url)
+    engine_kwargs: dict[str, Any] = {
+        "echo": False,
+        "future": True,
+        "pool_pre_ping": True,
+        "connect_args": connect_args,
+    }
+    if not url.startswith("sqlite"):
+        engine_kwargs["pool_recycle"] = 300
+        engine_kwargs["pool_size"] = 5
+        engine_kwargs["max_overflow"] = 10
+
+    engine = create_async_engine(url, **engine_kwargs)
     if url.startswith("sqlite"):
         @event.listens_for(engine.sync_engine, "connect")
         def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
@@ -79,6 +125,8 @@ def _ensure_additive_migrations(sync_conn) -> None:
 async def init_db(database_url: str | None = None) -> None:
     """Create schema tables if they do not exist and apply additive column migrations."""
     global _engine, _session_factory
+    settings = get_settings()
+
     if database_url is not None:
         if _engine is not None:
             await _engine.dispose()
@@ -89,11 +137,33 @@ async def init_db(database_url: str | None = None) -> None:
             expire_on_commit=False,
             autoflush=False,
         )
+
     from app import models  # noqa: F401
+
+    # Prefer direct unpooled connection for Postgres DDL when running against Neon
+    if database_url is None and settings.is_postgres() and settings.database_url_unpooled.strip():
+        ddl_engine = build_engine(settings.database_url_unpooled.strip())
+        try:
+            async with ddl_engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+                await conn.run_sync(_ensure_additive_migrations)
+        finally:
+            await ddl_engine.dispose()
+        get_engine()
+        return
 
     async with get_engine().begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_ensure_additive_migrations)
+
+
+async def get_pg_txid(db: AsyncSession) -> str | None:
+    """Return the active Postgres transaction ID for Neon Realtime confirmation."""
+    bind = db.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return None
+    res = await db.execute(text("SELECT pg_current_xact_id()::text"))
+    return res.scalar_one_or_none()
 
 
 async def close_db() -> None:
