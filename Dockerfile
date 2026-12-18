@@ -10,7 +10,7 @@ WORKDIR /app
 
 COPY requirements.txt pyproject.toml VERSION ./
 RUN pip install --upgrade pip \
-    && pip install -r requirements.txt asyncpg>=0.30.0
+    && pip install -r requirements.txt
 
 COPY app ./app
 COPY config ./config

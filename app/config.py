@@ -147,20 +147,35 @@ class Settings(BaseSettings):
         return generated
 
     def resolved_encryption_keys(self) -> List[bytes]:
-        raw = [k.strip() for k in self.encryption_keys.split(",") if k.strip()]
+        raw = [k.strip().strip('"').strip("'") for k in self.encryption_keys.split(",") if k.strip().strip('"').strip("'")]
         if raw:
             return [k.encode("utf-8") for k in raw]
         return [self._load_or_create_dev_secrets()["encryption_key"].encode("utf-8")]
 
     def resolved_session_secret(self) -> bytes:
-        if self.session_secret.strip():
-            return self.session_secret.strip().encode("utf-8")
+        val = self.session_secret.strip().strip('"').strip("'")
+        if val:
+            return val.encode("utf-8")
         return self._load_or_create_dev_secrets()["session_secret"].encode("utf-8")
 
     def resolved_blind_index_secret(self) -> bytes:
-        if self.blind_index_secret.strip():
-            return self.blind_index_secret.strip().encode("utf-8")
+        val = self.blind_index_secret.strip().strip('"').strip("'")
+        if val:
+            return val.encode("utf-8")
         return self._load_or_create_dev_secrets()["blind_index_secret"].encode("utf-8")
+
+    def missing_production_secrets(self) -> List[str]:
+        """Return names of required secrets that are unset in production mode."""
+        if self.app_env.lower() != "production":
+            return []
+        missing: List[str] = []
+        if not [k.strip().strip('"').strip("'") for k in self.encryption_keys.split(",") if k.strip().strip('"').strip("'")]:
+            missing.append("ENCRYPTION_KEYS")
+        if not self.session_secret.strip().strip('"').strip("'"):
+            missing.append("SESSION_SECRET")
+        if not self.blind_index_secret.strip().strip('"').strip("'"):
+            missing.append("BLIND_INDEX_SECRET")
+        return missing
 
 
 @lru_cache(maxsize=1)

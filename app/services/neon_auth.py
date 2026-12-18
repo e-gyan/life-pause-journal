@@ -78,23 +78,26 @@ async def neon_auth_sign_up(
     base = settings.neon_auth_base_url.strip().rstrip("/")
     headers = _auth_headers(origin)
 
-    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-        res = await client.post(
-            f"{base}/sign-up/email",
-            headers=headers,
-            json={"email": email.strip().lower(), "password": password, "name": name.strip()},
-        )
-        if res.status_code not in {200, 201}:
-            return {"enabled": True, "ok": False, "status_code": res.status_code, "detail": res.text[:240]}
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            res = await client.post(
+                f"{base}/sign-up/email",
+                headers=headers,
+                json={"email": email.strip().lower(), "password": password, "name": name.strip()},
+            )
+            if res.status_code not in {200, 201}:
+                return {"enabled": True, "ok": False, "status_code": res.status_code, "detail": res.text[:240]}
 
-        data = res.json() if res.content else {}
-        token_val = await _fetch_jwt_with_cookies(client, base, headers)
-        return {
-            "enabled": True,
-            "ok": True,
-            "user": data.get("user") or {},
-            "token": token_val,
-        }
+            data = res.json() if res.content else {}
+            token_val = await _fetch_jwt_with_cookies(client, base, headers)
+            return {
+                "enabled": True,
+                "ok": True,
+                "user": data.get("user") or {},
+                "token": token_val,
+            }
+    except Exception as exc:
+        return {"enabled": True, "ok": False, "detail": str(exc)[:200]}
 
 
 async def neon_auth_sign_in(
@@ -111,33 +114,42 @@ async def neon_auth_sign_in(
     base = settings.neon_auth_base_url.strip().rstrip("/")
     headers = _auth_headers(origin)
 
-    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-        res = await client.post(
-            f"{base}/sign-in/email",
-            headers=headers,
-            json={"email": email.strip().lower(), "password": password},
-        )
-        if res.status_code != 200:
-            return {"enabled": True, "ok": False, "status_code": res.status_code, "detail": res.text[:240]}
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            res = await client.post(
+                f"{base}/sign-in/email",
+                headers=headers,
+                json={"email": email.strip().lower(), "password": password},
+            )
+            if res.status_code != 200:
+                return {"enabled": True, "ok": False, "status_code": res.status_code, "detail": res.text[:240]}
 
-        data = res.json() if res.content else {}
-        token_val = await _fetch_jwt_with_cookies(client, base, headers)
-        return {
-            "enabled": True,
-            "ok": True,
-            "user": data.get("user") or {},
-            "token": token_val,
-        }
+            data = res.json() if res.content else {}
+            token_val = await _fetch_jwt_with_cookies(client, base, headers)
+            return {
+                "enabled": True,
+                "ok": True,
+                "user": data.get("user") or {},
+                "token": token_val,
+            }
+    except Exception as exc:
+        return {"enabled": True, "ok": False, "detail": str(exc)[:200]}
 
 
 async def _fetch_jwt_with_cookies(client: httpx.AsyncClient, base: str, headers: dict[str, str]) -> str | None:
     """Exchange the active Better Auth session cookie for a short-lived signed JWT."""
-    token_res = await client.get(f"{base}/token", headers={"Origin": headers["Origin"], "Accept": "application/json"})
-    if token_res.status_code == 200:
-        body = token_res.json() if token_res.content else {}
-        token = body.get("token")
-        if isinstance(token, str) and token:
-            return token
+    try:
+        token_res = await client.get(
+            f"{base}/token",
+            headers={"Origin": headers["Origin"], "Accept": "application/json"},
+        )
+        if token_res.status_code == 200 and token_res.content:
+            body = token_res.json()
+            token = body.get("token")
+            if isinstance(token, str) and token:
+                return token
+    except Exception:
+        return None
     return None
 
 

@@ -23,7 +23,7 @@ _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 def normalize_async_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
     """Normalize PostgreSQL and Neon URLs for asyncpg while preserving SQLite URLs."""
-    url = raw_url.strip()
+    url = raw_url.strip().strip('"').strip("'")
     if url.startswith("sqlite"):
         return url, {"timeout": 15}
 

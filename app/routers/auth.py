@@ -34,10 +34,18 @@ def _set_session_cookie(response: Response, token: str) -> None:
 
 def _profile_out(user: User, csrf_token: str | None = None) -> UserProfileResponse:
     vault = get_vault()
+    try:
+        email = vault.decrypt(user.email_encrypted) or ""
+        full_name = vault.decrypt(user.full_name_encrypted) or ""
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to decrypt account profile; verify ENCRYPTION_KEYS includes the key used for this database.",
+        ) from exc
     return UserProfileResponse(
         id=user.id,
-        email=vault.decrypt(user.email_encrypted) or "",
-        full_name=vault.decrypt(user.full_name_encrypted) or "",
+        email=email,
+        full_name=full_name,
         timezone=user.timezone,
         business_role=user.business_role,
         studio_config=user.studio_config or default_user_studio_config(),
@@ -77,10 +85,14 @@ async def register(
         password=payload.password,
         name=payload.full_name.strip(),
     )
-    neon_user_id = str((neon_res.get("user") or {}).get("id", "")).strip()
+    neon_user_id = str((neon_res.get("user") or {}).get("id", "")).strip()[:36]
+    if neon_user_id:
+        existing_id = await db.execute(select(User.id).where(User.id == neon_user_id))
+        if existing_id.scalar_one_or_none() is not None:
+            neon_user_id = ""
 
     user = User(
-        **({"id": neon_user_id[:36]} if neon_user_id else {}),
+        **({"id": neon_user_id} if neon_user_id else {}),
         email_hash=email_hash,
         email_encrypted=vault.encrypt(payload.email) or "",
         full_name_encrypted=vault.encrypt(payload.full_name.strip()) or "",
@@ -109,26 +121,41 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ) -> UserProfileResponse:
     vault = get_vault()
-    email_hash = vault.blind_index(payload.email)
+    normalized_email = payload.email.strip().lower()
+    email_hash = vault.blind_index(normalized_email)
     res = await db.execute(select(User).where(User.email_hash == email_hash))
     user = res.scalar_one_or_none()
 
-    neon_res = await neon_auth_sign_in(email=payload.email, password=payload.password)
+    neon_res = await neon_auth_sign_in(email=normalized_email, password=payload.password)
     if user is None and neon_res.get("ok"):
         neon_user = neon_res.get("user") or {}
-        neon_user_id = str(neon_user.get("id", "")).strip()
-        user = User(
-            **({"id": neon_user_id[:36]} if neon_user_id else {}),
-            email_hash=email_hash,
-            email_encrypted=vault.encrypt(payload.email.strip().lower()) or "",
-            full_name_encrypted=vault.encrypt(str(neon_user.get("name") or "Journal Member")) or "",
-            password_hash=hash_password(payload.password),
-            timezone="UTC",
-            business_role="Builder and Strategist",
-            studio_config=default_user_studio_config(),
-            pillars_config=load_default_pillars(),
-        )
-        db.add(user)
+        neon_user_id = str(neon_user.get("id", "")).strip()[:36]
+        if neon_user_id:
+            existing_by_id = await db.execute(select(User).where(User.id == neon_user_id))
+            user = existing_by_id.scalar_one_or_none()
+
+        if user is not None:
+            # Re-align blind index and profile encryption if environment secrets changed
+            user.email_hash = email_hash
+            user.password_hash = hash_password(payload.password)
+            try:
+                vault.decrypt(user.email_encrypted)
+            except ValueError:
+                user.email_encrypted = vault.encrypt(normalized_email) or ""
+                user.full_name_encrypted = vault.encrypt(str(neon_user.get("name") or "Journal Member")) or ""
+        else:
+            user = User(
+                **({"id": neon_user_id} if neon_user_id else {}),
+                email_hash=email_hash,
+                email_encrypted=vault.encrypt(normalized_email) or "",
+                full_name_encrypted=vault.encrypt(str(neon_user.get("name") or "Journal Member")) or "",
+                password_hash=hash_password(payload.password),
+                timezone="UTC",
+                business_role="Builder and Strategist",
+                studio_config=default_user_studio_config(),
+                pillars_config=load_default_pillars(),
+            )
+            db.add(user)
         await db.flush()
 
     if user is None or (not verify_password(payload.password, user.password_hash) and not neon_res.get("ok")):

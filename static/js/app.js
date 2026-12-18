@@ -479,7 +479,7 @@ async function api(path, options = {}) {
     if (res.status === 204) return null;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.detail || "Request failed.");
+      throw new Error(data.detail || `Request failed (HTTP ${res.status}).`);
     }
     if (method === "GET" && window.LPJOffline) {
       const uid = path === "/api/studio/catalog" ? "global" : activeOfflineUserId();

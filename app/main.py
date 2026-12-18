@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import ROOT_DIR, __version__
@@ -17,8 +18,11 @@ from app.database import close_db, init_db
 from app.models import User
 from app.routers import analytics, auth, journal, neon, studio
 from app.routers.deps import get_current_user
+from app.security import redact_pii
 from app.services.demo_seed import ensure_demo_account
 from app.services.storage import get_user_media
+
+logger = logging.getLogger("life_pause_journal")
 
 
 def _build_connect_src() -> str:
@@ -74,6 +78,24 @@ def create_app() -> FastAPI:
         )
         return response
 
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, redact_pii(str(exc)))
+        if isinstance(exc, RuntimeError) and "Production mode requires" in str(exc):
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"detail": str(exc)},
+            )
+        if isinstance(exc, ValueError) and ("Fernet key" in str(exc) or "decrypt" in str(exc).lower()):
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={"detail": "Encryption configuration error: verify ENCRYPTION_KEYS is a valid Fernet key."},
+            )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Internal server error. Check server logs and /api/health for configuration diagnostics."},
+        )
+
     app.include_router(auth.router)
     app.include_router(studio.router)
     app.include_router(journal.router)
@@ -85,8 +107,18 @@ def create_app() -> FastAPI:
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__, "app": settings.app_name}
+    async def health() -> dict:
+        live_settings = get_settings()
+        missing = live_settings.missing_production_secrets()
+        return {
+            "status": "ok" if not missing else "degraded",
+            "version": __version__,
+            "app": live_settings.app_name,
+            "env": live_settings.app_env,
+            "database_backend": "postgresql" if live_settings.is_postgres() else "sqlite",
+            "config_ok": len(missing) == 0,
+            "missing_secrets": missing,
+        }
 
     @app.get("/api/media/{filename}")
     async def serve_private_media(

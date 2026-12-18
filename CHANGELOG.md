@@ -4,6 +4,15 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.14.1] - 2026-12-18
+
+### Fixed
+- **Production Login Hardening (`app/routers/auth.py`, `app/services/neon_auth.py`, `app/main.py`):**
+  - Caught network, timeout, and JSON errors in `neon_auth_sign_in`, `neon_auth_sign_up`, and `_fetch_jwt_with_cookies` so Neon Auth outages never crash login with an unhandled 500.
+  - Prevented duplicate primary key (`users_pkey`) errors during login when `BLIND_INDEX_SECRET` or `ENCRYPTION_KEYS` differs between environments by checking existing `users.id` before inserting and reconciling hashes cleanly.
+  - Added a structured JSON exception handler in `app/main.py`, missing-secret diagnostics on `GET /api/health` (`config_ok`, `missing_secrets`), quote-trimming for environment secrets in `app/config.py` and `app/database.py`, and HTTP status codes on generic client errors in `static/js/app.js`.
+  - Fixed unquoted `asyncpg>=0.30.0` shell redirection in `Dockerfile` (already included in `requirements.txt`).
+
 ## [0.14.0] - 2026-12-18
 
 ### Added

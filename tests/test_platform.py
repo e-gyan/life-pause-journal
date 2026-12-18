@@ -650,3 +650,99 @@ def test_gemini_interactions_high_thinking_extraction_and_smart_suggestions(isol
         assert extract_call["response_format"]["mime_type"] == "application/json"
 
 
+def test_production_login_hardening_missing_secrets_neon_outage_and_key_reconcile(isolated_env: Path, monkeypatch) -> None:
+    from cryptography.fernet import Fernet
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+    import app.services.neon_auth as neon_auth_mod
+
+    # 1. Missing production secrets surface clear JSON 503 and /api/health diagnostics (not raw 500)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ENCRYPTION_KEYS", "")
+    monkeypatch.setenv("SESSION_SECRET", "")
+    monkeypatch.setenv("BLIND_INDEX_SECRET", "")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    app = create_app()
+    with TestClient(app, raise_server_exceptions=False) as client:
+        h = client.get("/api/health").json()
+        assert h["config_ok"] is False
+        assert set(h["missing_secrets"]) == {"ENCRYPTION_KEYS", "SESSION_SECRET", "BLIND_INDEX_SECRET"}
+
+        res = client.post("/api/auth/login", json={"email": "prod@example.com", "password": "StrongPassword2027!"})
+        assert res.status_code == 503
+        assert "Production mode requires" in res.json()["detail"]
+
+    # 2. Quoted secrets work, Neon Auth network outage falls back cleanly, and Neon Auth ID collision reconciles
+    prod_key = Fernet.generate_key().decode("utf-8")
+    monkeypatch.setenv("ENCRYPTION_KEYS", f'"{prod_key}"')
+    monkeypatch.setenv("SESSION_SECRET", '"prod-session-secret-2027"')
+    monkeypatch.setenv("BLIND_INDEX_SECRET", '"prod-blind-secret-v1"')
+    monkeypatch.setenv("NEON_AUTH_BASE_URL", "https://auth.invalid.local/neondb/auth")
+    monkeypatch.setenv("NEON_AUTH_JWKS_URL", "https://auth.invalid.local/neondb/auth/.well-known/jwks.json")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    async def _raise_network_error(*_args, **_kwargs):
+        raise RuntimeError("Simulated Neon Auth timeout")
+
+    monkeypatch.setattr(neon_auth_mod.httpx.AsyncClient, "post", _raise_network_error)
+
+    app2 = create_app()
+    with TestClient(app2) as client:
+        h2 = client.get("/api/health").json()
+        assert h2["config_ok"] is True
+        assert h2["missing_secrets"] == []
+
+        reg = client.post(
+            "/api/auth/register",
+            json={
+                "email": "founder@example.com",
+                "full_name": "Prod Founder",
+                "password": "StrongPassword2027!",
+            },
+        )
+        assert reg.status_code == 201
+        created_id = reg.json()["id"]
+
+        # Login succeeds even while Neon Auth endpoint throws network errors
+        login_ok = client.post(
+            "/api/auth/login",
+            json={"email": "founder@example.com", "password": "StrongPassword2027!"},
+        )
+        assert login_ok.status_code == 200
+        assert login_ok.json()["id"] == created_id
+
+    # 3. Changing BLIND_INDEX_SECRET + ENCRYPTION_KEYS while Neon Auth returns the same user ID reconciles cleanly
+    new_key = Fernet.generate_key().decode("utf-8")
+    monkeypatch.setenv("ENCRYPTION_KEYS", new_key)
+    monkeypatch.setenv("BLIND_INDEX_SECRET", "prod-blind-secret-v2")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    async def _fake_neon_sign_in(*, email: str, password: str, origin=None):
+        return {
+            "enabled": True,
+            "ok": True,
+            "user": {"id": created_id, "email": email, "name": "Prod Founder"},
+            "token": "fake.neon.jwt",
+        }
+
+    import app.routers.auth as auth_router_mod
+
+    monkeypatch.setattr(auth_router_mod, "neon_auth_sign_in", _fake_neon_sign_in)
+
+    app3 = create_app()
+    with TestClient(app3) as client:
+        reconciled = client.post(
+            "/api/auth/login",
+            json={"email": "founder@example.com", "password": "StrongPassword2027!"},
+        )
+        assert reconciled.status_code == 200
+        assert reconciled.json()["id"] == created_id
+        assert reconciled.json()["email"] == "founder@example.com"
+
+
+
