@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import AsyncGenerator
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -63,8 +63,21 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
     return _session_factory
 
 
+def _ensure_additive_migrations(sync_conn) -> None:
+    """Safely add new columns to existing local or cloud databases without data loss."""
+    inspector = inspect(sync_conn)
+    if "captures" in inspector.get_table_names():
+        cols = {col["name"] for col in inspector.get_columns("captures")}
+        if "is_pinned" not in cols:
+            dialect = sync_conn.dialect.name
+            default_expr = "FALSE" if dialect == "postgresql" else "0"
+            sync_conn.execute(
+                text(f"ALTER TABLE captures ADD COLUMN is_pinned BOOLEAN NOT NULL DEFAULT {default_expr}")
+            )
+
+
 async def init_db(database_url: str | None = None) -> None:
-    """Create schema tables if they do not exist."""
+    """Create schema tables if they do not exist and apply additive column migrations."""
     global _engine, _session_factory
     if database_url is not None:
         if _engine is not None:
@@ -80,6 +93,7 @@ async def init_db(database_url: str | None = None) -> None:
 
     async with get_engine().begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_ensure_additive_migrations)
 
 
 async def close_db() -> None:

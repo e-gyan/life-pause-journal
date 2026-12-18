@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 from typing import Optional
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     Float,
@@ -124,6 +125,7 @@ class Capture(Base):
     visibility: Mapped[str] = mapped_column(String(24), default="private", nullable=False)
     enrichment_status: Mapped[str] = mapped_column(String(20), default="done", nullable=False)
     sentiment_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    is_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     chapter: Mapped["DailyChapter"] = relationship(back_populates="captures")
     signals: Mapped[list["LifeSignal"]] = relationship(back_populates="capture", cascade="all, delete-orphan")

@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.8.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.9.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -288,12 +288,12 @@
         </div>
       </section>
 
-      <!-- VIEW 1B: JOURNAL STREAM (ALL JOURNALS PER LIFE THEME) -->
+      <!-- VIEW 1B: JOURNAL STREAM (LIFE THEME BOOKSHELF AND FOCUSED READER) -->
       <section id="view-stream" class="view-section hidden">
         <div class="section-row">
           <div>
             <h3>Journal Stream</h3>
-            <p id="stream-ref-summary" class="muted-label">All documented journals organized by Life Theme for reference and modification.</p>
+            <p id="stream-ref-summary" class="muted-label">Browse your Life Theme bookshelf; tap any theme to read, pin, or modify entries.</p>
           </div>
           <div class="analytics-filter-bar">
             <input type="search" id="stream-search-input" class="stream-search-box" placeholder="Search all entries, #tags, or @Name">
@@ -303,16 +303,37 @@
               <option value="business">Business</option>
               <option value="both">Both</option>
             </select>
-            <div class="segmented" id="ref-stream-group-toggle">
-              <button type="button" class="seg-btn active" data-rgroup="pillar">By Life Theme</button>
-              <button type="button" class="seg-btn" data-rgroup="timeline">All Entries</button>
-            </div>
+            <button type="button" id="btn-stream-pinned-only" class="btn btn-soft btn-sm">★ Pinned</button>
           </div>
         </div>
 
-        <div id="stream-theme-tabs" class="stream-theme-tabs" role="tablist" aria-label="Filter by Life Theme"></div>
+        <!-- Stage A: Life Theme Bookshelf -->
+        <div id="stream-bookshelf-stage" class="stack-lg">
+          <div id="stream-pinned-strip" class="pinned-strip hidden"></div>
+          <div id="stream-bookshelf-grid" class="bookshelf-grid"></div>
+        </div>
 
-        <div id="journal-stream-list" class="stack-md"></div>
+        <!-- Stage B: Focused Master-Detail Reader -->
+        <div id="stream-reader-stage" class="stack-md hidden">
+          <div class="reader-topbar">
+            <div class="btn-group">
+              <button type="button" id="btn-back-bookshelf" class="btn btn-soft btn-sm">← All Life Themes</button>
+              <button type="button" id="btn-mobile-back-list" class="btn btn-soft btn-sm mobile-only-btn hidden">← Entries</button>
+              <span id="reader-theme-badge" class="capture-pillar-pill">All Life Themes</span>
+            </div>
+            <span id="reader-count-label" class="muted-label">0 entries</span>
+          </div>
+
+          <div id="stream-split-layout" class="reader-split">
+            <aside id="stream-master-pane" class="reader-master-pane">
+              <div id="stream-master-list" class="stack-sm"></div>
+              <button type="button" id="btn-stream-load-more" class="btn btn-soft btn-sm load-more-btn hidden">Load More Entries</button>
+            </aside>
+            <div id="stream-detail-pane" class="reader-detail-pane">
+              <div id="stream-detail-content"></div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- VIEW 2: PERSONAL ANALYTICS HUB -->
@@ -642,6 +663,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=0.8.0" defer></script>
+  <script src="/static/js/app.js?v=0.9.0" defer></script>
 </body>
 </html>

@@ -9,11 +9,18 @@ const state = {
   activeDate: new Date().toISOString().slice(0, 10),
   activeDomain: "personal",
   streamGrouping: "pillar",
-  refStreamGrouping: "pillar",
+  streamStage: "bookshelf",
   refStreamTheme: "all",
   refStreamDomain: "all",
   refStreamQuery: "",
-  refStreamData: null,
+  streamPinnedOnly: false,
+  streamSummary: null,
+  streamEntries: [],
+  streamTotal: 0,
+  streamHasMore: false,
+  streamNextOffset: 0,
+  selectedCaptureId: null,
+  mobileDetailOpen: false,
   suggestTimer: null,
   editingCaptureId: null,
   pendingConfirmAction: null,
@@ -405,7 +412,10 @@ function switchView(viewName) {
   });
   syncHeroForView(viewName);
   if (viewName === "today" && state.chapter) renderCaptures(state.chapter.captures || []);
-  if (viewName === "stream") loadJournalStream();
+  if (viewName === "stream") {
+    if (state.streamStage === "reader") loadStreamPage(true);
+    else loadBookshelfSummary();
+  }
   if (viewName === "analytics") loadPersonalAnalytics();
   if (viewName === "business") loadBusinessCockpit();
   if (viewName === "studio") renderDesignStudio();
@@ -560,6 +570,7 @@ function renderSingleCaptureCard(cap, options = {}) {
           <span>${escapeHtml(timeStr)} ; ${escapeHtml(cap.modality)} ; ${escapeHtml(cap.domain)}</span>
         </div>
         <div class="capture-actions">
+          <button type="button" class="btn btn-soft btn-sm ${cap.is_pinned ? "btn-pin-active" : ""}" data-pin-capture="${escapeHtml(cap.id)}" title="${cap.is_pinned ? "Unpin entry" : "Pin entry"}">${cap.is_pinned ? "★ Pinned" : "☆ Pin"}</button>
           ${showDate ? `<button type="button" class="btn btn-ghost btn-sm" data-jump-date="${escapeHtml(cap.entry_date)}">Open Day</button>` : ""}
           <button type="button" class="btn btn-soft btn-sm" data-edit-capture="${escapeHtml(cap.id)}">Edit</button>
           <button type="button" class="btn btn-ghost btn-sm" data-del-capture="${escapeHtml(cap.id)}">Remove</button>
@@ -684,57 +695,225 @@ function renderDraftSuggestions(data) {
   box.classList.remove("hidden");
 }
 
-/* Full Reference Journal Stream */
-async function loadJournalStream() {
+/* Option 1: Life Theme Bookshelf and Master-Detail Focused Reader */
+function setStreamStage(stage) {
+  state.streamStage = stage;
+  $("stream-bookshelf-stage").classList.toggle("hidden", stage !== "bookshelf");
+  $("stream-reader-stage").classList.toggle("hidden", stage !== "reader");
+}
+
+function updateMobileReaderSplit() {
+  const split = $("stream-split-layout");
+  const backList = $("btn-mobile-back-list");
+  if (!split) return;
+  split.classList.toggle("mobile-detail-open", Boolean(state.mobileDetailOpen));
+  if (backList) {
+    backList.classList.toggle("hidden", !state.mobileDetailOpen);
+    backList.classList.toggle("visible", Boolean(state.mobileDetailOpen));
+  }
+}
+
+async function loadBookshelfSummary() {
+  setStreamStage("bookshelf");
   try {
-    const params = [];
-    if (state.refStreamTheme && state.refStreamTheme !== "all") {
-      params.push(`pillar=${encodeURIComponent(state.refStreamTheme)}`);
-    }
-    if (state.refStreamDomain && state.refStreamDomain !== "all") {
-      params.push(`domain=${encodeURIComponent(state.refStreamDomain)}`);
-    }
-    if (state.refStreamQuery.trim()) {
-      params.push(`q=${encodeURIComponent(state.refStreamQuery.trim())}`);
-    }
-    const qs = params.length ? `?${params.join("&")}` : "";
-    const data = await api(`/api/journal/stream${qs}`);
-    state.refStreamData = data;
-    renderJournalStream(data);
+    const qs = state.refStreamDomain !== "all" ? `?domain=${encodeURIComponent(state.refStreamDomain)}` : "";
+    const summary = await api(`/api/journal/stream/summary${qs}`);
+    state.streamSummary = summary;
+    renderBookshelf(summary);
   } catch (err) {
     toast(err.message);
   }
 }
 
-function renderJournalStream(data) {
-  if (!data) return;
+function renderBookshelf(summary) {
+  if (!summary) return;
   const summaryEl = $("stream-ref-summary");
   if (summaryEl) {
-    summaryEl.textContent = `Showing ${data.total} of ${data.all_count} documented entries across your Life Themes.`;
+    summaryEl.textContent = `${summary.all_count} documented entries across ${summary.books.length} Life Themes ; ${summary.pinned_count} pinned.`;
   }
 
-  const tabsEl = $("stream-theme-tabs");
-  const counts = data.theme_counts || {};
-  const pillars = (state.user && state.user.pillars_config) || [];
-  const allBtn = `
-    <button type="button" class="stream-theme-pill ${state.refStreamTheme === "all" ? "active" : ""}" style="--pill-color:var(--primary)" data-ref-theme="all">
-      <span class="stream-theme-dot"></span>All Life Themes (${data.all_count})
+  const pinnedStrip = $("stream-pinned-strip");
+  const gems = summary.pinned_preview || [];
+  if (gems.length) {
+    pinnedStrip.classList.remove("hidden");
+    pinnedStrip.innerHTML = `
+      <div class="pinned-strip-title">★ Pinned Reference Gems</div>
+      <div class="pinned-gems-row">
+        ${gems
+          .map(
+            (g) => `
+            <button type="button" class="pinned-gem-chip" style="--gem-color:${escapeHtml(g.pillar_color)}" data-open-gem="${escapeHtml(g.id)}" data-gem-pillar="${escapeHtml(g.pillar)}">
+              <span>★</span>
+              <span>${escapeHtml(g.snippet || g.pillar_name)}</span>
+            </button>`
+          )
+          .join("")}
+      </div>`;
+  } else {
+    pinnedStrip.classList.add("hidden");
+    pinnedStrip.innerHTML = "";
+  }
+
+  const allCard = `
+    <button type="button" class="theme-book-card" style="--book-color:var(--primary)" data-open-book="all">
+      <div class="book-card-top">
+        <div class="book-card-title">All Life Themes</div>
+        <span class="book-count-pill">${summary.all_count}</span>
+      </div>
+      <div class="book-snippet">Every journal entry across all Life Themes in one calm searchable stream.</div>
+      <div class="book-card-foot">
+        <span>${summary.pinned_count ? `★ ${summary.pinned_count} pinned` : "Complete archive"}</span>
+        <span>Open →</span>
+      </div>
     </button>`;
-  const themeBtns = pillars
-    .map((p) => {
-      const cnt = counts[p.id] || 0;
+
+  const bookCards = (summary.books || [])
+    .map((b) => {
+      const tagsHtml = (b.top_tags || [])
+        .map((t) => `<span class="signal-chip">#${escapeHtml(t)}</span>`)
+        .join("");
+      const lastDate = b.last_entry_date
+        ? new Date(b.last_entry_date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" })
+        : "No entries yet";
       return `
-        <button type="button" class="stream-theme-pill ${state.refStreamTheme === p.id ? "active" : ""}" style="--pill-color:${escapeHtml(p.color)}" data-ref-theme="${escapeHtml(p.id)}">
-          <span class="stream-theme-dot"></span>${escapeHtml(p.name)} (${cnt})
+        <button type="button" class="theme-book-card" style="--book-color:${escapeHtml(b.color)}" data-open-book="${escapeHtml(b.id)}">
+          <div class="book-card-top">
+            <div class="book-card-title">${escapeHtml(b.name)}</div>
+            <span class="book-count-pill">${b.count} ${b.count === 1 ? "entry" : "entries"}</span>
+          </div>
+          <div class="book-snippet">${escapeHtml(b.latest_snippet || b.description || "Tap to view entries documented under this Life Theme.")}</div>
+          ${tagsHtml ? `<div class="chip-row">${tagsHtml}</div>` : ""}
+          <div class="book-card-foot">
+            <span>${b.pinned_count ? `★ ${b.pinned_count} pinned ; ` : ""}${escapeHtml(lastDate)}</span>
+            <span>Open →</span>
+          </div>
         </button>`;
     })
     .join("");
-  tabsEl.innerHTML = allBtn + themeBtns;
 
-  renderGroupedCapturesInto($("journal-stream-list"), data.captures || [], state.refStreamGrouping, {
-    showDate: true,
-    emptyMessage: "No documented entries match this Life Theme filter yet.",
-  });
+  $("stream-bookshelf-grid").innerHTML = allCard + bookCards;
+}
+
+async function openThemeReader(themeId, options = {}) {
+  state.refStreamTheme = themeId || "all";
+  state.editingCaptureId = null;
+  state.mobileDetailOpen = Boolean(options.focusCaptureId);
+  setStreamStage("reader");
+  await loadStreamPage(true, options.focusCaptureId || null);
+}
+
+async function loadStreamPage(reset = true, focusCaptureId = null) {
+  const offset = reset ? 0 : state.streamNextOffset;
+  const params = [`limit=25`, `offset=${offset}`];
+  if (state.refStreamTheme && state.refStreamTheme !== "all") {
+    params.push(`pillar=${encodeURIComponent(state.refStreamTheme)}`);
+  }
+  if (state.refStreamDomain && state.refStreamDomain !== "all") {
+    params.push(`domain=${encodeURIComponent(state.refStreamDomain)}`);
+  }
+  if (state.refStreamQuery.trim()) {
+    params.push(`q=${encodeURIComponent(state.refStreamQuery.trim())}`);
+  }
+  if (state.streamPinnedOnly) {
+    params.push("pinned_only=true");
+  }
+
+  try {
+    const data = await api(`/api/journal/stream?${params.join("&")}`);
+    if (reset) {
+      state.streamEntries = data.captures || [];
+    } else {
+      const seen = new Set(state.streamEntries.map((c) => c.id));
+      (data.captures || []).forEach((c) => {
+        if (!seen.has(c.id)) state.streamEntries.push(c);
+      });
+    }
+    state.streamTotal = data.total || 0;
+    state.streamHasMore = Boolean(data.has_more);
+    state.streamNextOffset = data.next_offset || state.streamEntries.length;
+
+    if (focusCaptureId && state.streamEntries.some((c) => c.id === focusCaptureId)) {
+      state.selectedCaptureId = focusCaptureId;
+    } else if (!state.streamEntries.some((c) => c.id === state.selectedCaptureId)) {
+      state.selectedCaptureId = state.streamEntries.length ? state.streamEntries[0].id : null;
+    }
+    renderStreamReader();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function renderStreamReader() {
+  const badge = $("reader-theme-badge");
+  if (state.refStreamTheme === "all") {
+    badge.textContent = state.streamPinnedOnly ? "★ All Pinned Entries" : "All Life Themes";
+    badge.style.setProperty("--card-pillar", "var(--primary)");
+  } else {
+    const pMeta = getPillarMeta(state.refStreamTheme);
+    badge.textContent = pMeta.name;
+    badge.style.setProperty("--card-pillar", pMeta.color || "#D95D39");
+  }
+
+  $("reader-count-label").textContent = `${state.streamEntries.length} of ${state.streamTotal} ${state.streamTotal === 1 ? "entry" : "entries"}`;
+
+  const masterList = $("stream-master-list");
+  if (!state.streamEntries.length) {
+    masterList.innerHTML = '<p class="muted-label">No entries match this filter yet.</p>';
+    $("stream-detail-content").innerHTML = `
+      <div class="card">
+        <p class="muted-label">Select a Life Theme with entries or document a new pause in Today.</p>
+      </div>`;
+    $("btn-stream-load-more").classList.add("hidden");
+    updateMobileReaderSplit();
+    return;
+  }
+
+  masterList.innerHTML = state.streamEntries
+    .map((cap) => {
+      const pid = getCapturePrimaryPillar(cap);
+      const pMeta = getPillarMeta(pid);
+      const dateShort = new Date(cap.entry_date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+      const firstLine = String(cap.raw_text || cap.transcript || "").split(/\r?\n/)[0].replace(/^[#>*\-\d.\s]+/, "").trim() || "Journal entry";
+      return `
+        <button type="button" class="master-row ${cap.id === state.selectedCaptureId ? "active" : ""}" style="--row-color:${escapeHtml(pMeta.color || "#D95D39")}" data-select-entry="${escapeHtml(cap.id)}">
+          <div class="master-row-head">
+            <span>${cap.is_pinned ? "★ " : ""}${escapeHtml(dateShort)}</span>
+            <span>${escapeHtml(cap.domain)}</span>
+          </div>
+          <div class="master-row-snippet">${escapeHtml(firstLine)}</div>
+        </button>`;
+    })
+    .join("");
+
+  $("btn-stream-load-more").classList.toggle("hidden", !state.streamHasMore);
+
+  const selected = state.streamEntries.find((c) => c.id === state.selectedCaptureId) || state.streamEntries[0];
+  if (selected) {
+    state.selectedCaptureId = selected.id;
+    $("stream-detail-content").innerHTML = renderSingleCaptureCard(selected, { showDate: true });
+    refreshAutoWrapFields($("stream-detail-pane"));
+  }
+  updateMobileReaderSplit();
+}
+
+async function togglePinCapture(captureId, anchorEl) {
+  try {
+    const res = await api(`/api/journal/captures/${captureId}/pin`, { method: "PATCH" });
+    softHaptic(12);
+    if (res.is_pinned) {
+      celebrateSpark(anchorEl);
+      toast("Pinned for quick reference.");
+    } else {
+      toast("Removed pin.");
+    }
+    await loadChapter();
+    if (state.activeView === "stream") {
+      if (state.streamStage === "reader") await loadStreamPage(true, captureId);
+      else await loadBookshelfSummary();
+    }
+  } catch (err) {
+    toast(err.message);
+  }
 }
 
 async function savePulse(customOutcomes = null) {
@@ -1667,6 +1846,12 @@ function bindEvents() {
     });
 
     containerEl.onclick = async (ev) => {
+      const pinBtn = ev.target.closest("[data-pin-capture]");
+      if (pinBtn) {
+        await togglePinCapture(pinBtn.dataset.pinCapture, pinBtn);
+        return;
+      }
+
       const jumpBtn = ev.target.closest("[data-jump-date]");
       if (jumpBtn) {
         state.activeDate = jumpBtn.dataset.jumpDate;
@@ -1688,7 +1873,10 @@ function bindEvents() {
               await api(`/api/journal/captures/${capId}`, { method: "DELETE" });
               toast("Entry removed.");
               await loadChapter();
-              if (state.activeView === "stream") await loadJournalStream();
+              if (state.activeView === "stream") {
+                if (state.streamStage === "reader") await loadStreamPage(true);
+                else await loadBookshelfSummary();
+              }
             } catch (err) {
               toast(err.message);
             }
@@ -1762,40 +1950,80 @@ function bindEvents() {
   );
 
   wireCaptureListInteractions(
-    $("journal-stream-list"),
-    () => renderJournalStream(state.refStreamData),
+    $("stream-detail-content"),
+    () => renderStreamReader(),
     async () => {
-      await loadJournalStream();
+      await loadStreamPage(true, state.selectedCaptureId);
       await loadChapter();
     }
   );
 
-  $("stream-theme-tabs").onclick = (ev) => {
-    const pill = ev.target.closest("[data-ref-theme]");
-    if (!pill) return;
-    state.refStreamTheme = pill.dataset.refTheme;
-    loadJournalStream();
+  $("stream-bookshelf-grid").onclick = (ev) => {
+    const card = ev.target.closest("[data-open-book]");
+    if (!card) return;
+    openThemeReader(card.dataset.openBook);
+  };
+
+  $("stream-pinned-strip").onclick = (ev) => {
+    const gem = ev.target.closest("[data-open-gem]");
+    if (!gem) return;
+    openThemeReader(gem.dataset.gemPillar || "all", { focusCaptureId: gem.dataset.openGem });
+  };
+
+  $("btn-back-bookshelf").onclick = () => {
+    state.mobileDetailOpen = false;
+    state.editingCaptureId = null;
+    loadBookshelfSummary();
+  };
+
+  $("btn-mobile-back-list").onclick = () => {
+    state.mobileDetailOpen = false;
+    updateMobileReaderSplit();
+  };
+
+  $("stream-master-list").onclick = (ev) => {
+    const row = ev.target.closest("[data-select-entry]");
+    if (!row) return;
+    state.selectedCaptureId = row.dataset.selectEntry;
+    state.editingCaptureId = null;
+    state.mobileDetailOpen = true;
+    renderStreamReader();
+  };
+
+  $("btn-stream-load-more").onclick = () => loadStreamPage(false, state.selectedCaptureId);
+
+  $("btn-stream-pinned-only").onclick = () => {
+    state.streamPinnedOnly = !state.streamPinnedOnly;
+    $("btn-stream-pinned-only").classList.toggle("btn-pin-active", state.streamPinnedOnly);
+    if (state.streamPinnedOnly) {
+      openThemeReader(state.streamStage === "reader" ? state.refStreamTheme : "all");
+    } else if (state.streamStage === "reader") {
+      loadStreamPage(true);
+    } else {
+      loadBookshelfSummary();
+    }
   };
 
   $("stream-domain-filter").onchange = (ev) => {
     state.refStreamDomain = ev.target.value;
-    loadJournalStream();
+    if (state.streamStage === "reader") loadStreamPage(true);
+    else loadBookshelfSummary();
   };
 
   let streamSearchTimer = null;
   $("stream-search-input").oninput = (ev) => {
     state.refStreamQuery = ev.target.value;
     if (streamSearchTimer) clearTimeout(streamSearchTimer);
-    streamSearchTimer = setTimeout(loadJournalStream, 220);
+    streamSearchTimer = setTimeout(() => {
+      if (state.refStreamQuery.trim()) {
+        openThemeReader(state.streamStage === "reader" ? state.refStreamTheme : "all");
+      } else if (state.streamStage === "reader") {
+        loadStreamPage(true);
+      } else {
+        loadBookshelfSummary();
+      }
+    }, 220);
   };
-
-  document.querySelectorAll("#ref-stream-group-toggle .seg-btn").forEach((btn) => {
-    btn.onclick = () => {
-      state.refStreamGrouping = btn.dataset.rgroup;
-      document.querySelectorAll("#ref-stream-group-toggle .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      renderJournalStream(state.refStreamData);
-    };
-  });
 
   const refreshActiveAnalyticsView = () => {
     if (state.activeView === "business") loadBusinessCockpit();

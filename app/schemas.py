@@ -85,6 +85,11 @@ class CaptureUpdateRequest(BaseModel):
     domain: Optional[Literal["personal", "business", "both"]] = None
     visibility: Optional[Literal["private", "business_workspace", "shareable"]] = None
     pillar_hint: Optional[str] = Field(default=None, max_length=40)
+    is_pinned: Optional[bool] = None
+
+
+class CapturePinRequest(BaseModel):
+    is_pinned: Optional[bool] = None
 
 
 class CaptureSuggestRequest(BaseModel):
@@ -144,6 +149,7 @@ class CaptureOut(BaseModel):
     domain: str
     visibility: str
     sentiment_score: Optional[float] = None
+    is_pinned: bool = False
     signals: list[SignalOut] = []
 
 

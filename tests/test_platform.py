@@ -453,3 +453,32 @@ def test_draft_suggestions_and_journal_stream_reference(isolated_env: Path, monk
             for c in stream_biz.json()["captures"]
         )
 
+        # 3. Verify Bookshelf summary, pinning, pinned_only filter, and cursor pagination
+        summary = client.get("/api/journal/stream/summary")
+        assert summary.status_code == 200
+        sum_data = summary.json()
+        assert sum_data["all_count"] >= 7
+        assert len(sum_data["books"]) >= 7
+
+        target_id = st_data["captures"][-1]["id"]
+        pinned = client.patch(f"/api/journal/captures/{target_id}/pin", headers=headers)
+        assert pinned.status_code == 200
+        assert pinned.json()["is_pinned"] is True
+
+        pinned_stream = client.get("/api/journal/stream?pinned_only=true")
+        assert pinned_stream.status_code == 200
+        assert pinned_stream.json()["total"] == 1
+        assert pinned_stream.json()["captures"][0]["id"] == target_id
+
+        summary_after = client.get("/api/journal/stream/summary").json()
+        assert summary_after["pinned_count"] == 1
+        assert summary_after["pinned_preview"][0]["id"] == target_id
+
+        page1 = client.get("/api/journal/stream?limit=2&offset=0").json()
+        assert len(page1["captures"]) == 2
+        assert page1["has_more"] is True
+        assert page1["captures"][0]["id"] == target_id
+        page2 = client.get(f"/api/journal/stream?limit=2&offset={page1['next_offset']}").json()
+        assert len(page2["captures"]) == 2
+        assert page2["captures"][0]["id"] != page1["captures"][0]["id"]
+

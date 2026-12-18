@@ -4,6 +4,13 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.9.0] - 2026-12-18
+
+### Added
+- **Life Theme Bookshelf and Master-Detail Reader (Option 1):** Redesigned Journal Stream into a two-stage Apple Journal experience featuring a colorful Bento Bookshelf (`GET /api/journal/stream/summary`), Pinned Reference Gems quick-jump strip, 2-pane Master-Detail Reader on desktop, and smooth mobile push navigation.
+- **Entry Pinning (`is_pinned`):** Added `is_pinned` column with automatic non-destructive schema migration (`app/database.py`) and `PATCH /api/journal/captures/{id}/pin` so key reference entries stay surfaced at the top of any Life Theme.
+- **Scalable Stream Pagination:** Upgraded `GET /api/journal/stream` with `limit`, `offset`, `has_more`, `next_offset`, and `pinned_only` filters with Load More support for thousands of entries.
+
 ## [0.8.0] - 2026-12-18
 
 ### Added

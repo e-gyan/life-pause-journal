@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
@@ -19,6 +20,7 @@ from app.routers.deps import get_current_user
 from app.schemas import (
     CaptureCreateRequest,
     CaptureOut,
+    CapturePinRequest,
     CaptureSuggestRequest,
     CaptureUpdateRequest,
     ChapterCheckinRequest,
@@ -29,6 +31,7 @@ from app.schemas import (
     SignalStatusUpdateRequest,
 )
 from app.security import get_vault
+from app.services.defaults import load_default_pillars
 from app.services.extractor import extract_intelligence, suggest_for_draft
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
@@ -70,6 +73,7 @@ def _serialize_capture(c: Capture, signals_override: Optional[list[LifeSignal]] 
         domain=c.domain,
         visibility=c.visibility,
         sentiment_score=c.sentiment_score,
+        is_pinned=bool(getattr(c, "is_pinned", False)),
         signals=[_serialize_signal(s) for s in sigs],
     )
 
@@ -161,31 +165,155 @@ async def suggest_capture_metadata(
     )
 
 
-@router.get("/stream")
-async def list_journal_stream(
-    pillar: Optional[str] = Query(default=None),
+@router.get("/stream/summary")
+async def journal_stream_summary(
     domain: Optional[str] = Query(default=None),
-    q: Optional[str] = Query(default=None, max_length=120),
-    limit: int = Query(default=2000, ge=1, le=5000),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Return all documented entries across every date, grouped and filterable by Life Theme."""
+    """Return fast Life Theme Bookshelf summary with counts, latest snippets, top tags, and pinned gems."""
+    vault = get_vault()
     stmt = (
         select(Capture)
         .options(selectinload(Capture.signals))
         .where(Capture.user_id == user.id)
         .order_by(Capture.entry_date.desc(), Capture.captured_at.desc())
-        .limit(limit)
     )
     if domain in {"personal", "business", "both"}:
         stmt = stmt.where(Capture.domain == domain)
 
     rows = (await db.execute(stmt)).scalars().all()
+    pillars_meta = list(user.pillars_config or load_default_pillars())
+    pillar_lookup = {p["id"]: p for p in pillars_meta}
+
+    skip_tags = {
+        "work_business", "finances", "mind", "body", "relationships", "growth",
+        "story", "lesson", "win", "blocker", "idea", "market_signal", "habit",
+    }
+
+    buckets: dict[str, dict] = {}
+    for p in pillars_meta:
+        buckets[p["id"]] = {
+            "id": p["id"],
+            "name": p["name"],
+            "short": p.get("short", p["name"]),
+            "color": p.get("color", "#D95D39"),
+            "description": p.get("description", ""),
+            "count": 0,
+            "pinned_count": 0,
+            "last_entry_date": None,
+            "latest_snippet": "",
+            "tag_counter": Counter(),
+        }
+
+    pinned_preview: list[dict] = []
+    pinned_total = 0
+
+    for cap in rows:
+        primary_pid = (
+            cap.signals[0].pillar
+            if cap.signals
+            else ("work_business" if cap.domain == "business" else "mind")
+        )
+        if primary_pid not in buckets:
+            meta = pillar_lookup.get(primary_pid, {"name": primary_pid.replace("_", " ").title(), "color": "#D95D39"})
+            buckets[primary_pid] = {
+                "id": primary_pid,
+                "name": meta["name"],
+                "short": meta.get("short", meta["name"]),
+                "color": meta.get("color", "#D95D39"),
+                "description": "",
+                "count": 0,
+                "pinned_count": 0,
+                "last_entry_date": None,
+                "latest_snippet": "",
+                "tag_counter": Counter(),
+            }
+
+        b = buckets[primary_pid]
+        b["count"] += 1
+        raw_preview = (vault.decrypt(cap.raw_text_encrypted) or vault.decrypt(cap.transcript_encrypted) or "").strip()
+        clean_line = " ".join(raw_preview.splitlines()).strip()
+
+        if b["last_entry_date"] is None:
+            b["last_entry_date"] = cap.entry_date.isoformat()
+            b["latest_snippet"] = clean_line[:130]
+
+        for sig in cap.signals or []:
+            for t in sig.tags or []:
+                t_low = str(t).strip().lower()
+                if t_low and t_low not in skip_tags:
+                    b["tag_counter"][t_low] += 1
+
+        if bool(getattr(cap, "is_pinned", False)):
+            pinned_total += 1
+            b["pinned_count"] += 1
+            if len(pinned_preview) < 8:
+                pinned_preview.append(
+                    {
+                        "id": cap.id,
+                        "entry_date": cap.entry_date.isoformat(),
+                        "pillar": primary_pid,
+                        "pillar_name": b["name"],
+                        "pillar_color": b["color"],
+                        "domain": cap.domain,
+                        "snippet": clean_line[:90],
+                    }
+                )
+
+    books = []
+    for b in buckets.values():
+        books.append(
+            {
+                "id": b["id"],
+                "name": b["name"],
+                "short": b["short"],
+                "color": b["color"],
+                "description": b["description"],
+                "count": b["count"],
+                "pinned_count": b["pinned_count"],
+                "last_entry_date": b["last_entry_date"],
+                "latest_snippet": b["latest_snippet"],
+                "top_tags": [tag for tag, _cnt in b["tag_counter"].most_common(3)],
+            }
+        )
+
+    return {
+        "all_count": len(rows),
+        "pinned_count": pinned_total,
+        "pinned_preview": pinned_preview,
+        "books": books,
+    }
+
+
+@router.get("/stream")
+async def list_journal_stream(
+    pillar: Optional[str] = Query(default=None),
+    domain: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None, max_length=120),
+    pinned_only: bool = Query(default=False),
+    limit: int = Query(default=25, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return paginated documented entries across all dates, pinned first and filterable by Life Theme."""
+    stmt = (
+        select(Capture)
+        .options(selectinload(Capture.signals))
+        .where(Capture.user_id == user.id)
+        .order_by(Capture.is_pinned.desc(), Capture.entry_date.desc(), Capture.captured_at.desc())
+    )
+    if domain in {"personal", "business", "both"}:
+        stmt = stmt.where(Capture.domain == domain)
+    if pinned_only:
+        stmt = stmt.where(Capture.is_pinned.is_(True))
+
+    rows = (await db.execute(stmt)).scalars().all()
     serialized_all = [_serialize_capture(c) for c in rows]
 
     theme_counts: dict[str, int] = {}
-    filtered: list[dict] = []
+    matched: list[dict] = []
     q_low = (q or "").strip().lower()
 
     for cap_out in serialized_all:
@@ -202,13 +330,20 @@ async def list_journal_stream(
             haystack = f"{cap_out.raw_text or ''} {cap_out.transcript or ''}".lower()
             if q_low not in haystack:
                 continue
-        filtered.append(cap_out.model_dump(mode="json"))
+        matched.append(cap_out.model_dump(mode="json"))
+
+    page = matched[offset : offset + limit]
+    has_more = (offset + len(page)) < len(matched)
 
     return {
-        "total": len(filtered),
+        "total": len(matched),
         "all_count": len(serialized_all),
+        "limit": limit,
+        "offset": offset,
+        "has_more": has_more,
+        "next_offset": offset + len(page) if has_more else None,
         "theme_counts": theme_counts,
-        "captures": filtered,
+        "captures": page,
     }
 
 
@@ -428,6 +563,8 @@ async def update_capture(
         capture.domain = payload.domain
     if payload.visibility is not None:
         capture.visibility = payload.visibility
+    if payload.is_pinned is not None:
+        capture.is_pinned = payload.is_pinned
 
     extracted = await extract_intelligence(
         cleaned_text,
@@ -480,6 +617,28 @@ async def update_capture(
 
     await db.commit()
     return _serialize_capture(capture, signals_override=refreshed_signals)
+
+
+@router.patch("/captures/{capture_id}/pin")
+async def toggle_capture_pin(
+    capture_id: str,
+    payload: Optional[CapturePinRequest] = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Pin or unpin a journal entry for fast reference at the top of its Life Theme."""
+    res = await db.execute(
+        select(Capture).where(Capture.id == capture_id, Capture.user_id == user.id)
+    )
+    capture = res.scalar_one_or_none()
+    if capture is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found.")
+    if payload is not None and payload.is_pinned is not None:
+        capture.is_pinned = payload.is_pinned
+    else:
+        capture.is_pinned = not bool(getattr(capture, "is_pinned", False))
+    await db.commit()
+    return {"id": capture.id, "is_pinned": capture.is_pinned}
 
 
 @router.delete("/captures/{capture_id}")
