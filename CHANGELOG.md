@@ -4,6 +4,12 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.10.0] - 2026-12-18
+
+### Added
+- **Unified Bento Hub + Focused Workspace Navigation:** Extended the Apple-style Bento Bookshelf and focused detail navigation pattern across **Personal Analytics**, **Business Cockpit**, and **Design Studio**, each featuring live preview cards, `← Overview` back navigation, and quick section switcher pills.
+- **New Typography System and Font Picker:** Upgraded default fonts to **Modern Atelier** (`Bricolage Grotesque` display and `DM Sans` body) and added 5 selectable typography pairings (*Modern Atelier*, *Editorial Classic*, *Warm Storyteller*, *Executive Geometric*, and *Apple System Native*) inside Design Studio.
+
 ## [0.9.0] - 2026-12-18
 
 ### Added

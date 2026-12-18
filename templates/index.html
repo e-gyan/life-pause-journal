@@ -13,9 +13,13 @@
   <link rel="apple-touch-icon" href="/static/assets/art/icon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.9.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.10.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -362,35 +366,59 @@
 
         <div id="analytics-kpis" class="kpi-strip"></div>
 
-        <div class="analytics-grid">
-          <article class="card">
+        <!-- Stage A: Analytics Bento Hub -->
+        <div id="analytics-hub-stage" class="bookshelf-grid"></div>
+
+        <!-- Stage B: Focused Analytics Workspace -->
+        <div id="analytics-detail-stage" class="stack-md hidden">
+          <div class="reader-topbar">
+            <button type="button" class="btn btn-soft btn-sm" data-hub-back="analytics">← Analytics Hub</button>
+            <div class="segmented hub-switcher" id="analytics-sub-tabs">
+              <button type="button" class="seg-btn" data-analytics-panel="balance">Balance</button>
+              <button type="button" class="seg-btn" data-analytics-panel="rhythm">Rhythm</button>
+              <button type="button" class="seg-btn" data-analytics-panel="entities">People and Energy</button>
+              <button type="button" class="seg-btn" data-analytics-panel="search">Ask My Year</button>
+            </div>
+          </div>
+
+          <article class="card hub-panel hidden" data-analytics-view="balance">
             <div class="card-header">
-              <h3>Life Themes Balance</h3>
+              <div>
+                <h3>Life Themes Balance</h3>
+                <p class="muted-label">Visual share of reflections and drift alerts across your active Life Themes.</p>
+              </div>
             </div>
             <div id="radar-chart" class="radar-wrap"></div>
             <div id="drift-alerts" class="stack-sm"></div>
           </article>
 
-          <article class="card">
+          <article class="card hub-panel hidden" data-analytics-view="rhythm">
             <div class="card-header">
-              <h3>Rhythm Trends</h3>
+              <div>
+                <h3>Rhythm Trends and Drivers</h3>
+                <p class="muted-label">Daily energy and focus rhythm paired with personal peak-day correlations.</p>
+              </div>
             </div>
             <div id="trends-chart" class="trends-wrap"></div>
             <div id="correlations-list" class="stack-sm"></div>
           </article>
-        </div>
 
-        <div class="analytics-grid">
-          <article class="card">
+          <article class="card hub-panel hidden" data-analytics-view="entities">
             <div class="card-header">
-              <h3>People, Habits, and Energy Matrix</h3>
+              <div>
+                <h3>People, Habits, and Energy Matrix</h3>
+                <p class="muted-label">Frequency, sentiment, and energy impact of everyone and everything in your window.</p>
+              </div>
             </div>
             <div id="entity-matrix" class="entity-grid"></div>
           </article>
 
-          <article class="card">
+          <article class="card hub-panel hidden" data-analytics-view="search">
             <div class="card-header">
-              <h3>Ask My Year</h3>
+              <div>
+                <h3>Ask My Year</h3>
+                <p class="muted-label">Instant search across decrypted entries, decisions, #tags, and @mentions.</p>
+              </div>
             </div>
             <div class="inline-add">
               <input type="search" id="year-search-input" placeholder="Search wins, blockers, people, or decisions">
@@ -425,55 +453,69 @@
           </div>
         </div>
 
-        <!-- Editorial Executive Briefing Hero -->
-        <article class="card biz-hero-card">
-          <div class="biz-hero-top">
-            <div class="biz-hero-copy">
-              <div class="biz-kicker-row">
-                <span id="biz-momentum-pill" class="biz-status-pill">Executive Briefing</span>
-                <span class="muted-label">Auto-synthesized from your documented business entries</span>
+        <!-- Stage A: Business Executive Hub -->
+        <div id="business-hub-stage" class="stack-lg">
+          <article class="card biz-hero-card">
+            <div class="biz-hero-top">
+              <div class="biz-hero-copy">
+                <div class="biz-kicker-row">
+                  <span id="biz-momentum-pill" class="biz-status-pill">Executive Briefing</span>
+                  <span class="muted-label">Auto-synthesized from your documented business entries</span>
+                </div>
+                <h2 id="biz-briefing-headline" class="biz-headline">Loading your business story...</h2>
+                <p id="biz-briefing-story" class="biz-story"></p>
+
+                <div class="biz-meta-strips">
+                  <div id="biz-focus-themes" class="chip-row"></div>
+                  <div id="biz-key-people" class="chip-row"></div>
+                </div>
               </div>
-              <h2 id="biz-briefing-headline" class="biz-headline">Loading your business story...</h2>
-              <p id="biz-briefing-story" class="biz-story"></p>
 
-              <div class="biz-meta-strips">
-                <div id="biz-focus-themes" class="chip-row"></div>
-                <div id="biz-key-people" class="chip-row"></div>
+              <div id="biz-momentum-ring" class="biz-momentum-box"></div>
+            </div>
+
+            <div id="biz-next-focus" class="biz-next-focus hidden"></div>
+
+            <div class="biz-digest-footer">
+              <button type="button" id="btn-toggle-raw-digest" class="btn btn-ghost btn-sm">View Plain Digest</button>
+            </div>
+            <pre id="executive-digest" class="digest-pre hidden"></pre>
+          </article>
+
+          <div id="business-kpis" class="kpi-strip"></div>
+
+          <div id="business-bento-grid" class="bookshelf-grid"></div>
+        </div>
+
+        <!-- Stage B: Focused Business Workspace -->
+        <div id="business-detail-stage" class="stack-md hidden">
+          <div class="reader-topbar">
+            <button type="button" class="btn btn-soft btn-sm" data-hub-back="business">← Business Overview</button>
+            <div class="segmented hub-switcher" id="business-sub-tabs">
+              <button type="button" class="seg-btn" data-business-panel="chronicle">Chronicle</button>
+              <button type="button" class="seg-btn" data-business-panel="opportunities">Opportunities</button>
+              <button type="button" class="seg-btn" data-business-panel="execution">Wins and Friction</button>
+              <button type="button" class="seg-btn" data-business-panel="decisions">Decisions</button>
+            </div>
+          </div>
+
+          <article class="card hub-panel hidden" data-business-view="chronicle">
+            <div class="card-header">
+              <div>
+                <h3>What Has Been Happening</h3>
+                <p class="muted-label">Chronological record of your documented business progress, ideas, and shifts.</p>
+              </div>
+              <div class="segmented" id="biz-timeline-filter">
+                <button type="button" class="seg-btn active" data-bfilter="all">All</button>
+                <button type="button" class="seg-btn" data-bfilter="win">Wins</button>
+                <button type="button" class="seg-btn" data-bfilter="opportunity">Opportunities</button>
+                <button type="button" class="seg-btn" data-bfilter="blocker">Blockers</button>
               </div>
             </div>
+            <div id="biz-timeline-list" class="biz-timeline"></div>
+          </article>
 
-            <div id="biz-momentum-ring" class="biz-momentum-box"></div>
-          </div>
-
-          <div id="biz-next-focus" class="biz-next-focus hidden"></div>
-
-          <div class="biz-digest-footer">
-            <button type="button" id="btn-toggle-raw-digest" class="btn btn-ghost btn-sm">View Plain Digest</button>
-          </div>
-          <pre id="executive-digest" class="digest-pre hidden"></pre>
-        </article>
-
-        <div id="business-kpis" class="kpi-strip"></div>
-
-        <!-- What Has Been Happening: Chronological Editorial Business Chronicle -->
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h3>What Has Been Happening</h3>
-              <p class="muted-label">Chronological record of your documented business progress, ideas, and shifts.</p>
-            </div>
-            <div class="segmented" id="biz-timeline-filter">
-              <button type="button" class="seg-btn active" data-bfilter="all">All</button>
-              <button type="button" class="seg-btn" data-bfilter="win">Wins</button>
-              <button type="button" class="seg-btn" data-bfilter="opportunity">Opportunities</button>
-              <button type="button" class="seg-btn" data-bfilter="blocker">Blockers</button>
-            </div>
-          </div>
-          <div id="biz-timeline-list" class="biz-timeline"></div>
-        </article>
-
-        <div class="analytics-grid">
-          <article class="card">
+          <article class="card hub-panel hidden" data-business-view="opportunities">
             <div class="card-header">
               <div>
                 <h3>Opportunity Radar</h3>
@@ -483,7 +525,7 @@
             <div id="biz-ideas-list" class="stack-sm"></div>
           </article>
 
-          <article class="card">
+          <article class="card hub-panel hidden" data-business-view="execution">
             <div class="card-header">
               <div>
                 <h3>Wins and Friction Watch</h3>
@@ -492,24 +534,24 @@
             </div>
             <div id="biz-wins-blockers" class="stack-sm"></div>
           </article>
-        </div>
 
-        <article class="card">
-          <div class="card-header">
-            <div>
-              <h3>Decision Ledger</h3>
-              <p class="muted-label">Track confidence against real outcomes to sharpen strategic judgment.</p>
+          <article class="card hub-panel hidden" data-business-view="decisions">
+            <div class="card-header">
+              <div>
+                <h3>Decision Ledger</h3>
+                <p class="muted-label">Track confidence against real outcomes to sharpen strategic judgment.</p>
+              </div>
             </div>
-          </div>
-          <form id="decision-form" class="decision-inline-form">
-            <textarea id="dec-title" rows="1" class="auto-wrap-field" required maxlength="240" placeholder="Decision title"></textarea>
-            <textarea id="dec-expected" rows="1" class="auto-wrap-field" maxlength="1000" placeholder="Expected outcome"></textarea>
-            <input type="number" id="dec-confidence" min="1" max="10" value="7" title="Confidence 1 to 10">
-            <input type="number" id="dec-days" min="1" max="365" value="30" title="Review in days">
-            <button type="submit" class="btn btn-secondary btn-sm">Log Decision</button>
-          </form>
-          <div id="decisions-list" class="stack-sm"></div>
-        </article>
+            <form id="decision-form" class="decision-inline-form">
+              <textarea id="dec-title" rows="1" class="auto-wrap-field" required maxlength="240" placeholder="Decision title"></textarea>
+              <textarea id="dec-expected" rows="1" class="auto-wrap-field" maxlength="1000" placeholder="Expected outcome"></textarea>
+              <input type="number" id="dec-confidence" min="1" max="10" value="7" title="Confidence 1 to 10">
+              <input type="number" id="dec-days" min="1" max="365" value="30" title="Review in days">
+              <button type="submit" class="btn btn-secondary btn-sm">Log Decision</button>
+            </form>
+            <div id="decisions-list" class="stack-sm"></div>
+          </article>
+        </div>
       </section>
 
       <!-- VIEW 4: ZERO-CODE DESIGN STUDIO AND PRIVACY VAULT -->
@@ -517,7 +559,7 @@
         <div class="section-row">
           <div>
             <h3>Design Studio</h3>
-            <p class="muted-label">Personalize colors, patterns, artwork, and life themes without touching code.</p>
+            <p class="muted-label">Personalize colors, typography, patterns, artwork, and life themes without touching code.</p>
           </div>
           <div class="btn-group">
             <button type="button" id="btn-export-theme" class="btn btn-soft btn-sm">Export Style</button>
@@ -525,10 +567,27 @@
           </div>
         </div>
 
-        <div class="analytics-grid">
-          <article class="card stack-md">
+        <!-- Stage A: Design Studio Bento Hub -->
+        <div id="studio-hub-stage" class="bookshelf-grid"></div>
+
+        <!-- Stage B: Focused Studio Workbench -->
+        <div id="studio-detail-stage" class="stack-md hidden">
+          <div class="reader-topbar">
+            <button type="button" class="btn btn-soft btn-sm" data-hub-back="studio">← Studio Hub</button>
+            <div class="segmented hub-switcher" id="studio-sub-tabs">
+              <button type="button" class="seg-btn" data-studio-panel="colors">Colors and Fonts</button>
+              <button type="button" class="seg-btn" data-studio-panel="surfaces">Textures and Art</button>
+              <button type="button" class="seg-btn" data-studio-panel="themes">Life Themes</button>
+              <button type="button" class="seg-btn" data-studio-panel="privacy">Privacy Vault</button>
+            </div>
+          </div>
+
+          <article class="card stack-md hub-panel hidden" data-studio-view="colors">
             <h3>Color Palettes</h3>
             <div id="theme-presets-grid" class="preset-grid"></div>
+
+            <h4>Typography Pairings</h4>
+            <div id="font-presets-grid" class="font-grid"></div>
 
             <h4>Custom Colors</h4>
             <div class="color-picker-row">
@@ -538,7 +597,7 @@
               <label class="color-chip"><span>Canvas</span><input type="color" id="c-canvas"></label>
             </div>
 
-            <h4>Identity</h4>
+            <h4>Journal Identity</h4>
             <div class="metric-grid">
               <label class="field">
                 <span>Journal Title</span>
@@ -551,7 +610,7 @@
             </div>
           </article>
 
-          <article class="card stack-md">
+          <article class="card stack-md hub-panel hidden" data-studio-view="surfaces">
             <h3>Textures and Patterns</h3>
             <div id="pattern-grid" class="pattern-grid"></div>
 
@@ -563,38 +622,38 @@
               <input type="file" id="studio-banner-upload" accept="image/png,image/jpeg,image/webp" hidden>
             </label>
           </article>
-        </div>
 
-        <article class="card stack-md">
-          <div class="card-header">
-            <div>
-              <h3>Life Themes</h3>
-              <p class="muted-label">Add, rename, recolor, or remove as many life themes as you choose.</p>
+          <article class="card stack-md hub-panel hidden" data-studio-view="themes">
+            <div class="card-header">
+              <div>
+                <h3>Life Themes</h3>
+                <p class="muted-label">Add, rename, recolor, or remove as many life themes as you choose.</p>
+              </div>
+              <div class="btn-group">
+                <span id="pillar-count-badge" class="art-chip">No limit</span>
+                <button type="button" id="btn-reset-pillars" class="btn btn-soft btn-sm">Reset Defaults</button>
+              </div>
             </div>
+            <div id="pillar-editor-grid" class="pillar-editor-grid"></div>
+            <div class="pillar-add-row">
+              <input type="color" id="new-pillar-color" value="#7C5CFF" aria-label="New life theme color">
+              <textarea id="new-pillar-name" rows="1" class="auto-wrap-field" maxlength="40" placeholder="New life theme name (e.g. Faith, Creativity, Leadership)"></textarea>
+              <button type="button" id="btn-add-pillar" class="btn btn-secondary btn-sm">Add Life Theme</button>
+            </div>
+          </article>
+
+          <article class="card privacy-card hub-panel hidden" data-studio-view="privacy">
+            <div class="card-header">
+              <h3>Privacy and Compliance Vault</h3>
+              <span class="art-chip">AES / Fernet Encrypted PII</span>
+            </div>
+            <p class="muted-label">Export your complete decrypted journal in portable JSON (GDPR Article 20) or erase your account permanently (GDPR Article 17).</p>
             <div class="btn-group">
-              <span id="pillar-count-badge" class="art-chip">No limit</span>
-              <button type="button" id="btn-reset-pillars" class="btn btn-soft btn-sm">Reset Defaults</button>
+              <button type="button" id="btn-gdpr-export" class="btn btn-secondary btn-sm">Export All Data</button>
+              <button type="button" id="btn-gdpr-erase" class="btn btn-danger btn-sm">Erase Account</button>
             </div>
-          </div>
-          <div id="pillar-editor-grid" class="pillar-editor-grid"></div>
-          <div class="pillar-add-row">
-            <input type="color" id="new-pillar-color" value="#7C5CFF" aria-label="New life theme color">
-            <textarea id="new-pillar-name" rows="1" class="auto-wrap-field" maxlength="40" placeholder="New life theme name (e.g. Faith, Creativity, Leadership)"></textarea>
-            <button type="button" id="btn-add-pillar" class="btn btn-secondary btn-sm">Add Life Theme</button>
-          </div>
-        </article>
-
-        <article class="card privacy-card">
-          <div class="card-header">
-            <h3>Privacy and Compliance Vault</h3>
-            <span class="art-chip">AES / Fernet Encrypted PII</span>
-          </div>
-          <p class="muted-label">Export your complete decrypted journal in portable JSON (GDPR Article 20) or erase your account permanently (GDPR Article 17).</p>
-          <div class="btn-group">
-            <button type="button" id="btn-gdpr-export" class="btn btn-secondary btn-sm">Export All Data</button>
-            <button type="button" id="btn-gdpr-erase" class="btn btn-danger btn-sm">Erase Account</button>
-          </div>
-        </article>
+          </article>
+        </div>
       </section>
     </main>
 
@@ -663,6 +722,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=0.9.0" defer></script>
+  <script src="/static/js/app.js?v=0.10.0" defer></script>
 </body>
 </html>

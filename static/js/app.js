@@ -32,6 +32,10 @@ const state = {
   analyticsRangeMode: "preset",
   analyticsStartDate: null,
   analyticsEndDate: null,
+  analyticsData: null,
+  analyticsPanel: null,
+  businessPanel: null,
+  studioPanel: null,
   chapter: null,
   pendingMediaUrl: null,
   pendingModality: "text",
@@ -305,8 +309,15 @@ function applyStudioTheme(studioConfig) {
   Object.keys(map).forEach((key) => {
     if (colors[key]) root.style.setProperty(map[key], colors[key]);
   });
-  if (studioConfig.font_display) root.style.setProperty("--font-display", studioConfig.font_display);
-  if (studioConfig.font_body) root.style.setProperty("--font-body", studioConfig.font_body);
+  const defaultDisplay = "'Bricolage Grotesque', system-ui, -apple-system, sans-serif";
+  const defaultBody = "'DM Sans', system-ui, -apple-system, sans-serif";
+  if (studioConfig.font_id) {
+    if (studioConfig.font_display) root.style.setProperty("--font-display", studioConfig.font_display);
+    if (studioConfig.font_body) root.style.setProperty("--font-body", studioConfig.font_body);
+  } else {
+    root.style.setProperty("--font-display", defaultDisplay);
+    root.style.setProperty("--font-body", defaultBody);
+  }
 
   document.body.dataset.pattern = studioConfig.pattern || "linen-grain";
   document.body.dataset.mode = studioConfig.mode || "light";
@@ -1085,15 +1096,249 @@ function highlightActiveWindowButtons() {
   });
 }
 
+function setHubPanel(hub, panelKey) {
+  const hubStage = $(`${hub}-hub-stage`);
+  const detailStage = $(`${hub}-detail-stage`);
+  if (!hubStage || !detailStage) return;
+
+  if (hub === "analytics") state.analyticsPanel = panelKey;
+  if (hub === "business") state.businessPanel = panelKey;
+  if (hub === "studio") state.studioPanel = panelKey;
+
+  const isDetail = Boolean(panelKey);
+  hubStage.classList.toggle("hidden", isDetail);
+  detailStage.classList.toggle("hidden", !isDetail);
+
+  if (isDetail) {
+    document.querySelectorAll(`[data-${hub}-view]`).forEach((el) => {
+      el.classList.toggle("hidden", el.dataset[`${hub}View`] !== panelKey);
+    });
+    document.querySelectorAll(`[data-${hub}-panel]`).forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset[`${hub}Panel`] === panelKey);
+    });
+    refreshAutoWrapFields(detailStage);
+  }
+}
+
+function renderAnalyticsBentoHub(data) {
+  const grid = $("analytics-hub-stage");
+  if (!grid || !data) return;
+  const pillars = data.pillar_radar || [];
+  const topPillar = pillars.slice().sort((a, b) => (b.count || 0) - (a.count || 0))[0];
+  const topCorr = (data.correlations || [])[0];
+  const entities = data.entity_matrix || [];
+  const topEnt = entities[0];
+
+  const cards = [
+    {
+      panel: "balance",
+      color: (topPillar && topPillar.color) || "var(--primary)",
+      title: "Life Themes Balance",
+      badge: `${pillars.length} active`,
+      snippet: topPillar && topPillar.count > 0
+        ? `Leading theme: ${topPillar.name} (${topPillar.count} signals). ${(data.drift_alerts || []).length ? `${data.drift_alerts.length} drift alerts.` : "Balanced momentum."}`
+        : "Visualize distribution and drift alerts across all your Life Themes.",
+      foot: "Radar and Drift",
+    },
+    {
+      panel: "rhythm",
+      color: "var(--secondary)",
+      title: "Rhythm and Drivers",
+      badge: `${(data.trends || []).length} days`,
+      snippet: topCorr
+        ? `${topCorr.title}: ${topCorr.metric}. ${topCorr.detail}`
+        : "Daily energy, focus trends, and sleep-to-focus correlations.",
+      foot: "Charts and Lift",
+    },
+    {
+      panel: "entities",
+      color: "var(--accent)",
+      title: "People and Energy",
+      badge: `${entities.length} tracked`,
+      snippet: topEnt
+        ? `Most frequent: ${topEnt.name} (${topEnt.mention_count}x ; energy ${topEnt.avg_energy_impact >= 0 ? "+" : ""}${topEnt.avg_energy_impact}).`
+        : "Discover which people, habits, and topics energize or drain you.",
+      foot: "Energy Matrix",
+    },
+    {
+      panel: "search",
+      color: "#7C5CFF",
+      title: "Ask My Year",
+      badge: "Instant Search",
+      snippet: "Search every decrypted reflection, win, blocker, person, or strategic decision across your year.",
+      foot: "Search Archive",
+    },
+  ];
+
+  grid.innerHTML = cards
+    .map(
+      (c) => `
+      <button type="button" class="theme-book-card" style="--book-color:${escapeHtml(c.color)}" data-open-analytics="${escapeHtml(c.panel)}">
+        <div class="book-card-top">
+          <div class="book-card-title">${escapeHtml(c.title)}</div>
+          <span class="book-count-pill">${escapeHtml(c.badge)}</span>
+        </div>
+        <div class="book-snippet">${escapeHtml(c.snippet)}</div>
+        <div class="book-card-foot">
+          <span>${escapeHtml(c.foot)}</span>
+          <span>Open →</span>
+        </div>
+      </button>`
+    )
+    .join("");
+}
+
+function renderBusinessBentoHub(data) {
+  const grid = $("business-bento-grid");
+  if (!grid || !data) return;
+  const timeline = data.timeline || [];
+  const ideas = data.ideas_and_market || [];
+  const wins = data.wins || [];
+  const blockers = data.blockers || [];
+  const decisions = data.decisions || [];
+  const dueCount = (data.summary && data.summary.due_reviews) || 0;
+
+  const cards = [
+    {
+      panel: "chronicle",
+      color: "var(--secondary)",
+      title: "What Has Been Happening",
+      badge: `${timeline.length} entries`,
+      snippet: timeline[0]
+        ? String(timeline[0].raw_text || "").split(/\r?\n/)[0].slice(0, 120)
+        : "Chronological business story feed separated strictly from private notes.",
+      foot: "Editorial Chronicle",
+    },
+    {
+      panel: "opportunities",
+      color: "#1D6FA5",
+      title: "Opportunity Radar",
+      badge: `${ideas.length} signals`,
+      snippet: ideas[0]
+        ? `Top signal (${ideas[0].business_value_score}/5): ${ideas[0].title}`
+        : "Market signals and business ideas ranked by strategic value.",
+      foot: "Value Pipeline",
+    },
+    {
+      panel: "execution",
+      color: "#169873",
+      title: "Wins and Friction",
+      badge: `${wins.length} wins ; ${blockers.length} blockers`,
+      snippet: blockers[0]
+        ? `Watch friction: ${blockers[0].title}`
+        : wins[0]
+          ? `Recent win: ${wins[0].title}`
+          : "Delivered traction paired with active operational blockers.",
+      foot: "Execution Health",
+    },
+    {
+      panel: "decisions",
+      color: "var(--accent)",
+      title: "Decision Ledger",
+      badge: dueCount ? `${dueCount} due` : `${decisions.length} logged`,
+      snippet: decisions[0]
+        ? `Active call: ${decisions[0].title} (${decisions[0].confidence_score}/10 confidence).`
+        : "Log strategic calls and score real outcomes to calibrate judgment.",
+      foot: data.summary && data.summary.calibration_pct != null ? `Calibration ${data.summary.calibration_pct}%` : "Judgment Calibration",
+    },
+  ];
+
+  grid.innerHTML = cards
+    .map(
+      (c) => `
+      <button type="button" class="theme-book-card" style="--book-color:${escapeHtml(c.color)}" data-open-business="${escapeHtml(c.panel)}">
+        <div class="book-card-top">
+          <div class="book-card-title">${escapeHtml(c.title)}</div>
+          <span class="book-count-pill">${escapeHtml(c.badge)}</span>
+        </div>
+        <div class="book-snippet">${escapeHtml(c.snippet)}</div>
+        <div class="book-card-foot">
+          <span>${escapeHtml(c.foot)}</span>
+          <span>Open →</span>
+        </div>
+      </button>`
+    )
+    .join("");
+}
+
+function renderStudioBentoHub() {
+  const grid = $("studio-hub-stage");
+  if (!grid || !state.user || !state.catalog) return;
+  const studio = state.user.studio_config || {};
+  const colors = studio.colors || {};
+  const pillars = state.user.pillars_config || [];
+  const fonts = state.catalog.themes.fonts || [];
+  const activeFont = fonts.find((f) => f.id === (studio.font_id || "modern-atelier")) || fonts[0];
+  const patterns = state.catalog.themes.patterns || [];
+  const activePattern = patterns.find((p) => p.id === studio.pattern) || patterns[0];
+
+  const bannerStyle = studio.banner === "gradient"
+    ? "background:linear-gradient(125deg, var(--primary), var(--accent), var(--secondary));"
+    : studio.banner === "gradient-sunset"
+      ? "background:linear-gradient(130deg, #B84A27, #E8A838, #6F42C1);"
+      : `background-image:url('${escapeHtml(studio.banner || "/static/assets/art/sunlit_botanical.jpg")}');`;
+
+  const pillarDots = pillars.slice(0, 7)
+    .map((p) => `<span class="swatch-dot" style="background:${escapeHtml(p.color)}" title="${escapeHtml(p.name)}"></span>`)
+    .join("");
+
+  grid.innerHTML = `
+    <button type="button" class="theme-book-card" style="--book-color:var(--primary)" data-open-studio="colors">
+      <div class="book-card-top">
+        <div class="book-card-title">Colors and Fonts</div>
+        <span class="book-count-pill">10 palettes</span>
+      </div>
+      <div class="swatch-row">
+        <span class="swatch-dot" style="background:${escapeHtml(colors.primary || "#D95D39")}"></span>
+        <span class="swatch-dot" style="background:${escapeHtml(colors.secondary || "#2E7D6B")}"></span>
+        <span class="swatch-dot" style="background:${escapeHtml(colors.accent || "#E8A838")}"></span>
+        <span class="swatch-dot" style="background:${escapeHtml(colors.canvas || "#FBF7F0")}"></span>
+      </div>
+      <div class="book-snippet">Typography: ${escapeHtml(activeFont ? activeFont.name : "Modern Atelier")}. Customize palette, fonts, and journal title.</div>
+      <div class="book-card-foot"><span>5 font pairings</span><span>Open →</span></div>
+    </button>
+
+    <button type="button" class="theme-book-card" style="--book-color:var(--secondary)" data-open-studio="surfaces">
+      <div class="book-card-top">
+        <div class="book-card-title">Textures and Art</div>
+        <span class="book-count-pill">12 textures</span>
+      </div>
+      <div class="studio-mini-banner" style="${bannerStyle}"></div>
+      <div class="book-snippet">Surface: ${escapeHtml(activePattern ? activePattern.name : "Warm Linen Paper")}. Choose from 8 covers or upload custom artwork.</div>
+      <div class="book-card-foot"><span>Custom cover upload</span><span>Open →</span></div>
+    </button>
+
+    <button type="button" class="theme-book-card" style="--book-color:var(--accent)" data-open-studio="themes">
+      <div class="book-card-top">
+        <div class="book-card-title">Life Themes</div>
+        <span class="book-count-pill">${pillars.length} active</span>
+      </div>
+      <div class="swatch-row">${pillarDots}</div>
+      <div class="book-snippet">Add, rename, recolor, or remove unlimited custom Life Themes with confirmation alerts.</div>
+      <div class="book-card-foot"><span>No limit</span><span>Open →</span></div>
+    </button>
+
+    <button type="button" class="theme-book-card" style="--book-color:#7C5CFF" data-open-studio="privacy">
+      <div class="book-card-top">
+        <div class="book-card-title">Privacy and Vault</div>
+        <span class="book-count-pill">AES Encrypted</span>
+      </div>
+      <div class="book-snippet">Field-level PII encryption, portable GDPR Article 20 JSON export, and permanent account erasure.</div>
+      <div class="book-card-foot"><span>Compliance Controls</span><span>Open →</span></div>
+    </button>`;
+}
+
 async function loadPersonalAnalytics() {
   try {
     const data = await api(`/api/analytics/personal?${buildAnalyticsQuery()}`);
+    state.analyticsData = data;
     if (data.start_date && data.end_date) {
       syncFilterInputs(data.start_date, data.end_date);
     }
     highlightActiveWindowButtons();
     $("hero-streak-badge").textContent = `${data.kpis.current_streak}-day streak`;
     renderAnalyticsKpis(data.kpis);
+    renderAnalyticsBentoHub(data);
     renderRadarSvg(data.pillar_radar);
     renderDriftAlerts(data.drift_alerts);
     renderTrendsSvg(data.trends);
@@ -1382,7 +1627,7 @@ async function loadBusinessCockpit() {
       .join("");
 
     $("executive-digest").textContent = data.executive_digest;
-
+    renderBusinessBentoHub(data);
     renderBusinessTimeline();
 
     $("biz-ideas-list").innerHTML = data.ideas_and_market.length
@@ -1456,6 +1701,10 @@ function renderDesignStudio() {
   const themes = state.catalog.themes.themes || [];
   const patterns = state.catalog.themes.patterns || [];
   const banners = state.catalog.themes.banners || [];
+  const fonts = state.catalog.themes.fonts || [];
+  const activeFontId = studio.font_id || "modern-atelier";
+
+  renderStudioBentoHub();
 
   $("theme-presets-grid").innerHTML = themes
     .map(
@@ -1472,6 +1721,19 @@ function renderDesignStudio() {
       </button>`
     )
     .join("");
+
+  if ($("font-presets-grid")) {
+    $("font-presets-grid").innerHTML = fonts
+      .map(
+        (f) => `
+        <button type="button" class="font-card ${activeFontId === f.id ? "active" : ""}" data-font-id="${escapeHtml(f.id)}">
+          <span class="font-preview-sample" style="font-family:${escapeHtml(f.font_display)}">Aa ; Pause 2027</span>
+          <strong>${escapeHtml(f.name)}</strong>
+          <span class="muted-label" style="font-family:${escapeHtml(f.font_body)}">${escapeHtml(f.description)}</span>
+        </button>`
+      )
+      .join("");
+  }
 
   $("c-primary").value = studio.colors.primary || "#D95D39";
   $("c-secondary").value = studio.colors.secondary || "#2E7D6B";
@@ -2193,6 +2455,53 @@ function bindEvents() {
     $("decision-modal").classList.remove("hidden");
   };
 
+  /* Bento Hub Navigation for Analytics, Business, and Design Studio */
+  $("analytics-hub-stage").onclick = (ev) => {
+    const card = ev.target.closest("[data-open-analytics]");
+    if (card) setHubPanel("analytics", card.dataset.openAnalytics);
+  };
+  $("analytics-sub-tabs").onclick = (ev) => {
+    const btn = ev.target.closest("[data-analytics-panel]");
+    if (btn) setHubPanel("analytics", btn.dataset.analyticsPanel);
+  };
+
+  $("business-bento-grid").onclick = (ev) => {
+    const card = ev.target.closest("[data-open-business]");
+    if (card) setHubPanel("business", card.dataset.openBusiness);
+  };
+  $("business-sub-tabs").onclick = (ev) => {
+    const btn = ev.target.closest("[data-business-panel]");
+    if (btn) setHubPanel("business", btn.dataset.businessPanel);
+  };
+
+  $("studio-hub-stage").onclick = (ev) => {
+    const card = ev.target.closest("[data-open-studio]");
+    if (card) setHubPanel("studio", card.dataset.openStudio);
+  };
+  $("studio-sub-tabs").onclick = (ev) => {
+    const btn = ev.target.closest("[data-studio-panel]");
+    if (btn) setHubPanel("studio", btn.dataset.studioPanel);
+  };
+
+  document.querySelectorAll("[data-hub-back]").forEach((btn) => {
+    btn.onclick = () => setHubPanel(btn.dataset.hubBack, null);
+  });
+
+  if ($("font-presets-grid")) {
+    $("font-presets-grid").onclick = (ev) => {
+      const card = ev.target.closest("[data-font-id]");
+      if (!card || !state.catalog) return;
+      const chosen = (state.catalog.themes.fonts || []).find((f) => f.id === card.dataset.fontId);
+      if (!chosen) return;
+      state.user.studio_config.font_id = chosen.id;
+      state.user.studio_config.font_display = chosen.font_display;
+      state.user.studio_config.font_body = chosen.font_body;
+      applyStudioTheme(state.user.studio_config);
+      renderDesignStudio();
+      toast(`Typography preview: ${chosen.name}.`);
+    };
+  }
+
   /* Design Studio Live Interactions */
   $("theme-presets-grid").onclick = (ev) => {
     const card = ev.target.closest("[data-preset-id]");
@@ -2205,8 +2514,6 @@ function bindEvents() {
       colors: Object.assign({}, preset.colors),
       pattern: preset.pattern,
       banner: preset.banner,
-      font_display: preset.font_display,
-      font_body: preset.font_body,
     });
     applyStudioTheme(state.user.studio_config);
     renderDesignStudio();

@@ -221,6 +221,7 @@ def test_pwa_shell_artistic_assets_and_catalog(isolated_env: Path) -> None:
         assert len(catalog["themes"]["themes"]) == 10
         assert len(catalog["themes"]["patterns"]) == 12
         assert len(catalog["themes"]["banners"]) == 8
+        assert len(catalog["themes"]["fonts"]) == 5
         assert len(catalog["default_pillars"]) == 7
 
 

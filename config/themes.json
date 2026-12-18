@@ -19,8 +19,8 @@
       },
       "pattern": "linen-grain",
       "banner": "/static/assets/art/sunlit_botanical.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     },
     {
       "id": "coastal-horizon",
@@ -40,8 +40,8 @@
       },
       "pattern": "topographic-waves",
       "banner": "/static/assets/art/coastal_horizon.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     },
     {
       "id": "botanical-atelier",
@@ -61,8 +61,8 @@
       },
       "pattern": "botanical-dots",
       "banner": "/static/assets/art/emerald_meadow.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     },
     {
       "id": "saffron-ochre",
@@ -82,8 +82,8 @@
       },
       "pattern": "handmade-paper",
       "banner": "/static/assets/art/golden_desert.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     },
     {
       "id": "amethyst-studio",
@@ -103,8 +103,8 @@
       },
       "pattern": "watercolor-wash",
       "banner": "/static/assets/art/editorial_terrazzo.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     },
     {
       "id": "desert-canyon",
@@ -124,8 +124,8 @@
       },
       "pattern": "deco-arches",
       "banner": "/static/assets/art/golden_desert.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     },
     {
       "id": "matcha-blossom",
@@ -145,8 +145,8 @@
       },
       "pattern": "woven-fabric",
       "banner": "/static/assets/art/emerald_meadow.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     },
     {
       "id": "nordic-indigo",
@@ -166,8 +166,8 @@
       },
       "pattern": "editorial-stripes",
       "banner": "/static/assets/art/editorial_terrazzo.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     },
     {
       "id": "midnight-atelier",
@@ -187,8 +187,8 @@
       },
       "pattern": "constellation-dots",
       "banner": "/static/assets/art/midnight_nebula.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     },
     {
       "id": "obsidian-emerald",
@@ -208,8 +208,8 @@
       },
       "pattern": "atelier-grid",
       "banner": "/static/assets/art/midnight_nebula.jpg",
-      "font_display": "'Fraunces', Georgia, serif",
-      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
     }
   ],
   "patterns": [
@@ -235,5 +235,42 @@
     { "id": "editorial-terrazzo", "name": "Editorial Terrazzo", "url": "/static/assets/art/editorial_terrazzo.jpg" },
     { "id": "painterly-gradient", "name": "Painterly Prism", "url": "gradient" },
     { "id": "sunset-atelier", "name": "Sunset Atelier", "url": "gradient-sunset" }
+  ],
+  "fonts": [
+    {
+      "id": "modern-atelier",
+      "name": "Modern Atelier",
+      "description": "Playful expressive display with crisp minimalist body.",
+      "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "editorial-classic",
+      "name": "Editorial Classic",
+      "description": "Refined magazine serif headlines with clean sans body.",
+      "font_display": "'Instrument Serif', Georgia, serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "warm-storyteller",
+      "name": "Warm Storyteller",
+      "description": "Organic literary serif paired with friendly modern sans.",
+      "font_display": "'Fraunces', Georgia, serif",
+      "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "executive-geometric",
+      "name": "Executive Geometric",
+      "description": "Sharp architectural headlines with effortless clarity.",
+      "font_display": "'Space Grotesk', system-ui, sans-serif",
+      "font_body": "'DM Sans', system-ui, sans-serif"
+    },
+    {
+      "id": "apple-native",
+      "name": "Apple System Native",
+      "description": "Pure SF Pro native clarity across macOS and iOS.",
+      "font_display": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif",
+      "font_body": "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif"
+    }
   ]
 }
