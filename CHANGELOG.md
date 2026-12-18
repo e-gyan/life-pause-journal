@@ -4,6 +4,12 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.8.0] - 2026-12-18
+
+### Added
+- Apple SwiftUI-inspired visual polish: liquid frosted-glass top bar and floating iOS capsule bottom dock, spring motion transitions, SF-style inline SVG navigation icons, custom tactile range sliders with live expressive descriptors, sparkle celebrations on entry saves and completed outcomes, and subtle haptic feedback.
+- Mobile-first PWA ergonomics: Apple standalone web app meta tags, safe-area inset handling, 16px mobile inputs preventing iOS Safari auto-zoom, 44px touch targets, horizontally swipeable toolbars and Life Theme rails, 2-column mobile KPI and Studio grids, and native slide-up bottom-sheet modals.
+
 ## [0.7.2] - 2026-12-15
 
 ### Fixed

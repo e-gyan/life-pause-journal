@@ -4,17 +4,22 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#D95D39">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Life Pause">
   <title>Life Pause Journal</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/static/assets/art/icon.svg">
+  <link rel="apple-touch-icon" href="/static/assets/art/icon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.7.2">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.8.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <div id="celebrate-root" class="celebrate-root" aria-hidden="true"></div>
 
   <!-- Authentication View -->
   <section id="auth-screen" class="auth-screen hidden">
@@ -94,11 +99,26 @@
       </div>
 
       <nav class="desktop-tabs" aria-label="Primary navigation">
-        <button type="button" class="nav-pill active" data-view="today">Today</button>
-        <button type="button" class="nav-pill" data-view="stream">Journal Stream</button>
-        <button type="button" class="nav-pill" data-view="analytics">Analytics</button>
-        <button type="button" class="nav-pill" data-view="business">Business</button>
-        <button type="button" class="nav-pill" data-view="studio">Design Studio</button>
+        <button type="button" class="nav-pill active" data-view="today">
+          <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+          <span>Today</span>
+        </button>
+        <button type="button" class="nav-pill" data-view="stream">
+          <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>Journal Stream</span>
+        </button>
+        <button type="button" class="nav-pill" data-view="analytics">
+          <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
+          <span>Analytics</span>
+        </button>
+        <button type="button" class="nav-pill" data-view="business">
+          <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
+          <span>Business</span>
+        </button>
+        <button type="button" class="nav-pill" data-view="studio">
+          <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".8" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".8" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".8" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".8" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9z"/></svg>
+          <span>Design Studio</span>
+        </button>
       </nav>
 
       <div class="top-nav-right">
@@ -169,9 +189,13 @@
                     <option value="business_workspace">Business View</option>
                     <option value="shareable">Shareable</option>
                   </select>
-                  <button type="button" id="btn-voice" class="btn btn-soft btn-sm">Voice</button>
+                  <button type="button" id="btn-voice" class="btn btn-soft btn-sm">
+                    <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                    <span>Voice</span>
+                  </button>
                   <label class="btn btn-soft btn-sm file-btn">
-                    Photo
+                    <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                    <span>Photo</span>
                     <input type="file" id="capture-photo-input" accept="image/*" hidden>
                   </label>
                 </div>
@@ -220,27 +244,27 @@
 
               <div class="slider-stack">
                 <label class="slider-row">
-                  <span>Morning Energy <strong id="v-energy">3</strong>/5</span>
+                  <span class="slider-head"><span>Morning Energy</span><span class="slider-val-pill"><strong id="v-energy">3</strong>/5 ; <em id="l-energy">Steady</em></span></span>
                   <input type="range" id="m-energy" min="1" max="5" value="3">
                 </label>
                 <label class="slider-row">
-                  <span>Clarity <strong id="v-clarity">3</strong>/5</span>
+                  <span class="slider-head"><span>Clarity</span><span class="slider-val-pill"><strong id="v-clarity">3</strong>/5 ; <em id="l-clarity">Steady</em></span></span>
                   <input type="range" id="m-clarity" min="1" max="5" value="3">
                 </label>
                 <label class="slider-row">
-                  <span>Evening Mood <strong id="v-mood">3</strong>/5</span>
+                  <span class="slider-head"><span>Evening Mood</span><span class="slider-val-pill"><strong id="v-mood">3</strong>/5 ; <em id="l-mood">Steady</em></span></span>
                   <input type="range" id="m-mood" min="1" max="5" value="3">
                 </label>
                 <label class="slider-row">
-                  <span>Focus <strong id="v-focus">3</strong>/5</span>
+                  <span class="slider-head"><span>Focus</span><span class="slider-val-pill"><strong id="v-focus">3</strong>/5 ; <em id="l-focus">Steady</em></span></span>
                   <input type="range" id="m-focus" min="1" max="5" value="3">
                 </label>
                 <label class="slider-row">
-                  <span>Stress <strong id="v-stress">2</strong>/5</span>
+                  <span class="slider-head"><span>Stress</span><span class="slider-val-pill"><strong id="v-stress">2</strong>/5 ; <em id="l-stress">Light</em></span></span>
                   <input type="range" id="m-stress" min="1" max="5" value="2">
                 </label>
                 <label class="slider-row">
-                  <span>Fulfillment <strong id="v-fulfillment">3</strong>/5</span>
+                  <span class="slider-head"><span>Fulfillment</span><span class="slider-val-pill"><strong id="v-fulfillment">3</strong>/5 ; <em id="l-fulfillment">Steady</em></span></span>
                   <input type="range" id="m-fulfillment" min="1" max="5" value="3">
                 </label>
               </div>
@@ -553,19 +577,35 @@
       </section>
     </main>
 
-    <!-- Mobile Bottom Navigation Dock -->
+    <!-- Floating iOS-Style Mobile Bottom Capsule Dock -->
     <nav class="mobile-dock" aria-label="Mobile navigation">
-      <button type="button" class="dock-btn active" data-view="today">Today</button>
-      <button type="button" class="dock-btn" data-view="stream">Stream</button>
-      <button type="button" class="dock-btn" data-view="analytics">Analytics</button>
-      <button type="button" class="dock-btn" data-view="business">Business</button>
-      <button type="button" class="dock-btn" data-view="studio">Studio</button>
+      <button type="button" class="dock-btn active" data-view="today">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+        <span>Today</span>
+      </button>
+      <button type="button" class="dock-btn" data-view="stream">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>Stream</span>
+      </button>
+      <button type="button" class="dock-btn" data-view="analytics">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>
+        <span>Stats</span>
+      </button>
+      <button type="button" class="dock-btn" data-view="business">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
+        <span>Business</span>
+      </button>
+      <button type="button" class="dock-btn" data-view="studio">
+        <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".8" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".8" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".8" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".8" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9z"/></svg>
+        <span>Studio</span>
+      </button>
     </nav>
   </div>
 
   <!-- Confirmation Dialog Modal -->
   <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
     <div class="modal-card">
+      <div class="sheet-grabber" aria-hidden="true"></div>
       <h3 id="confirm-modal-title">Remove Entry</h3>
       <p id="confirm-modal-message" class="muted-label">Remove this entry from your Daily Stream? Linked signals will also be removed.</p>
       <div class="modal-actions">
@@ -578,6 +618,7 @@
   <!-- Decision Review Modal -->
   <div id="decision-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="decision-modal-title">
     <div class="modal-card">
+      <div class="sheet-grabber" aria-hidden="true"></div>
       <h3 id="decision-modal-title">Score Decision Outcome</h3>
       <p id="decision-modal-subtitle" class="muted-label"></p>
       <label class="field">
@@ -601,6 +642,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=0.7.2" defer></script>
+  <script src="/static/js/app.js?v=0.8.0" defer></script>
 </body>
 </html>

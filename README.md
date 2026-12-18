@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.7.2`  
+**Version:** `0.8.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -70,7 +70,7 @@ Async SQLAlchemy Storage (SQLite WAL default; PostgreSQL production ready)
 | `config/themes.json` | File-backed artistic palettes, canvas patterns, textures, and banner artwork presets. |
 | `config/pillars.json` | File-backed starter Life Themes with colors, labels, and target weights; users may add unlimited custom Life Themes. |
 | `templates/index.html` | Semantic responsive Web and Mobile PWA shell. |
-| `static/css/app.css` | CSS-variable-driven colorful theme system with 12 artistic surface patterns and responsive mobile dock. |
+| `static/css/app.css` | SwiftUI-inspired liquid-glass colorful theme system with spring motion, 12 artistic surface patterns, iOS bottom sheets, and floating mobile dock. |
 | `static/js/app.js` | Zero-dependency PWA client, MediaRecorder voice capture, SVG radar and trend charts, and live Design Studio. |
 | `static/sw.js` | Service Worker caching the application shell for swift repeat openings. |
 

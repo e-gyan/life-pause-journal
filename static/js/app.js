@@ -198,6 +198,57 @@ function toast(message) {
   setTimeout(() => el.remove(), 3000);
 }
 
+function softHaptic(ms = 12) {
+  if (navigator.vibrate) {
+    try { navigator.vibrate(ms); } catch (_) {}
+  }
+}
+
+function celebrateSpark(anchorEl) {
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const root = $("celebrate-root");
+  if (!root) return;
+  const rect = anchorEl && anchorEl.getBoundingClientRect
+    ? anchorEl.getBoundingClientRect()
+    : { left: window.innerWidth / 2, top: window.innerHeight / 3, width: 0, height: 0 };
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const palette = ["#D95D39", "#169873", "#E8A838", "#7C5CFF", "#E05286", "#1D6FA5"];
+
+  for (let i = 0; i < 12; i += 1) {
+    const dot = document.createElement("span");
+    dot.className = "spark-dot";
+    const angle = (Math.PI * 2 * i) / 12 + (Math.random() * 0.35);
+    const dist = 28 + Math.random() * 44;
+    dot.style.left = `${cx}px`;
+    dot.style.top = `${cy}px`;
+    dot.style.background = palette[i % palette.length];
+    dot.style.setProperty("--dx", `${Math.cos(angle) * dist}px`);
+    dot.style.setProperty("--dy", `${Math.sin(angle) * dist - 14}px`);
+    root.appendChild(dot);
+    setTimeout(() => dot.remove(), 750);
+  }
+}
+
+const SLIDER_DESCRIPTORS = {
+  energy: ["Low", "Gentle", "Steady", "Strong", "Peak"],
+  clarity: ["Foggy", "Hazy", "Steady", "Sharp", "Crystal"],
+  mood: ["Heavy", "Quiet", "Steady", "Bright", "Radiant"],
+  focus: ["Scattered", "Drifting", "Steady", "Locked", "Deep Flow"],
+  stress: ["Calm", "Light", "Moderate", "Elevated", "High"],
+  fulfillment: ["Low", "Fair", "Steady", "Rewarding", "Thriving"],
+};
+
+function updateSliderDescriptor(key, val) {
+  const num = Math.max(1, Math.min(5, parseInt(val, 10) || 3));
+  const vEl = $(`v-${key}`);
+  const lEl = $(`l-${key}`);
+  if (vEl) vEl.textContent = num;
+  if (lEl && SLIDER_DESCRIPTORS[key]) {
+    lEl.textContent = SLIDER_DESCRIPTORS[key][num - 1];
+  }
+}
+
 function autoSizeTextarea(el) {
   if (!el || el.tagName !== "TEXTAREA") return;
   el.style.height = "auto";
@@ -377,16 +428,16 @@ function renderChapter(chapter) {
   $("m-deep").value = chapter.deep_work_hours != null ? chapter.deep_work_hours : "";
 
   const sliderMap = [
-    ["m-energy", "v-energy", chapter.energy_am || 3],
-    ["m-clarity", "v-clarity", chapter.clarity_am || 3],
-    ["m-mood", "v-mood", chapter.mood_pm || 3],
-    ["m-focus", "v-focus", chapter.focus_pm || 3],
-    ["m-stress", "v-stress", chapter.stress_pm || 2],
-    ["m-fulfillment", "v-fulfillment", chapter.fulfillment_pm || 3],
+    ["energy", chapter.energy_am || 3],
+    ["clarity", chapter.clarity_am || 3],
+    ["mood", chapter.mood_pm || 3],
+    ["focus", chapter.focus_pm || 3],
+    ["stress", chapter.stress_pm || 2],
+    ["fulfillment", chapter.fulfillment_pm || 3],
   ];
-  sliderMap.forEach(([inputId, valId, val]) => {
-    $(inputId).value = val;
-    $(valId).textContent = val;
+  sliderMap.forEach(([key, val]) => {
+    $(`m-${key}`).value = val;
+    updateSliderDescriptor(key, val);
   });
 
   if (state.activeView === "today") {
@@ -705,6 +756,7 @@ async function savePulse(customOutcomes = null) {
     const updated = await api("/api/journal/chapter", { method: "PUT", body: JSON.stringify(body) });
     state.chapter = updated;
     renderChapter(updated);
+    softHaptic(10);
     toast("Daily pulse saved.");
   } catch (err) {
     toast(err.message);
@@ -740,6 +792,8 @@ async function saveCapture() {
       $("capture-suggestions").innerHTML = "";
     }
     clearPendingMedia();
+    softHaptic(14);
+    celebrateSpark($("btn-save-capture"));
     toast("Entry saved and analyzed.");
     await loadChapter();
   } catch (err) {
@@ -1519,7 +1573,7 @@ function bindEvents() {
 
   ["energy", "clarity", "mood", "focus", "stress", "fulfillment"].forEach((k) => {
     $(`m-${k}`).oninput = (ev) => {
-      $(`v-${k}`).textContent = ev.target.value;
+      updateSliderDescriptor(k, ev.target.value);
     };
   });
 
@@ -1553,6 +1607,10 @@ function bindEvents() {
     } else if (togIdx != null) {
       const idx = parseInt(togIdx, 10);
       list[idx].done = !list[idx].done;
+      if (list[idx].done) {
+        softHaptic(14);
+        celebrateSpark(ev.target);
+      }
       savePulse(list);
     }
   };
