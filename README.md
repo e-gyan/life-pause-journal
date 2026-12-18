@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.12.0`  
+**Version:** `0.12.1`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -131,7 +131,7 @@ When `APP_ENV=development` and `ENABLE_DEMO_SEED=true`, startup automatically cr
 
 ### Production Configuration Flexibility
 - **Database Scale:** Set `DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/life_pause_journal` and install `pip install ".[postgres]"`.
-- **Optional AI Enrichment:** Set `AI_PROVIDER=gemini` and `GEMINI_API_KEY=<key>` and install `pip install ".[ai]"`. If omitted, the local NLP engine runs swiftly offline.
+- **Optional AI Enrichment:** Set `AI_PROVIDER=gemini`, `GEMINI_API_KEY=<key>`, `GEMINI_MODEL=gemini-4-carbon`, and `GEMINI_THINKING_LEVEL=high`, then install `pip install ".[ai]"`. If omitted, the local NLP engine runs swiftly offline.
 - **Production Secrets:** Set `APP_ENV=production`, `SESSION_COOKIE_SECURE=true`, `ENCRYPTION_KEYS`, `SESSION_SECRET`, and `BLIND_INDEX_SECRET`. See [DEPLOYMENT.md](DEPLOYMENT.md) for the complete step-by-step deployment guide.
 
 ---

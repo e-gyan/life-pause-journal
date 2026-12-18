@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 import httpx
+from pydantic import BaseModel, Field
 
 from app.config import get_settings
 
@@ -566,6 +568,43 @@ async def _extract_via_neon_ai_gateway(
         return None
 
 
+class _GeminiSignalSchema(BaseModel):
+    pillar: str = "mind"
+    domain: str = "personal"
+    signal_type: str = "lesson"
+    title: str
+    detail: str = ""
+    sentiment: float = 0.0
+    energy_impact: int = 0
+    business_value_score: int = 0
+    tags: list[str] = Field(default_factory=list)
+
+
+class _GeminiDecisionSchema(BaseModel):
+    domain: str = "business"
+    title: str
+    rationale: str = ""
+    expected_outcome: str = ""
+    confidence_score: int = 7
+    review_days: int = 30
+
+
+class _GeminiEntitySchema(BaseModel):
+    entity_type: str = "topic"
+    name: str
+    domain: str = "personal"
+    sentiment: float = 0.0
+    energy_impact: int = 0
+
+
+class _GeminiExtractionSchema(BaseModel):
+    overall_sentiment: float = 0.0
+    dominant_pillar: str = "mind"
+    signals: list[_GeminiSignalSchema] = Field(default_factory=list)
+    decisions: list[_GeminiDecisionSchema] = Field(default_factory=list)
+    entities: list[_GeminiEntitySchema] = Field(default_factory=list)
+
+
 async def extract_intelligence(
     text: str,
     *,
@@ -592,20 +631,26 @@ async def extract_intelligence(
             client = genai.Client(api_key=settings.gemini_api_key.strip())
             prompt = (
                 "Extract structured JSON from this personal and business journal note. "
-                "Return valid JSON with keys: overall_sentiment (-1 to 1), dominant_pillar "
-                "(one of mind, body, work_business, finances, relationships, growth, story), "
-                "signals (list of {pillar, domain, signal_type, title, detail, sentiment, "
-                "energy_impact, business_value_score, tags}), decisions (list of {domain, title, "
-                "rationale, expected_outcome, confidence_score, review_days}), entities (list of "
-                "{entity_type, name, domain, sentiment, energy_impact}). Note:\n"
+                "Classify dominant_pillar as one of mind, body, work_business, finances, "
+                "relationships, growth, or story; score overall_sentiment from -1 to 1; "
+                "and extract signals, decisions, and entities. Note:\n"
                 f"{text}"
             )
-            response = client.models.generate_content(
-                model=settings.gemini_model,
-                contents=prompt,
-                config={"response_mime_type": "application/json"},
+            thinking_level = settings.gemini_thinking_level.strip().lower() or "high"
+            interaction = await asyncio.to_thread(
+                client.interactions.create,
+                model=settings.gemini_model.strip() or "gemini-4-carbon",
+                input=prompt,
+                store=False,
+                generation_config={"thinking_level": thinking_level},
+                response_format={
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": _GeminiExtractionSchema.model_json_schema(),
+                },
             )
-            parsed: dict[str, Any] = json.loads(response.text or "{}")
+            raw_json = getattr(interaction, "output_text", None) or "{}"
+            parsed: dict[str, Any] = json.loads(raw_json)
             return _parse_ai_extraction(
                 parsed,
                 text=text,

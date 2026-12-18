@@ -4,6 +4,12 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.12.1] - 2026-12-18
+
+### Changed
+- Upgraded default Gemini model from deprecated `gemini-2.5-flash` to `gemini-4-carbon` with `GEMINI_THINKING_LEVEL=high` across `.env.example`, `app/config.py`, and `README.md`.
+- Migrated optional Gemini extraction in `app/services/extractor.py` to the `google-genai` (`>=3.8.0`) Interactions API (`client.interactions.create`) with `thinking_level="high"`, structured JSON schema `response_format`, and `store=False` for PII privacy.
+
 ## [0.12.0] - 2026-12-18
 
 ### Added

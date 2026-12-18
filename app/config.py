@@ -71,7 +71,8 @@ class Settings(BaseSettings):
     # Optional AI enrichment provider ("auto", "neon", "gemini", "local")
     ai_provider: str = "auto"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-4-carbon"
+    gemini_thinking_level: str = "high"
 
     # Paths
     config_dir: Path = ROOT_DIR / "config"
