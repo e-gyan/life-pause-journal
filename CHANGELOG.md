@@ -4,6 +4,11 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.15.0] - 2026-12-18
+
+### Added
+- **Gemini Empty-State Card Descriptions (`POST /api/journal/card-descriptions`, `app/services/extractor.py`, `static/js/app.js`):** Added batched `gemini-4-carbon` generation (with 1-hour server cache, client-side cache, and title-aware local fallback) that automatically hydrates tailored one-sentence descriptions per card title whenever Journal Stream Life Themes, Personal Analytics cards, or Business Cockpit cards have no entries yet.
+
 ## [0.14.1] - 2026-12-18
 
 ### Fixed

@@ -97,6 +97,17 @@ class CaptureSuggestRequest(BaseModel):
     domain: Literal["personal", "business", "both"] = "personal"
 
 
+class CardDescriptorItem(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    title: str = Field(min_length=1, max_length=100)
+    context: str = Field(default="", max_length=200)
+
+
+class CardDescriptionsRequest(BaseModel):
+    section: Literal["journal", "analytics", "business"]
+    cards: list[CardDescriptorItem] = Field(min_length=1, max_length=24)
+
+
 class SignalStatusUpdateRequest(BaseModel):
     status: Literal["active", "in_progress", "resolved", "archived"]
 

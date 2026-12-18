@@ -148,6 +148,11 @@ _SUGGEST_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _SUGGEST_CACHE_TTL_SEC = 45.0
 _SUGGEST_CACHE_MAX_SIZE = 256
 
+# Longer-lived cache for empty-state card descriptions keyed by user, section, and card title
+_CARD_DESC_CACHE: dict[str, tuple[float, str, str]] = {}
+_CARD_DESC_CACHE_TTL_SEC = 3600.0
+_CARD_DESC_CACHE_MAX_SIZE = 512
+
 
 @dataclass
 class ExtractedSignal:
@@ -272,6 +277,20 @@ class _GeminiSuggestSchema(BaseModel):
     mentions: list[str] = Field(
         default_factory=list,
         description="Up to 4 person handles referenced in the draft text or clearly relevant from known people.",
+    )
+
+
+class _GeminiCardDescriptionItem(BaseModel):
+    id: str = Field(description="Exact card ID supplied in the input.")
+    description: str = Field(
+        description="Concise 1-sentence description (12 to 22 words) tailored strictly to the card title and section; omit '&' and em-dash."
+    )
+
+
+class _GeminiCardDescriptionsSchema(BaseModel):
+    descriptions: list[_GeminiCardDescriptionItem] = Field(
+        default_factory=list,
+        description="One tailored description per requested empty card.",
     )
 
 
@@ -1463,3 +1482,180 @@ async def suggest_for_draft_ai(
         _SUGGEST_CACHE.clear()
     _SUGGEST_CACHE[cache_key] = (now, dict(ai_result))
     return ai_result
+
+
+def _clean_card_sentence(raw: str) -> str:
+    cleaned = " ".join(raw.split()).replace("&", "and").replace("—", ";").replace("–", "-")
+    cleaned = cleaned.strip().strip('"').strip("'")
+    if len(cleaned) > 170:
+        cleaned = cleaned[:167].rstrip(" ,;.") + "."
+    return cleaned
+
+
+def _local_card_description(section: str, title: str, context: str = "") -> str:
+    t = title.strip()
+    if section == "journal":
+        if context.strip():
+            return _clean_card_sentence(context)
+        return _clean_card_sentence(
+            f"Document reflections, milestones, and practical notes for {t} to build a living reference archive."
+        )
+    if section == "analytics":
+        return _clean_card_sentence(
+            f"Log daily entries to unlock live {t} visuals, patterns, and trend insights in this window."
+        )
+    return _clean_card_sentence(
+        f"Capture business entries to populate {t} with structured signals, priorities, and executive clarity."
+    )
+
+
+def _build_card_desc_system_instruction() -> str:
+    return (
+        "You write crisp, minimalist, professional-grade empty-state card descriptions for Life Pause Journal. "
+        "For each card title, write exactly one clear sentence (12 to 22 words) explaining what the user can "
+        "capture or discover inside that card once entries arrive. "
+        "Match the card's exact title and workspace section (journal, analytics, or business). "
+        "Never use '&' or em-dash; use 'and' or ';' instead."
+    )
+
+
+async def generate_card_descriptions_ai(
+    *,
+    section: str,
+    cards: list[dict[str, str]],
+    business_role: str = "Builder and Strategist",
+    user_id: str = "",
+) -> dict[str, Any]:
+    """Generate tailored empty-state card descriptions per card title using Gemini with caching."""
+    now = time.monotonic()
+    resolved: dict[str, str] = {}
+    missing_cards: list[dict[str, str]] = []
+    used_source = "local"
+
+    for card in cards:
+        cid = str(card.get("id", "")).strip()
+        title = str(card.get("title", "")).strip()
+        context = str(card.get("context", "")).strip()
+        if not cid or not title:
+            continue
+        cache_key = hashlib.sha256(
+            f"{user_id}|{section}|{cid}|{title.lower()}|{business_role.lower()}".encode("utf-8")
+        ).hexdigest()
+        hit = _CARD_DESC_CACHE.get(cache_key)
+        if hit and (now - hit[0]) <= _CARD_DESC_CACHE_TTL_SEC:
+            resolved[cid] = hit[1]
+            if hit[2] != "local":
+                used_source = hit[2]
+        else:
+            missing_cards.append({"id": cid, "title": title, "context": context, "_cache_key": cache_key})
+
+    settings = get_settings()
+    model_name = settings.gemini_model.strip() or "gemini-4-carbon"
+    provider = settings.ai_provider.strip().lower()
+
+    if missing_cards and provider != "local":
+        card_lines = "\n".join(
+            f"- id={c['id']} ; title={c['title']}" + (f" ; context={c['context']}" if c["context"] else "")
+            for c in missing_cards
+        )
+        prompt = (
+            f"Workspace section: {section}\n"
+            f"User role: {business_role}\n"
+            f"Cards needing empty-state descriptions:\n{card_lines}"
+        )
+
+        generated_map: dict[str, str] = {}
+        ai_source = ""
+
+        # 1. Try Gemini Interactions API when key is configured
+        if provider in {"auto", "gemini"} and settings.is_gemini_enabled() and _is_google_genai_installed():
+            try:
+                from google import genai
+
+                client = genai.Client(api_key=settings.resolved_gemini_api_key())
+                thinking = settings.gemini_suggest_thinking_level.strip().lower() or "low"
+                interaction = await asyncio.to_thread(
+                    client.interactions.create,
+                    model=model_name,
+                    system_instruction=_build_card_desc_system_instruction(),
+                    input=prompt,
+                    store=False,
+                    timeout=18.0,
+                    generation_config={"thinking_level": thinking},
+                    response_format={
+                        "type": "text",
+                        "mime_type": "application/json",
+                        "schema": _GeminiCardDescriptionsSchema.model_json_schema(),
+                    },
+                )
+                raw_json = getattr(interaction, "output_text", None) or "{}"
+                parsed = _GeminiCardDescriptionsSchema.model_validate_json(raw_json)
+                for item in parsed.descriptions:
+                    cleaned = _clean_card_sentence(item.description)
+                    if item.id and cleaned:
+                        generated_map[item.id] = cleaned
+                if generated_map:
+                    ai_source = "gemini"
+            except Exception:
+                generated_map = {}
+
+        # 2. Try Neon AI Gateway if Gemini did not produce results and gateway is enabled
+        if not generated_map and provider in {"auto", "neon"} and settings.is_neon_ai_gateway_enabled():
+            try:
+                base = settings.neon_ai_gateway_base_url.strip().rstrip("/")
+                token = settings.neon_ai_gateway_token.strip()
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    res = await client.post(
+                        f"{base}/v1/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": settings.neon_ai_gateway_model,
+                            "messages": [
+                                {
+                                    "role": "system",
+                                    "content": _build_card_desc_system_instruction()
+                                    + ' Return JSON: {"descriptions": [{"id": "...", "description": "..."}]}.',
+                                },
+                                {"role": "user", "content": prompt},
+                            ],
+                            "response_format": {"type": "json_object"},
+                        },
+                    )
+                    if res.status_code == 200:
+                        content = res.json()["choices"][0]["message"]["content"]
+                        parsed = _GeminiCardDescriptionsSchema.model_validate_json(content or "{}")
+                        for item in parsed.descriptions:
+                            cleaned = _clean_card_sentence(item.description)
+                            if item.id and cleaned:
+                                generated_map[item.id] = cleaned
+                        if generated_map:
+                            ai_source = "neon_ai_gateway"
+            except Exception:
+                generated_map = {}
+
+        if len(_CARD_DESC_CACHE) >= _CARD_DESC_CACHE_MAX_SIZE:
+            _CARD_DESC_CACHE.clear()
+
+        for c in missing_cards:
+            cid = c["id"]
+            if cid in generated_map:
+                text_out = generated_map[cid]
+                src = ai_source or "gemini"
+                used_source = src
+                _CARD_DESC_CACHE[c["_cache_key"]] = (now, text_out, src)
+                resolved[cid] = text_out
+            else:
+                resolved[cid] = _local_card_description(section, c["title"], c["context"])
+    else:
+        for c in missing_cards:
+            resolved[c["id"]] = _local_card_description(section, c["title"], c["context"])
+
+    return {
+        "section": section,
+        "descriptions": resolved,
+        "source": used_source,
+        "model": model_name if used_source == "gemini" else ("neon_ai_gateway" if used_source == "neon_ai_gateway" else "local-nlp"),
+    }

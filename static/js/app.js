@@ -38,6 +38,7 @@ const state = {
   businessPanel: null,
   studioPanel: null,
   aiStatus: null,
+  aiCardCopy: {},
   expandedSignalByCapture: {},
   selectedRadarIdx: 0,
   trendMetrics: ["energy_am", "focus_pm", "mood_pm"],
@@ -1052,6 +1053,34 @@ async function loadBookshelfSummary() {
   }
 }
 
+function getCachedCardCopy(section, id, title, fallback) {
+  const key = `${section}:${id}:${title}`;
+  return state.aiCardCopy[key] || fallback;
+}
+
+async function hydrateEmptyCardDescriptions(section, emptyCards) {
+  if (!state.user || !navigator.onLine || !emptyCards || !emptyCards.length) return;
+  const uncached = emptyCards.filter((c) => !state.aiCardCopy[`${section}:${c.id}:${c.title}`]);
+  if (!uncached.length) return;
+  try {
+    const res = await api("/api/journal/card-descriptions", {
+      method: "POST",
+      body: JSON.stringify({
+        section,
+        cards: uncached.map((c) => ({ id: c.id, title: c.title, context: c.context || "" })),
+      }),
+    });
+    const map = (res && res.descriptions) || {};
+    uncached.forEach((c) => {
+      const generated = map[c.id];
+      if (!generated) return;
+      state.aiCardCopy[`${section}:${c.id}:${c.title}`] = generated;
+      const slot = document.querySelector(`[data-ai-card-slot="${CSS.escape(`${section}:${c.id}`)}"]`);
+      if (slot) slot.textContent = generated;
+    });
+  } catch (_) {}
+}
+
 function renderBookshelf(summary) {
   if (!summary) return;
   const summaryEl = $("stream-ref-summary");
@@ -1081,13 +1110,22 @@ function renderBookshelf(summary) {
     pinnedStrip.innerHTML = "";
   }
 
+  const emptyCards = [];
+  const allFallback = "Every journal entry across all Life Themes in one calm searchable stream.";
+  const allSnippet = summary.all_count === 0
+    ? getCachedCardCopy("journal", "all", "All Life Themes", allFallback)
+    : allFallback;
+  if (summary.all_count === 0) {
+    emptyCards.push({ id: "all", title: "All Life Themes", context: "" });
+  }
+
   const allCard = `
     <button type="button" class="theme-book-card" style="--book-color:var(--primary)" data-open-book="all">
       <div class="book-card-top">
         <div class="book-card-title">All Life Themes</div>
         <span class="book-count-pill">${summary.all_count}</span>
       </div>
-      <div class="book-snippet">Every journal entry across all Life Themes in one calm searchable stream.</div>
+      <div class="book-snippet" ${summary.all_count === 0 ? 'data-ai-card-slot="journal:all"' : ""}>${escapeHtml(allSnippet)}</div>
       <div class="book-card-foot">
         <span>${summary.pinned_count ? `★ ${summary.pinned_count} pinned` : "Complete archive"}</span>
         <span>Open →</span>
@@ -1102,13 +1140,21 @@ function renderBookshelf(summary) {
       const lastDate = b.last_entry_date
         ? new Date(b.last_entry_date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" })
         : "No entries yet";
+      const isEmpty = !b.count;
+      const fallbackText = b.description || "Tap to view entries documented under this Life Theme.";
+      const snippetText = isEmpty
+        ? getCachedCardCopy("journal", b.id, b.name, fallbackText)
+        : (b.latest_snippet || fallbackText);
+      if (isEmpty) {
+        emptyCards.push({ id: b.id, title: b.name, context: b.description || "" });
+      }
       return `
         <button type="button" class="theme-book-card" style="--book-color:${escapeHtml(b.color)}" data-open-book="${escapeHtml(b.id)}">
           <div class="book-card-top">
             <div class="book-card-title">${escapeHtml(b.name)}</div>
             <span class="book-count-pill">${b.count} ${b.count === 1 ? "entry" : "entries"}</span>
           </div>
-          <div class="book-snippet">${escapeHtml(b.latest_snippet || b.description || "Tap to view entries documented under this Life Theme.")}</div>
+          <div class="book-snippet" ${isEmpty ? `data-ai-card-slot="${escapeHtml(`journal:${b.id}`)}"` : ""}>${escapeHtml(snippetText)}</div>
           ${tagsHtml ? `<div class="chip-row">${tagsHtml}</div>` : ""}
           <div class="book-card-foot">
             <span>${b.pinned_count ? `★ ${b.pinned_count} pinned ; ` : ""}${escapeHtml(lastDate)}</span>
@@ -1119,6 +1165,9 @@ function renderBookshelf(summary) {
     .join("");
 
   $("stream-bookshelf-grid").innerHTML = allCard + bookCards;
+  if (emptyCards.length) {
+    hydrateEmptyCardDescriptions("journal", emptyCards);
+  }
 }
 
 async function openThemeReader(themeId, options = {}) {
@@ -1442,8 +1491,10 @@ function renderAnalyticsBentoHub(data) {
   const pillars = data.pillar_radar || [];
   const topPillar = pillars.slice().sort((a, b) => (b.count || 0) - (a.count || 0))[0];
   const topCorr = (data.correlations || [])[0];
+  const trends = data.trends || [];
   const entities = data.entity_matrix || [];
   const topEnt = entities[0];
+  const hasAnySignal = Boolean(topPillar && topPillar.count > 0);
 
   const cards = [
     {
@@ -1451,19 +1502,21 @@ function renderAnalyticsBentoHub(data) {
       color: (topPillar && topPillar.color) || "var(--primary)",
       title: "Life Themes Balance",
       badge: `${pillars.length} active`,
-      snippet: topPillar && topPillar.count > 0
+      isEmpty: !hasAnySignal,
+      snippet: hasAnySignal
         ? `Leading theme: ${topPillar.name} (${topPillar.count} signals). ${(data.drift_alerts || []).length ? `${data.drift_alerts.length} drift alerts.` : "Balanced momentum."}`
-        : "Visualize distribution and drift alerts across all your Life Themes.",
+        : getCachedCardCopy("analytics", "balance", "Life Themes Balance", "Visualize distribution and drift alerts across all your Life Themes."),
       foot: "Radar and Drift",
     },
     {
       panel: "rhythm",
       color: "var(--secondary)",
       title: "Rhythm and Drivers",
-      badge: `${(data.trends || []).length} days`,
+      badge: `${trends.length} days`,
+      isEmpty: !topCorr && !trends.length,
       snippet: topCorr
         ? `${topCorr.title}: ${topCorr.metric}. ${topCorr.detail}`
-        : "Daily energy, focus trends, and sleep-to-focus correlations.",
+        : getCachedCardCopy("analytics", "rhythm", "Rhythm and Drivers", "Daily energy, focus trends, and sleep-to-focus correlations."),
       foot: "Charts and Lift",
     },
     {
@@ -1471,9 +1524,10 @@ function renderAnalyticsBentoHub(data) {
       color: "var(--accent)",
       title: "People and Energy",
       badge: `${entities.length} tracked`,
+      isEmpty: !topEnt,
       snippet: topEnt
         ? `Most frequent: ${topEnt.name} (${topEnt.mention_count}x ; energy ${topEnt.avg_energy_impact >= 0 ? "+" : ""}${topEnt.avg_energy_impact}).`
-        : "Discover which people, habits, and topics energize or drain you.",
+        : getCachedCardCopy("analytics", "entities", "People and Energy", "Discover which people, habits, and topics energize or drain you."),
       foot: "Energy Matrix",
     },
     {
@@ -1481,7 +1535,10 @@ function renderAnalyticsBentoHub(data) {
       color: "#7C5CFF",
       title: "Ask My Year",
       badge: "Instant Search",
-      snippet: "Search every decrypted reflection, win, blocker, person, or strategic decision across your year.",
+      isEmpty: !hasAnySignal,
+      snippet: hasAnySignal
+        ? "Search every decrypted reflection, win, blocker, person, or strategic decision across your year."
+        : getCachedCardCopy("analytics", "search", "Ask My Year", "Search every decrypted reflection, win, blocker, person, or strategic decision across your year."),
       foot: "Search Archive",
     },
   ];
@@ -1494,7 +1551,7 @@ function renderAnalyticsBentoHub(data) {
           <div class="book-card-title">${escapeHtml(c.title)}</div>
           <span class="book-count-pill">${escapeHtml(c.badge)}</span>
         </div>
-        <div class="book-snippet">${escapeHtml(c.snippet)}</div>
+        <div class="book-snippet" ${c.isEmpty ? `data-ai-card-slot="${escapeHtml(`analytics:${c.panel}`)}"` : ""}>${escapeHtml(c.snippet)}</div>
         <div class="book-card-foot">
           <span>${escapeHtml(c.foot)}</span>
           <span>Open →</span>
@@ -1502,6 +1559,13 @@ function renderAnalyticsBentoHub(data) {
       </button>`
     )
     .join("");
+
+  const emptyCards = cards
+    .filter((c) => c.isEmpty)
+    .map((c) => ({ id: c.panel, title: c.title, context: c.foot }));
+  if (emptyCards.length) {
+    hydrateEmptyCardDescriptions("analytics", emptyCards);
+  }
 }
 
 function renderBusinessBentoHub(data) {
@@ -1520,9 +1584,10 @@ function renderBusinessBentoHub(data) {
       color: "var(--secondary)",
       title: "What Has Been Happening",
       badge: `${timeline.length} entries`,
+      isEmpty: !timeline.length,
       snippet: timeline[0]
         ? String(timeline[0].raw_text || "").split(/\r?\n/)[0].slice(0, 120)
-        : "Chronological business story feed separated strictly from private notes.",
+        : getCachedCardCopy("business", "chronicle", "What Has Been Happening", "Chronological business story feed separated strictly from private notes."),
       foot: "Editorial Chronicle",
     },
     {
@@ -1530,9 +1595,10 @@ function renderBusinessBentoHub(data) {
       color: "#1D6FA5",
       title: "Opportunity Radar",
       badge: `${ideas.length} signals`,
+      isEmpty: !ideas.length,
       snippet: ideas[0]
         ? `Top signal (${ideas[0].business_value_score}/5): ${ideas[0].title}`
-        : "Market signals and business ideas ranked by strategic value.",
+        : getCachedCardCopy("business", "opportunities", "Opportunity Radar", "Market signals and business ideas ranked by strategic value."),
       foot: "Value Pipeline",
     },
     {
@@ -1540,11 +1606,12 @@ function renderBusinessBentoHub(data) {
       color: "#169873",
       title: "Wins and Friction",
       badge: `${wins.length} wins ; ${blockers.length} blockers`,
+      isEmpty: !wins.length && !blockers.length,
       snippet: blockers[0]
         ? `Watch friction: ${blockers[0].title}`
         : wins[0]
           ? `Recent win: ${wins[0].title}`
-          : "Delivered traction paired with active operational blockers.",
+          : getCachedCardCopy("business", "execution", "Wins and Friction", "Delivered traction paired with active operational blockers."),
       foot: "Execution Health",
     },
     {
@@ -1552,9 +1619,10 @@ function renderBusinessBentoHub(data) {
       color: "var(--accent)",
       title: "Decision Ledger",
       badge: dueCount ? `${dueCount} due` : `${decisions.length} logged`,
+      isEmpty: !decisions.length,
       snippet: decisions[0]
         ? `Active call: ${decisions[0].title} (${decisions[0].confidence_score}/10 confidence).`
-        : "Log strategic calls and score real outcomes to calibrate judgment.",
+        : getCachedCardCopy("business", "decisions", "Decision Ledger", "Log strategic calls and score real outcomes to calibrate judgment."),
       foot: data.summary && data.summary.calibration_pct != null ? `Calibration ${data.summary.calibration_pct}%` : "Judgment Calibration",
     },
   ];
@@ -1567,7 +1635,7 @@ function renderBusinessBentoHub(data) {
           <div class="book-card-title">${escapeHtml(c.title)}</div>
           <span class="book-count-pill">${escapeHtml(c.badge)}</span>
         </div>
-        <div class="book-snippet">${escapeHtml(c.snippet)}</div>
+        <div class="book-snippet" ${c.isEmpty ? `data-ai-card-slot="${escapeHtml(`business:${c.panel}`)}"` : ""}>${escapeHtml(c.snippet)}</div>
         <div class="book-card-foot">
           <span>${escapeHtml(c.foot)}</span>
           <span>Open →</span>
@@ -1575,6 +1643,13 @@ function renderBusinessBentoHub(data) {
       </button>`
     )
     .join("");
+
+  const emptyCards = cards
+    .filter((c) => c.isEmpty)
+    .map((c) => ({ id: c.panel, title: c.title, context: c.foot }));
+  if (emptyCards.length) {
+    hydrateEmptyCardDescriptions("business", emptyCards);
+  }
 }
 
 function renderStudioBentoHub() {

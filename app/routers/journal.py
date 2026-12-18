@@ -23,6 +23,7 @@ from app.schemas import (
     CapturePinRequest,
     CaptureSuggestRequest,
     CaptureUpdateRequest,
+    CardDescriptionsRequest,
     ChapterCheckinRequest,
     DailyChapterOut,
     DecisionCreateRequest,
@@ -32,7 +33,12 @@ from app.schemas import (
 )
 from app.security import get_vault
 from app.services.defaults import load_default_pillars
-from app.services.extractor import extract_intelligence, get_ai_engine_status, suggest_for_draft_ai
+from app.services.extractor import (
+    extract_intelligence,
+    generate_card_descriptions_ai,
+    get_ai_engine_status,
+    suggest_for_draft_ai,
+)
 from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
@@ -139,6 +145,20 @@ async def journal_ai_status(
 ) -> dict:
     """Return active AI model, thinking levels, and SDK readiness for journaling intelligence."""
     return get_ai_engine_status()
+
+
+@router.post("/card-descriptions")
+async def generate_empty_card_descriptions(
+    payload: CardDescriptionsRequest,
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Generate tailored Gemini descriptions for empty Journal, Analytics, or Business cards by title."""
+    return await generate_card_descriptions_ai(
+        section=payload.section,
+        cards=[{"id": c.id, "title": c.title, "context": c.context} for c in payload.cards],
+        business_role=user.business_role or "Builder and Strategist",
+        user_id=user.id,
+    )
 
 
 @router.post("/suggest")

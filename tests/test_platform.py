@@ -745,4 +745,112 @@ def test_production_login_hardening_missing_secrets_neon_outage_and_key_reconcil
         assert reconciled.json()["email"] == "founder@example.com"
 
 
+def test_gemini_empty_card_descriptions_for_journal_analytics_and_business(isolated_env: Path, monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    import google.genai as genai
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+    import app.services.extractor as extractor_mod
+
+    extractor_mod._CARD_DESC_CACHE.clear()
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key-for-card-descriptions")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-4-carbon")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    calls: list[dict] = []
+
+    class _FakeInteractions:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "descriptions": [
+                            {
+                                "id": "faith_and_purpose",
+                                "description": "Reflect on spiritual clarity & personal calling — capture quiet moments that ground your direction.",
+                            },
+                            {
+                                "id": "opportunities",
+                                "description": "Surface high-value client demand and product ideas as business entries arrive.",
+                            },
+                        ]
+                    }
+                )
+            )
+
+    class _FakeClient:
+        def __init__(self, api_key: str):
+            self.interactions = _FakeInteractions()
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+
+    app = create_app()
+    with TestClient(app) as client:
+        user = _register_user(client, "cards@example.com", "Card Designer")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+
+        res1 = client.post(
+            "/api/journal/card-descriptions",
+            headers=headers,
+            json={
+                "section": "journal",
+                "cards": [{"id": "faith_and_purpose", "title": "Faith and Purpose", "context": ""}],
+            },
+        )
+        assert res1.status_code == 200
+        body1 = res1.json()
+        assert body1["source"] == "gemini"
+        assert body1["model"] == "gemini-4-carbon"
+        desc = body1["descriptions"]["faith_and_purpose"]
+        assert "&" not in desc and "—" not in desc
+        assert "spiritual clarity and personal calling" in desc
+
+        # Second identical request hits cache without a second Gemini call
+        res1_cached = client.post(
+            "/api/journal/card-descriptions",
+            headers=headers,
+            json={
+                "section": "journal",
+                "cards": [{"id": "faith_and_purpose", "title": "Faith and Purpose", "context": ""}],
+            },
+        )
+        assert res1_cached.status_code == 200
+        assert len(calls) == 1
+
+        # Business empty card uses Gemini with business section context
+        res_biz = client.post(
+            "/api/journal/card-descriptions",
+            headers=headers,
+            json={
+                "section": "business",
+                "cards": [{"id": "opportunities", "title": "Opportunity Radar", "context": "Value Pipeline"}],
+            },
+        )
+        assert res_biz.status_code == 200
+        assert "client demand" in res_biz.json()["descriptions"]["opportunities"]
+        assert len(calls) == 2
+
+        # Analytics local fallback works cleanly when AI_PROVIDER=local
+        monkeypatch.setenv("AI_PROVIDER", "local")
+        get_settings.cache_clear()
+        res_local = client.post(
+            "/api/journal/card-descriptions",
+            headers=headers,
+            json={
+                "section": "analytics",
+                "cards": [{"id": "rhythm", "title": "Rhythm and Drivers", "context": "Charts and Lift"}],
+            },
+        )
+        assert res_local.status_code == 200
+        assert res_local.json()["source"] == "local"
+        assert "Rhythm and Drivers" in res_local.json()["descriptions"]["rhythm"]
+
+
+
 
