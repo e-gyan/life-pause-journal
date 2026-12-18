@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.10.0`  
+**Version:** `0.11.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -71,8 +71,10 @@ Async SQLAlchemy Storage (SQLite WAL default; PostgreSQL production ready)
 | `config/pillars.json` | File-backed starter Life Themes with colors, labels, and target weights; users may add unlimited custom Life Themes. |
 | `templates/index.html` | Semantic responsive Web and Mobile PWA shell. |
 | `static/css/app.css` | SwiftUI-inspired liquid-glass colorful theme system with spring motion, 12 artistic surface patterns, iOS bottom sheets, and floating mobile dock. |
+| `static/js/offline.js` | Tenant-scoped IndexedDB offline read cache and pending mutation sync queue (wiped on Sign Out or Account Erasure). |
 | `static/js/app.js` | Zero-dependency PWA client, MediaRecorder voice capture, SVG radar and trend charts, and live Design Studio. |
-| `static/sw.js` | Service Worker caching the application shell for swift repeat openings. |
+| `static/sw.js` | Service Worker caching the application shell and artwork for full offline PWA booting. |
+| `Dockerfile` / `DEPLOYMENT.md` | Production non-root container image, `Procfile`, and step-by-step cloud deployment guide. |
 
 ---
 
@@ -125,7 +127,7 @@ When `APP_ENV=development` and `ENABLE_DEMO_SEED=true`, startup automatically cr
 ### Production Configuration Flexibility
 - **Database Scale:** Set `DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/life_pause_journal` and install `pip install ".[postgres]"`.
 - **Optional AI Enrichment:** Set `AI_PROVIDER=gemini` and `GEMINI_API_KEY=<key>` and install `pip install ".[ai]"`. If omitted, the local NLP engine runs swiftly offline.
-- **Production Secrets:** Set `APP_ENV=production`, `SESSION_COOKIE_SECURE=true`, `ENCRYPTION_KEYS`, `SESSION_SECRET`, and `BLIND_INDEX_SECRET`.
+- **Production Secrets:** Set `APP_ENV=production`, `SESSION_COOKIE_SECURE=true`, `ENCRYPTION_KEYS`, `SESSION_SECRET`, and `BLIND_INDEX_SECRET`. See [DEPLOYMENT.md](DEPLOYMENT.md) for the complete step-by-step deployment guide.
 
 ---
 

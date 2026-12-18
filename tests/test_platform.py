@@ -205,6 +205,7 @@ def test_pwa_shell_artistic_assets_and_catalog(isolated_env: Path) -> None:
             "/manifest.webmanifest",
             "/sw.js",
             "/static/css/app.css",
+            "/static/js/offline.js",
             "/static/js/app.js",
             "/static/assets/art/icon.svg",
             "/static/assets/art/sunlit_botanical.jpg",

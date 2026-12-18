@@ -2578,3 +2578,35 @@ body[data-mode="dark"] .card {
   background-position: center;
   border: 1px solid var(--border);
 }
+
+/* Offline and Sync Status Pill */
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.18s var(--spring-bounce), background 0.18s ease;
+}
+
+.sync-pill:hover {
+  transform: translateY(-1px);
+}
+
+.sync-pill.offline {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  background: color-mix(in srgb, var(--primary) 16%, var(--surface));
+}
+
+.sync-pill.syncing {
+  border-color: color-mix(in srgb, var(--secondary) 55%, var(--border));
+  background: color-mix(in srgb, var(--secondary) 16%, var(--surface));
+}

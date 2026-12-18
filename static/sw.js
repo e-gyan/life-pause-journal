@@ -1,6 +1,11 @@
-/* Life Pause Journal Service Worker: network-first for code, cache-first for artwork. */
-const CACHE_NAME = "life-pause-v0.10.0";
-const ART_ASSETS = [
+/* Life Pause Journal Service Worker: offline-capable app shell and artwork cache. */
+const CACHE_NAME = "life-pause-v0.11.0";
+const SHELL_ASSETS = [
+  "/",
+  "/manifest.webmanifest",
+  "/static/css/app.css?v=0.11.0",
+  "/static/js/offline.js?v=0.11.0",
+  "/static/js/app.js?v=0.11.0",
   "/static/assets/art/icon.svg",
   "/static/assets/art/sunlit_botanical.jpg",
   "/static/assets/art/coastal_horizon.jpg",
@@ -12,7 +17,7 @@ const ART_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ART_ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS))
   );
   self.skipWaiting();
 });
@@ -54,6 +59,6 @@ self.addEventListener("fetch", (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() => caches.match(event.request).then((hit) => hit || caches.match("/")))
   );
 });

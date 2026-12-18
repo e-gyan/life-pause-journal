@@ -4,6 +4,12 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.11.0] - 2026-12-18
+
+### Added
+- **Offline-First PWA Data and Sync (`static/js/offline.js`):** Added tenant-scoped IndexedDB caching for offline reads across Today, Journal Stream, Analytics, Business, and Design Studio, plus an automatic pending-write outbox with optimistic UI updates, top-bar sync pill, reconnection replay, and full local PII wipe on Sign Out or Account Erasure.
+- **Production Deployment Package:** Added non-root `Dockerfile`, `.dockerignore`, `Procfile`, and step-by-step [DEPLOYMENT.md](DEPLOYMENT.md) covering secret generation, Neon PostgreSQL setup, Render, Google Cloud Run, self-hosted Docker + Caddy, and mobile PWA installation.
+
 ## [0.10.0] - 2026-12-18
 
 ### Added

@@ -24,6 +24,7 @@ const state = {
   suggestTimer: null,
   editingCaptureId: null,
   pendingConfirmAction: null,
+  isSyncing: false,
   reviewingDecisionId: null,
   reviewingDecisionScore: 4,
   bizData: null,
@@ -270,24 +271,263 @@ function refreshAutoWrapFields(root = document) {
   root.querySelectorAll("textarea.auto-wrap-field, #capture-input, .edit-capture-textarea").forEach(autoSizeTextarea);
 }
 
+function activeOfflineUserId() {
+  return (state.user && state.user.id) || "anon";
+}
+
+async function updateSyncStatusPill() {
+  const pill = $("btn-sync-status");
+  if (!pill) return;
+  const offline = !navigator.onLine;
+  const queued = (window.LPJOffline && state.user)
+    ? await window.LPJOffline.queueList(state.user.id)
+    : [];
+  const count = queued.length;
+
+  pill.classList.remove("offline", "syncing");
+  if (state.isSyncing) {
+    pill.textContent = `Syncing (${count})...`;
+    pill.classList.add("syncing");
+    pill.classList.remove("hidden");
+  } else if (offline) {
+    pill.textContent = count ? `Offline ; ${count} queued` : "Offline Mode";
+    pill.classList.add("offline");
+    pill.classList.remove("hidden");
+  } else if (count > 0) {
+    pill.textContent = `Sync ${count} pending`;
+    pill.classList.remove("hidden");
+  } else {
+    pill.classList.add("hidden");
+  }
+}
+
+async function syncOfflineQueue(showToast = true) {
+  if (!navigator.onLine || !window.LPJOffline || !state.user || state.isSyncing) {
+    await updateSyncStatusPill();
+    return;
+  }
+  const items = await window.LPJOffline.queueList(state.user.id);
+  if (!items.length) {
+    await updateSyncStatusPill();
+    return;
+  }
+
+  state.isSyncing = true;
+  await updateSyncStatusPill();
+
+  let synced = 0;
+  try {
+    // Refresh live CSRF token before replaying queued writes
+    const freshMe = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+    if (freshMe.ok) {
+      const profile = await freshMe.json();
+      state.csrfToken = profile.csrf_token || state.csrfToken;
+    }
+
+    for (const item of items) {
+      const headers = { "Content-Type": "application/json" };
+      if (state.csrfToken) headers["X-CSRF-Token"] = state.csrfToken;
+      const res = await fetch(item.path, {
+        method: item.method,
+        credentials: "same-origin",
+        headers,
+        body: item.body || undefined,
+      });
+      if (res.ok || res.status === 404 || res.status === 409) {
+        await window.LPJOffline.queueDelete(item.id);
+        if (res.ok) synced += 1;
+      } else {
+        break;
+      }
+    }
+  } catch (_) {
+    // Connectivity dropped mid-sync; remaining items stay safely queued
+  } finally {
+    state.isSyncing = false;
+    await updateSyncStatusPill();
+  }
+
+  if (synced > 0) {
+    if (showToast) toast(`Synced ${synced} offline ${synced === 1 ? "change" : "changes"}.`);
+    await loadChapter();
+    if (state.activeView === "stream") {
+      if (state.streamStage === "reader") await loadStreamPage(true);
+      else await loadBookshelfSummary();
+    } else if (state.activeView === "analytics") {
+      await loadPersonalAnalytics();
+    } else if (state.activeView === "business") {
+      await loadBusinessCockpit();
+    }
+  }
+}
+
+function isQueueableOfflineWrite(path, method, body) {
+  if (!method || method === "GET" || body instanceof FormData) return false;
+  return (
+    path.startsWith("/api/journal/captures") ||
+    path.startsWith("/api/journal/chapter") ||
+    path.startsWith("/api/journal/decisions") ||
+    path.startsWith("/api/journal/signals") ||
+    path.startsWith("/api/studio/preferences")
+  );
+}
+
+async function applyOptimisticOfflineWrite(path, method, bodyStr) {
+  const uid = activeOfflineUserId();
+  let parsed = {};
+  try { parsed = bodyStr ? JSON.parse(bodyStr) : {}; } catch (_) {}
+
+  if (path === "/api/journal/chapter" && method === "PUT" && parsed.entry_date) {
+    const chapterPath = `/api/journal/chapter/${parsed.entry_date}`;
+    const existing = (await window.LPJOffline.cacheGet(uid, chapterPath)) || {
+      id: "offline-chapter",
+      entry_date: parsed.entry_date,
+      top_outcomes: [],
+      captures: [],
+    };
+    const merged = Object.assign({}, existing, parsed);
+    await window.LPJOffline.cachePut(uid, chapterPath, merged);
+    return merged;
+  }
+
+  if (path === "/api/journal/captures" && method === "POST") {
+    const targetDate = parsed.entry_date || state.activeDate;
+    const chapterPath = `/api/journal/chapter/${targetDate}`;
+    const existing = (await window.LPJOffline.cacheGet(uid, chapterPath)) || {
+      id: "offline-chapter",
+      entry_date: targetDate,
+      top_outcomes: [],
+      captures: [],
+    };
+    const offlineCap = {
+      id: `offline-${Date.now()}`,
+      entry_date: targetDate,
+      captured_at: new Date().toISOString(),
+      modality: parsed.modality || "text",
+      raw_text: parsed.raw_text || "",
+      transcript: parsed.transcript || null,
+      media_url: null,
+      audio_duration_sec: null,
+      domain: parsed.domain || "personal",
+      visibility: parsed.visibility || "private",
+      sentiment_score: 0,
+      is_pinned: false,
+      signals: [
+        {
+          id: `osig-${Date.now()}`,
+          capture_id: `offline-${Date.now()}`,
+          entry_date: targetDate,
+          pillar: parsed.pillar_hint || (parsed.domain === "business" ? "work_business" : "mind"),
+          domain: parsed.domain || "personal",
+          signal_type: "queued",
+          title: (parsed.raw_text || "").slice(0, 80),
+          detail: parsed.raw_text || "",
+          sentiment: 0,
+          energy_impact: 0,
+          business_value_score: 0,
+          status: "active",
+          tags: ["offline-queued"],
+        },
+      ],
+    };
+    existing.captures = [offlineCap].concat(existing.captures || []);
+    await window.LPJOffline.cachePut(uid, chapterPath, existing);
+    return offlineCap;
+  }
+
+  if (path === "/api/studio/preferences" && method === "PATCH") {
+    const nextStudio = parsed.studio_config
+      ? Object.assign({}, state.user.studio_config, parsed.studio_config)
+      : state.user.studio_config;
+    const nextPillars = parsed.pillars_config || state.user.pillars_config;
+    if (state.user) {
+      state.user.studio_config = nextStudio;
+      state.user.pillars_config = nextPillars;
+      await window.LPJOffline.cachePut("global", "__last_profile__", state.user);
+    }
+    return { studio_config: nextStudio, pillars_config: nextPillars };
+  }
+
+  return { status: "queued_offline" };
+}
+
 async function api(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
   const headers = Object.assign({}, options.headers || {});
-  if (state.csrfToken && options.method && options.method !== "GET") {
+  if (state.csrfToken && method !== "GET") {
     headers["X-CSRF-Token"] = state.csrfToken;
   }
   if (options.body && !(options.body instanceof FormData) && !headers["Content-Type"]) {
     headers["Content-Type"] = "application/json";
   }
-  const res = await fetch(
-    path,
-    Object.assign({ credentials: "same-origin", cache: "no-store" }, options, { headers })
-  );
-  if (res.status === 204) return null;
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.detail || "Request failed.");
+
+  try {
+    if (!navigator.onLine) {
+      throw new TypeError("Browser is offline.");
+    }
+    const res = await fetch(
+      path,
+      Object.assign({ credentials: "same-origin", cache: "no-store" }, options, { headers })
+    );
+    if (res.status === 204) return null;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || "Request failed.");
+    }
+    if (method === "GET" && window.LPJOffline) {
+      const uid = path === "/api/studio/catalog" ? "global" : activeOfflineUserId();
+      window.LPJOffline.cachePut(uid, path, data);
+      if (path === "/api/auth/me" && data && data.id) {
+        window.LPJOffline.cachePut("global", "__last_profile__", data);
+      }
+    }
+    return data;
+  } catch (err) {
+    const isNetworkErr = !navigator.onLine || err instanceof TypeError;
+    if (!isNetworkErr || !window.LPJOffline) {
+      throw err;
+    }
+
+    if (method === "GET") {
+      const uid = path === "/api/studio/catalog" ? "global" : activeOfflineUserId();
+      const cached = await window.LPJOffline.cacheGet(uid, path);
+      if (cached !== null) {
+        updateSyncStatusPill();
+        return cached;
+      }
+      if (path.startsWith("/api/journal/chapter/")) {
+        const entryDate = path.split("/").pop();
+        updateSyncStatusPill();
+        return { id: "", entry_date: entryDate, top_outcomes: [], captures: [] };
+      }
+      if (path === "/api/auth/me") {
+        const lastProfile = await window.LPJOffline.cacheGet("global", "__last_profile__");
+        if (lastProfile) {
+          updateSyncStatusPill();
+          return lastProfile;
+        }
+      }
+      throw new Error("Offline; this view has not been cached yet.");
+    }
+
+    if (isQueueableOfflineWrite(path, method, options.body) && state.user) {
+      await window.LPJOffline.queueAdd(state.user.id, {
+        path,
+        method,
+        body: typeof options.body === "string" ? options.body : null,
+      });
+      const optimistic = await applyOptimisticOfflineWrite(
+        path,
+        method,
+        typeof options.body === "string" ? options.body : null
+      );
+      await updateSyncStatusPill();
+      toast("Saved offline; will sync automatically when online.");
+      return optimistic;
+    }
+
+    throw new Error("Offline; connect to the internet to complete this action.");
   }
-  return data;
 }
 
 /* Theme and Design Studio Application */
@@ -1821,14 +2061,19 @@ async function bootApp() {
 function onAuthenticated(profile) {
   state.user = profile;
   state.csrfToken = profile.csrf_token || "";
+  if (window.LPJOffline && profile && profile.id) {
+    window.LPJOffline.cachePut("global", "__last_profile__", profile);
+  }
   $("auth-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
   $("user-greeting").textContent = profile.full_name;
   applyStudioTheme(profile.studio_config);
   populatePillarSelect();
   updateHeroDate();
+  updateSyncStatusPill();
   loadChapter();
   loadPersonalAnalytics();
+  if (navigator.onLine) syncOfflineQueue(false);
 }
 
 /* Event Bindings */
@@ -1890,12 +2135,37 @@ function bindEvents() {
   };
 
   $("btn-logout").onclick = async () => {
+    const uid = state.user && state.user.id;
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    if (window.LPJOffline) {
+      await window.LPJOffline.clearUserOfflineData(uid);
+      await window.LPJOffline.cachePut("global", "__last_profile__", null);
+    }
     state.user = null;
     state.csrfToken = "";
+    updateSyncStatusPill();
     $("app-shell").classList.add("hidden");
     $("auth-screen").classList.remove("hidden");
   };
+
+  if ($("btn-sync-status")) {
+    $("btn-sync-status").onclick = () => {
+      if (!navigator.onLine) {
+        toast("Currently offline; queued changes sync automatically once connected.");
+      } else {
+        syncOfflineQueue(true);
+      }
+    };
+  }
+
+  window.addEventListener("online", () => {
+    toast("Back online; syncing offline changes.");
+    syncOfflineQueue(true);
+  });
+  window.addEventListener("offline", () => {
+    updateSyncStatusPill();
+    toast("Offline mode active; entries save locally and sync later.");
+  });
 
   document.querySelectorAll(".nav-pill, .dock-btn").forEach((btn) => {
     btn.onclick = () => switchView(btn.dataset.view);
@@ -2692,7 +2962,12 @@ function bindEvents() {
     const ok = window.confirm("Permanently erase your account and all encrypted journal records?");
     if (!ok) return;
     try {
+      const uid = state.user && state.user.id;
       await api("/api/auth/account", { method: "DELETE" });
+      if (window.LPJOffline) {
+        await window.LPJOffline.clearUserOfflineData(uid);
+        await window.LPJOffline.cachePut("global", "__last_profile__", null);
+      }
       toast("Account permanently erased.");
       state.user = null;
       $("app-shell").classList.add("hidden");

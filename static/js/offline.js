@@ -1,0 +1,150 @@
+/* Life Pause Journal Offline Engine: tenant-scoped IndexedDB read cache and write sync queue. */
+
+(function () {
+  const DB_NAME = "life-pause-offline-v1";
+  const DB_VERSION = 1;
+  const CACHE_STORE = "kv_cache";
+  const QUEUE_STORE = "sync_queue";
+
+  let dbPromise = null;
+
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      if (!("indexedDB" in window)) {
+        reject(new Error("IndexedDB unavailable."));
+        return;
+      }
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(CACHE_STORE)) {
+          db.createObjectStore(CACHE_STORE, { keyPath: "key" });
+        }
+        if (!db.objectStoreNames.contains(QUEUE_STORE)) {
+          const qs = db.createObjectStore(QUEUE_STORE, { keyPath: "id", autoIncrement: true });
+          qs.createIndex("by_user", "userId", { unique: false });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    return dbPromise;
+  }
+
+  async function withStore(storeName, mode, fn) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, mode);
+      const store = tx.objectStore(storeName);
+      const result = fn(store);
+      tx.oncomplete = () => resolve(result && result.result !== undefined ? result.result : result);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  function scopedKey(userId, path) {
+    return `${userId || "anon"}::${path}`;
+  }
+
+  async function cachePut(userId, path, value) {
+    try {
+      await withStore(CACHE_STORE, "readwrite", (store) =>
+        store.put({
+          key: scopedKey(userId, path),
+          userId: userId || "anon",
+          path,
+          value,
+          updatedAt: Date.now(),
+        })
+      );
+    } catch (_) {}
+  }
+
+  async function cacheGet(userId, path) {
+    try {
+      const rec = await withStore(CACHE_STORE, "readonly", (store) =>
+        store.get(scopedKey(userId, path))
+      );
+      return rec ? rec.value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function queueAdd(userId, item) {
+    return withStore(QUEUE_STORE, "readwrite", (store) =>
+      store.add({
+        userId: userId || "anon",
+        path: item.path,
+        method: item.method,
+        body: item.body || null,
+        createdAt: Date.now(),
+      })
+    );
+  }
+
+  async function queueList(userId) {
+    try {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(QUEUE_STORE, "readonly");
+        const idx = tx.objectStore(QUEUE_STORE).index("by_user");
+        const req = idx.getAll(userId || "anon");
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function queueDelete(id) {
+    try {
+      await withStore(QUEUE_STORE, "readwrite", (store) => store.delete(id));
+    } catch (_) {}
+  }
+
+  async function clearUserOfflineData(userId) {
+    try {
+      const db = await openDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction([CACHE_STORE, QUEUE_STORE], "readwrite");
+        const cStore = tx.objectStore(CACHE_STORE);
+        const qStore = tx.objectStore(QUEUE_STORE);
+
+        const cReq = cStore.openCursor();
+        cReq.onsuccess = (ev) => {
+          const cursor = ev.target.result;
+          if (!cursor) return;
+          if (!userId || cursor.value.userId === userId) {
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+
+        const qReq = qStore.openCursor();
+        qReq.onsuccess = (ev) => {
+          const cursor = ev.target.result;
+          if (!cursor) return;
+          if (!userId || cursor.value.userId === userId) {
+            cursor.delete();
+          }
+          cursor.continue();
+        };
+
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch (_) {}
+  }
+
+  window.LPJOffline = {
+    cachePut,
+    cacheGet,
+    queueAdd,
+    queueList,
+    queueDelete,
+    clearUserOfflineData,
+  };
+})();

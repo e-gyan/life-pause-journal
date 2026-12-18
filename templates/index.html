@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.10.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.11.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -126,6 +126,7 @@
       </nav>
 
       <div class="top-nav-right">
+        <button type="button" id="btn-sync-status" class="sync-pill hidden" title="Offline sync status"></button>
         <span id="user-greeting" class="user-pill"></span>
         <button type="button" id="btn-logout" class="btn btn-ghost btn-sm">Sign Out</button>
       </div>
@@ -722,6 +723,7 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=0.10.0" defer></script>
+  <script src="/static/js/offline.js?v=0.11.0" defer></script>
+  <script src="/static/js/app.js?v=0.11.0" defer></script>
 </body>
 </html>
