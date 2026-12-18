@@ -34,6 +34,14 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+}
+
+button, input, textarea, select {
+  font-family: var(--font-body);
+}
+
 /* Artistic Canvas Textures and SVG Patterns */
 body[data-pattern="linen-grain"],
 .pattern-swatch[data-pattern="linen-grain"] {
@@ -3141,4 +3149,82 @@ body[data-mode="dark"] .card {
   .closeout-pulse-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Phase 2: Living Theme Brief and Semantic Ask My Year */
+.theme-brief-card {
+  --brief-color: var(--primary);
+  border-left: 6px solid var(--brief-color);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--brief-color) 10%, var(--surface)) 0%,
+    var(--surface) 78%
+  );
+  padding: 16px 18px;
+  gap: 10px;
+}
+
+.theme-brief-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.theme-brief-kicker {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.theme-brief-narrative {
+  font-size: 0.94rem;
+  line-height: 1.56;
+  color: var(--ink);
+  margin: 0;
+}
+
+.theme-brief-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
+.ask-answer-card {
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: linear-gradient(
+    140deg,
+    color-mix(in srgb, var(--primary) 11%, var(--surface)) 0%,
+    var(--canvas) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--primary) 32%, var(--border));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ask-match-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ask-match-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }

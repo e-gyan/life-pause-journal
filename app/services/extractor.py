@@ -356,6 +356,7 @@ def get_ai_engine_status() -> dict[str, Any]:
         "gemini_key_configured": gemini_key,
         "gemini_model": settings.gemini_model.strip() or "gemini-4-carbon",
         "gemini_transcribe_model": settings.gemini_transcribe_model.strip() or "gemini-transcribe-1",
+        "gemini_embedding_model": settings.gemini_embedding_model.strip() or "gemini-embedding-2",
         "gemini_thinking_level": settings.gemini_thinking_level.strip().lower() or "high",
         "gemini_suggest_thinking_level": settings.gemini_suggest_thinking_level.strip().lower() or "low",
         "pii_redaction_proxy": True,

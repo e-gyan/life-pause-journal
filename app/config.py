@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     google_api_key: str = ""
     gemini_model: str = "gemini-4-carbon"
     gemini_transcribe_model: str = "gemini-transcribe-1"
+    gemini_embedding_model: str = "gemini-embedding-2"
+    embedding_dimensions: int = 768
     gemini_thinking_level: str = "high"
     gemini_suggest_thinking_level: str = "low"
 

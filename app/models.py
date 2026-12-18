@@ -222,6 +222,26 @@ class EntityMention(Base):
     energy_impact: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False)
 
 
+class CaptureEmbedding(Base):
+    """Semantic embedding vector per capture supporting pgvector on Postgres and JSON fallback on SQLite."""
+
+    __tablename__ = "capture_embeddings"
+    __table_args__ = (Index("idx_embeddings_user_date", "user_id", "entry_date"),)
+
+    capture_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("captures.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    entry_date: Mapped[date] = mapped_column(Date, nullable=False)
+    domain: Mapped[str] = mapped_column(String(20), default="personal", nullable=False)
+    model: Mapped[str] = mapped_column(String(64), default="local-semantic", nullable=False)
+    dimensions: Mapped[int] = mapped_column(Integer, default=768, nullable=False)
+    embedding_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
 class AuditLog(Base):
     """Compliance audit trail storing non-PII operational metadata."""
 

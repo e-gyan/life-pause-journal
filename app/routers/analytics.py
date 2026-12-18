@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import User
 from app.routers.deps import get_current_user
+from app.schemas import SemanticAskRequest
 from app.services.analytics import compute_business_cockpit, compute_personal_analytics, search_my_year
+from app.services.memory import semantic_ask_my_year
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
@@ -56,3 +58,13 @@ async def ask_my_year(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     return await search_my_year(db, user, query=q, domain_filter=domain)
+
+
+@router.post("/ask")
+async def semantic_ask_my_year_endpoint(
+    payload: SemanticAskRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Hybrid pgvector/cosine semantic retrieval plus grounded Gemini synthesis for Ask My Year."""
+    return await semantic_ask_my_year(db, user, query=payload.query, limit=payload.limit)

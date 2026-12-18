@@ -1172,11 +1172,52 @@ function renderBookshelf(summary) {
   }
 }
 
+let themeBriefSeq = 0;
+
+async function loadLivingThemeBrief(themeId) {
+  const card = $("stream-theme-brief");
+  if (!card || !state.user) return;
+  const reqId = ++themeBriefSeq;
+  const pMeta = themeId && themeId !== "all" ? getPillarMeta(themeId) : { name: "All Life Themes", color: "var(--primary)" };
+  card.style.setProperty("--brief-color", pMeta.color || "var(--primary)");
+  card.innerHTML = `<div class="muted-label">Synthesizing Living Theme Brief for ${escapeHtml(pMeta.name)}...</div>`;
+  card.classList.remove("hidden");
+
+  try {
+    const brief = await api("/api/journal/stream/theme-brief", {
+      method: "POST",
+      body: JSON.stringify({ pillar: themeId || "all" }),
+    });
+    if (reqId !== themeBriefSeq) return;
+    const patternsHtml = (brief.recurring_patterns || []).length
+      ? `<ul class="theme-brief-list">${brief.recurring_patterns.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>`
+      : "";
+    const srcBadge = brief.source === "gemini" ? `✦ ${brief.model}` : "Living Summary";
+    card.innerHTML = `
+      <div class="theme-brief-head">
+        <div>
+          <div class="theme-brief-kicker">Living Theme Brief ; Chapter So Far</div>
+          <strong>${escapeHtml(brief.pillar_name)}</strong>
+        </div>
+        <div class="btn-group">
+          <span class="art-chip">${escapeHtml(brief.momentum_tone || "Steady")}</span>
+          <span class="art-chip">${escapeHtml(srcBadge)}</span>
+        </div>
+      </div>
+      <p class="theme-brief-narrative">${escapeHtml(brief.chapter_so_far || "")}</p>
+      ${patternsHtml}
+      ${brief.open_thread ? `<div class="muted-label"><strong>Open Thread:</strong> ${escapeHtml(brief.open_thread)}</div>` : ""}`;
+  } catch (_) {
+    if (reqId === themeBriefSeq) card.classList.add("hidden");
+  }
+}
+
 async function openThemeReader(themeId, options = {}) {
   state.refStreamTheme = themeId || "all";
   state.editingCaptureId = null;
   state.mobileDetailOpen = Boolean(options.focusCaptureId);
   setStreamStage("reader");
+  loadLivingThemeBrief(state.refStreamTheme);
   await loadStreamPage(true, options.focusCaptureId || null);
 }
 
@@ -2502,7 +2543,8 @@ function renderDesignStudio() {
         (f) => `
         <button type="button" class="font-card ${activeFontId === f.id ? "active" : ""}" data-font-id="${escapeHtml(f.id)}">
           <span class="font-preview-sample" style="font-family:${escapeHtml(f.font_display)}">Aa ; Pause 2027</span>
-          <strong>${escapeHtml(f.name)}</strong>
+          <strong style="font-family:${escapeHtml(f.font_display)};font-size:1rem;">${escapeHtml(f.name)}</strong>
+          <span class="art-chip" style="align-self:flex-start;">${escapeHtml(f.stack_label || f.name)}</span>
           <span class="muted-label" style="font-family:${escapeHtml(f.font_body)}">${escapeHtml(f.description)}</span>
         </button>`
       )
@@ -3246,26 +3288,92 @@ function bindEvents() {
   $("business-start").onchange = () => applyCustomDateRange($("business-start"), $("business-end"));
   $("business-end").onchange = () => applyCustomDateRange($("business-start"), $("business-end"));
 
-  $("btn-year-search").onclick = async () => {
-    const q = $("year-search-input").value.trim();
+  const runSemanticAsk = async (rawQuery) => {
+    const q = (rawQuery || $("year-search-input").value || "").trim();
     if (!q) return;
+    $("year-search-input").value = q;
+    const out = $("year-search-results");
+    out.innerHTML = '<p class="muted-label">Searching your semantic archive...</p>';
     try {
-      const res = await api(`/api/analytics/search?q=${encodeURIComponent(q)}`);
-      $("year-search-results").innerHTML = res.matches.length
+      const res = await api("/api/analytics/ask", {
+        method: "POST",
+        body: JSON.stringify({ query: q, limit: 8 }),
+      });
+      const badges = [
+        res.answer_source === "gemini" ? "✦ Gemini 4 Carbon" : "Smart Local Answer",
+        res.pgvector_used ? "pgvector" : (res.embedding_source || "semantic"),
+        res.pii_redacted_count ? `${res.pii_redacted_count} PII masked` : null,
+      ]
+        .filter(Boolean)
+        .map((b) => `<span class="art-chip">${escapeHtml(b)}</span>`)
+        .join("");
+
+      const takeawaysHtml = (res.takeaways || []).length
+        ? `<ul class="theme-brief-list">${res.takeaways.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`
+        : "";
+
+      const answerCard = `
+        <div class="ask-answer-card">
+          <div class="ask-match-head">
+            <strong>Synthesized Answer</strong>
+            <div class="btn-group">${badges}</div>
+          </div>
+          <p class="theme-brief-narrative">${escapeHtml(res.answer || "")}</p>
+          ${takeawaysHtml}
+        </div>`;
+
+      const matchesHtml = (res.matches || []).length
         ? res.matches
-            .map(
-              (m) => `
-              <div class="insight-box">
-                <strong>${escapeHtml(m.entry_date)} ; ${escapeHtml(m.type)} ; ${escapeHtml(m.domain)}</strong>
-                <div>${escapeHtml(m.snippet)}</div>
-              </div>`
-            )
+            .map((m) => {
+              const pMeta = getPillarMeta(m.pillar || "mind");
+              const pct = Math.round((Number(m.similarity) || 0) * 100);
+              return `
+                <div class="ask-match-card">
+                  <div class="ask-match-head">
+                    <div class="btn-group">
+                      <span class="signal-chip-dot" style="background:${escapeHtml(pMeta.color)}"></span>
+                      <strong>${escapeHtml(m.entry_date)} ; ${escapeHtml(pMeta.short)} ; ${escapeHtml(m.domain)}</strong>
+                      <span class="art-chip">${pct}% match</span>
+                    </div>
+                    <button type="button" class="btn btn-soft btn-sm" data-ask-open-day="${escapeHtml(m.entry_date)}">Open Day →</button>
+                  </div>
+                  <div class="muted-label">${escapeHtml(m.snippet)}</div>
+                </div>`;
+            })
             .join("")
-        : '<p class="muted-label">No matching records found.</p>';
+        : '<p class="muted-label">No matching entries found in your archive.</p>';
+
+      out.innerHTML = answerCard + matchesHtml;
     } catch (err) {
-      toast(err.message);
+      out.innerHTML = `<p class="muted-label">${escapeHtml(err.message)}</p>`;
     }
   };
+
+  $("btn-year-search").onclick = () => runSemanticAsk();
+  if ($("year-search-input")) {
+    $("year-search-input").addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        runSemanticAsk();
+      }
+    });
+  }
+  if ($("ask-starter-pills")) {
+    $("ask-starter-pills").onclick = (ev) => {
+      const btn = ev.target.closest("[data-ask-prompt]");
+      if (btn) runSemanticAsk(btn.dataset.askPrompt);
+    };
+  }
+  if ($("year-search-results")) {
+    $("year-search-results").onclick = (ev) => {
+      const openBtn = ev.target.closest("[data-ask-open-day]");
+      if (!openBtn) return;
+      state.activeDate = openBtn.dataset.askOpenDay;
+      updateHeroDate();
+      switchView("today");
+      loadChapter();
+    };
+  }
 
   $("btn-copy-digest").onclick = async () => {
     try {

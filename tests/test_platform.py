@@ -1029,6 +1029,181 @@ def test_phase1_pii_proxy_voice_transcribe_and_evening_closeout(isolated_env: Pa
         assert c_data["tomorrow_prompt"]
 
 
+def test_phase2_semantic_ask_my_year_living_theme_brief_and_typography_stacks(isolated_env: Path, monkeypatch) -> None:
+    import json
+    from datetime import date
+    from types import SimpleNamespace
+
+    import google.genai as genai
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+    import app.services.memory as memory_mod
+
+    memory_mod._THEME_BRIEF_CACHE.clear()
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-phase2-gemini-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-4-carbon")
+    monkeypatch.setenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-2")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    embed_calls: list[dict] = []
+    interaction_calls: list[dict] = []
+
+    class _FakeModels:
+        def embed_content(self, **kwargs):
+            embed_calls.append(kwargs)
+            content = str(kwargs.get("contents", "")).lower()
+            # Deterministic 768-dim orthogonal-ish test vectors separating energy/sleep vs pricing/sales
+            vec = [0.01] * 768
+            if "sleep" in content or "energy" in content or "walk" in content:
+                vec[0] = 1.0
+                vec[1] = 0.8
+            elif "pricing" in content or "client" in content or "revenue" in content:
+                vec[2] = 1.0
+                vec[3] = 0.8
+            else:
+                vec[4] = 1.0
+            return SimpleNamespace(embeddings=[SimpleNamespace(values=vec)])
+
+    class _FakeInteractions:
+        def create(self, **kwargs):
+            interaction_calls.append(kwargs)
+            schema_props = kwargs.get("response_format", {}).get("schema", {}).get("properties", {})
+            if "chapter_so_far" in schema_props:
+                return SimpleNamespace(
+                    output_text=json.dumps(
+                        {
+                            "momentum_tone": "Rising",
+                            "chapter_so_far": "Consistent morning walks and 8-hour sleep lifted focus and energy across recent days.",
+                            "recurring_patterns": [
+                                "Protecting sleep drives peak morning clarity.",
+                                "Short outdoor walks reset afternoon energy.",
+                            ],
+                            "open_thread": "Keep defending your sleep boundary on busy client days.",
+                        }
+                    )
+                )
+            if "takeaways" in schema_props:
+                # Confirm PII was masked outbound before reaching Gemini
+                assert "coach@wellness.io" not in kwargs["input"]
+                assert "[EMAIL_1]" in kwargs["input"]
+                return SimpleNamespace(
+                    output_text=json.dumps(
+                        {
+                            "answer": "Your highest energy followed 8 hours of sleep, morning walks, and check-ins with [EMAIL_1].",
+                            "takeaways": ["Prioritize 8 hours of sleep before heavy strategy days."],
+                        }
+                    )
+                )
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "overall_sentiment": 0.7,
+                        "dominant_pillar": "body",
+                        "signals": [
+                            {
+                                "pillar": "body",
+                                "domain": "personal",
+                                "signal_type": "habit",
+                                "title": "Protected sleep and morning walk boosted energy",
+                                "detail": "High clarity after eight hours of sleep.",
+                                "sentiment": 0.8,
+                                "energy_impact": 2,
+                                "business_value_score": 1,
+                                "tags": ["sleep", "energy"],
+                            }
+                        ],
+                        "decisions": [],
+                        "entities": [],
+                    }
+                )
+            )
+
+    class _FakeClient:
+        def __init__(self, api_key: str, http_options=None):
+            self.models = _FakeModels()
+            self.interactions = _FakeInteractions()
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+
+    app = create_app()
+    with TestClient(app) as client:
+        # 1. Verify Typography pairings expose real stack labels and font families
+        cat = client.get("/api/studio/catalog").json()
+        fonts = cat["themes"]["fonts"]
+        assert len(fonts) == 5
+        assert all(f.get("stack_label") and f.get("font_display") and f.get("font_body") for f in fonts)
+        assert any("Bricolage Grotesque" in f["stack_label"] for f in fonts)
+        assert any("Instrument Serif" in f["stack_label"] for f in fonts)
+
+        user = _register_user(client, "phase2@example.com", "Phase Two Builder")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+        today_str = date.today().isoformat()
+
+        # 2. Save two distinct captures (auto-creates gemini-embedding-2 vectors)
+        c1 = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "modality": "text",
+                "raw_text": "Slept 8 hours and took a crisp morning walk; energy peaked after emailing coach@wellness.io.",
+                "domain": "personal",
+                "visibility": "private",
+                "pillar_hint": "body",
+            },
+        )
+        assert c1.status_code == 201
+        cap_id = c1.json()["id"]
+        assert client.patch(f"/api/journal/captures/{cap_id}/pin", headers=headers).status_code == 200
+
+        c2 = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "modality": "text",
+                "raw_text": "Closed enterprise client pricing pilot and increased quarterly revenue forecast.",
+                "domain": "business",
+                "visibility": "business_workspace",
+                "pillar_hint": "work_business",
+            },
+        )
+        assert c2.status_code == 201
+
+        # 3. Verify Semantic Ask My Year retrieves sleep/energy entry #1, masks PII outbound, and restores locally
+        ask_res = client.post(
+            "/api/analytics/ask",
+            headers=headers,
+            json={"query": "What lifted my energy and sleep recovery?", "limit": 5},
+        )
+        assert ask_res.status_code == 200
+        ask_data = ask_res.json()
+        assert ask_data["answer_source"] == "gemini"
+        assert ask_data["embedding_source"] == "gemini-embedding-2"
+        assert ask_data["pii_redacted_count"] == 1
+        assert "coach@wellness.io" in ask_data["answer"]
+        assert ask_data["matches"][0]["id"] == cap_id
+        assert len(embed_calls) >= 3
+
+        # 4. Verify Living Theme Brief for 'body' synthesizes trajectory and caches cleanly
+        brief_res = client.post(
+            "/api/journal/stream/theme-brief",
+            headers=headers,
+            json={"pillar": "body"},
+        )
+        assert brief_res.status_code == 200
+        brief_data = brief_res.json()
+        assert brief_data["source"] == "gemini"
+        assert brief_data["momentum_tone"] == "Rising"
+        assert brief_data["pinned_count"] == 1
+        assert len(brief_data["recurring_patterns"]) == 2
+        assert brief_data["open_thread"]
+
+
+
 
 
 

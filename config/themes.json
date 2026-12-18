@@ -240,6 +240,7 @@
     {
       "id": "modern-atelier",
       "name": "Modern Atelier",
+      "stack_label": "Bricolage Grotesque + DM Sans",
       "description": "Playful expressive display with crisp minimalist body.",
       "font_display": "'Bricolage Grotesque', system-ui, sans-serif",
       "font_body": "'DM Sans', system-ui, sans-serif"
@@ -247,6 +248,7 @@
     {
       "id": "editorial-classic",
       "name": "Editorial Classic",
+      "stack_label": "Instrument Serif + DM Sans",
       "description": "Refined magazine serif headlines with clean sans body.",
       "font_display": "'Instrument Serif', Georgia, serif",
       "font_body": "'DM Sans', system-ui, sans-serif"
@@ -254,6 +256,7 @@
     {
       "id": "warm-storyteller",
       "name": "Warm Storyteller",
+      "stack_label": "Fraunces + Plus Jakarta Sans",
       "description": "Organic literary serif paired with friendly modern sans.",
       "font_display": "'Fraunces', Georgia, serif",
       "font_body": "'Plus Jakarta Sans', system-ui, sans-serif"
@@ -261,6 +264,7 @@
     {
       "id": "executive-geometric",
       "name": "Executive Geometric",
+      "stack_label": "Space Grotesk + DM Sans",
       "description": "Sharp architectural headlines with effortless clarity.",
       "font_display": "'Space Grotesk', system-ui, sans-serif",
       "font_body": "'DM Sans', system-ui, sans-serif"
@@ -268,7 +272,8 @@
     {
       "id": "apple-native",
       "name": "Apple System Native",
-      "description": "Pure SF Pro native clarity across macOS and iOS.",
+      "stack_label": "SF Pro (Apple) / System UI",
+      "description": "Native OS clarity using SF Pro on macOS/iOS and Segoe UI on Windows.",
       "font_display": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif",
       "font_body": "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif"
     }

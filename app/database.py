@@ -110,16 +110,34 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 
 
 def _ensure_additive_migrations(sync_conn) -> None:
-    """Safely add new columns to existing local or cloud databases without data loss."""
+    """Safely add new columns and pgvector support to local or cloud databases without data loss."""
     inspector = inspect(sync_conn)
-    if "captures" in inspector.get_table_names():
+    dialect = sync_conn.dialect.name
+    tables = set(inspector.get_table_names())
+
+    if "captures" in tables:
         cols = {col["name"] for col in inspector.get_columns("captures")}
         if "is_pinned" not in cols:
-            dialect = sync_conn.dialect.name
             default_expr = "FALSE" if dialect == "postgresql" else "0"
             sync_conn.execute(
                 text(f"ALTER TABLE captures ADD COLUMN is_pinned BOOLEAN NOT NULL DEFAULT {default_expr}")
             )
+
+    if dialect == "postgresql" and "capture_embeddings" in tables:
+        try:
+            sync_conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            emb_cols = {col["name"] for col in inspector.get_columns("capture_embeddings")}
+            if "embedding_vec" not in emb_cols:
+                sync_conn.execute(text("ALTER TABLE capture_embeddings ADD COLUMN embedding_vec vector(768)"))
+            sync_conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS idx_capture_embeddings_vec "
+                    "ON capture_embeddings USING hnsw (embedding_vec vector_cosine_ops)"
+                )
+            )
+        except Exception:
+            # Graceful fallback: JSON cosine similarity remains fully operational
+            pass
 
 
 async def init_db(database_url: str | None = None) -> None:

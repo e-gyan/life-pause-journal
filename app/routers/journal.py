@@ -30,6 +30,7 @@ from app.schemas import (
     DecisionReviewRequest,
     SignalOut,
     SignalStatusUpdateRequest,
+    ThemeBriefRequest,
 )
 from app.security import get_vault
 from app.services.defaults import load_default_pillars
@@ -42,6 +43,7 @@ from app.services.extractor import (
     suggest_for_draft_ai,
     transcribe_voice_to_insight,
 )
+from app.services.memory import generate_living_theme_brief, upsert_capture_embedding
 from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
@@ -197,6 +199,16 @@ async def suggest_capture_metadata(
         user_pillars=user.pillars_config or load_default_pillars(),
         user_id=user.id,
     )
+
+
+@router.post("/stream/theme-brief")
+async def journal_stream_theme_brief(
+    payload: ThemeBriefRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return a Living Theme Brief ('Chapter So Far') synthesized for a Life Theme in Journal Stream."""
+    return await generate_living_theme_brief(db, user, pillar_id=payload.pillar)
 
 
 @router.get("/stream/summary")
@@ -574,6 +586,15 @@ async def create_capture(
         chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
     chapter.dominant_pillar = extracted.dominant_pillar
 
+    await upsert_capture_embedding(
+        db,
+        user_id=user.id,
+        capture_id=capture.id,
+        entry_date=target_date,
+        domain=payload.domain,
+        raw_text=source_text,
+    )
+
     txid = await get_pg_txid(db)
     await db.commit()
     if txid:
@@ -655,6 +676,15 @@ async def update_capture(
         if scores:
             chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
         chapter.dominant_pillar = extracted.dominant_pillar
+
+    await upsert_capture_embedding(
+        db,
+        user_id=user.id,
+        capture_id=capture.id,
+        entry_date=capture.entry_date,
+        domain=capture.domain,
+        raw_text=cleaned_text,
+    )
 
     txid = await get_pg_txid(db)
     await db.commit()

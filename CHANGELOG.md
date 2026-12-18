@@ -4,6 +4,15 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.17.0] - 2026-12-18
+
+### Added
+- **Phase 2: Semantic "Ask My Year" with Neon `pgvector` and `gemini-embedding-2` (`app/services/memory.py`, `app/models.py`, `POST /api/analytics/ask`):** Added `capture_embeddings` table with automatic Neon Postgres `pgvector` (`vector(768)` + HNSW cosine index) migration and SQLite JSON cosine fallback, auto-embedding on capture save/edit, lazy historical backfill, PII-redacted `gemini-4-carbon` grounded answer synthesis, starter prompt chips, and ranked `% match` cards with `Open Day` jumps.
+- **Phase 2: Living Theme Briefs (`POST /api/journal/stream/theme-brief`, `#stream-theme-brief`):** Displays an auto-updating "Chapter So Far" card at the top of any Life Theme in Journal Stream with momentum tone, narrative trajectory, recurring patterns (prioritizing pinned gems), and open thread focus cue.
+
+### Fixed
+- **Typography Loading, Global Display Headings, and Real Typeface Previews (`templates/index.html`, `config/themes.json`, `static/css/app.css`, `static/js/app.js`):** Consolidated all 6 Google Font families into a single verified `display=swap` stylesheet, applied `var(--font-display)` globally across `h1` through `h4` and `var(--font-body)` across interactive controls so font switching visibly transforms every screen, and added explicit typeface `stack_label` badges and true display-font titles on every Design Studio Typography card.
+
 ## [0.16.0] - 2026-12-18
 
 ### Added

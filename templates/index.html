@@ -13,13 +13,8 @@
   <link rel="apple-touch-icon" href="/static/assets/art/icon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.16.0">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.17.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -336,6 +331,8 @@
             <span id="reader-count-label" class="muted-label">0 entries</span>
           </div>
 
+          <article id="stream-theme-brief" class="card theme-brief-card hidden"></article>
+
           <div id="stream-split-layout" class="reader-split">
             <aside id="stream-master-pane" class="reader-master-pane">
               <div id="stream-master-list" class="stack-sm"></div>
@@ -425,12 +422,17 @@
             <div class="card-header">
               <div>
                 <h3>Ask My Year</h3>
-                <p class="muted-label">Instant search across decrypted entries, decisions, #tags, and @mentions.</p>
+                <p class="muted-label">Semantic pgvector search and grounded AI answers across your decrypted entries and decisions.</p>
               </div>
             </div>
             <div class="inline-add">
-              <input type="search" id="year-search-input" placeholder="Search wins, blockers, people, or decisions">
-              <button type="button" id="btn-year-search" class="btn btn-primary btn-sm">Search</button>
+              <input type="search" id="year-search-input" placeholder="Ask a question (e.g. What boosted my energy?) or search #tags and @Name">
+              <button type="button" id="btn-year-search" class="btn btn-primary btn-sm">Ask</button>
+            </div>
+            <div class="viz-pill-rail" id="ask-starter-pills">
+              <button type="button" class="viz-pill-btn" data-ask-prompt="What boosted my energy and focus recently?">What boosted my energy?</button>
+              <button type="button" class="viz-pill-btn" data-ask-prompt="What were my biggest business wins and client signals?">Top business wins</button>
+              <button type="button" class="viz-pill-btn" data-ask-prompt="What recurring blockers or friction appeared lately?">Recurring blockers</button>
             </div>
             <div id="year-search-results" class="stack-sm"></div>
           </article>
@@ -816,8 +818,8 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.16.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.16.0" defer></script>
-  <script src="/static/js/app.js?v=0.16.0" defer></script>
+  <script src="/static/js/offline.js?v=0.17.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.17.0" defer></script>
+  <script src="/static/js/app.js?v=0.17.0" defer></script>
 </body>
 </html>

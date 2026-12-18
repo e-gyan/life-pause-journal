@@ -108,6 +108,15 @@ class CardDescriptionsRequest(BaseModel):
     cards: list[CardDescriptorItem] = Field(min_length=1, max_length=24)
 
 
+class SemanticAskRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=300)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+class ThemeBriefRequest(BaseModel):
+    pillar: str = Field(default="all", max_length=64)
+
+
 class SignalStatusUpdateRequest(BaseModel):
     status: Literal["active", "in_progress", "resolved", "archived"]
 
