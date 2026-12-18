@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.13.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.14.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -161,13 +161,17 @@
           <div class="stack-lg">
             <article class="card composer-card">
               <div class="card-header">
-                <h3>Quick Capture</h3>
+                <div class="composer-title-group">
+                  <h3>Quick Capture</h3>
+                  <button type="button" id="ai-engine-pill" class="ai-engine-pill hidden" title="Inspect active AI extraction engine"></button>
+                </div>
                 <div class="segmented" id="domain-selector">
                   <button type="button" class="seg-btn active" data-domain="personal">Personal</button>
                   <button type="button" class="seg-btn" data-domain="business">Business</button>
                   <button type="button" class="seg-btn" data-domain="both">Both</button>
                 </div>
               </div>
+              <div id="ai-engine-info" class="ai-engine-info hidden"></div>
 
               <div class="format-toolbar" id="capture-format-bar" role="toolbar" aria-label="Text formatting">
                 <button type="button" class="fmt-btn" data-fmt="bold" title="Bold (Ctrl+B)"><strong>B</strong></button>
@@ -475,6 +479,8 @@
               <div id="biz-momentum-ring" class="biz-momentum-box"></div>
             </div>
 
+            <div id="biz-signal-mix" class="biz-mix-wrap hidden"></div>
+
             <div id="biz-next-focus" class="biz-next-focus hidden"></div>
 
             <div class="biz-digest-footer">
@@ -723,8 +729,8 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.13.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.13.0" defer></script>
-  <script src="/static/js/app.js?v=0.13.0" defer></script>
+  <script src="/static/js/offline.js?v=0.14.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.14.0" defer></script>
+  <script src="/static/js/app.js?v=0.14.0" defer></script>
 </body>
 </html>

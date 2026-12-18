@@ -2610,3 +2610,456 @@ body[data-mode="dark"] .card {
   border-color: color-mix(in srgb, var(--secondary) 55%, var(--border));
   background: color-mix(in srgb, var(--secondary) 16%, var(--surface));
 }
+
+/* Interactive Visual Intelligence Suite (v0.14.0) */
+.composer-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-engine-pill {
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: transform 0.18s var(--spring-bounce), background 0.16s ease;
+}
+
+.ai-engine-pill.ai-active {
+  border-color: color-mix(in srgb, var(--secondary) 55%, var(--border));
+  background: color-mix(in srgb, var(--secondary) 14%, var(--surface));
+}
+
+.ai-engine-pill:hover {
+  transform: translateY(-1px);
+}
+
+.ai-engine-info {
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--primary) 7%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
+  font-size: 0.82rem;
+  line-height: 1.48;
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: swiftEnter 0.22s var(--spring);
+}
+
+/* Interactive Signal Chips and Expandable Signal Inspector */
+.signal-chip-btn {
+  --sig-color: var(--primary);
+  border: 1.5px solid color-mix(in srgb, var(--sig-color) 50%, var(--border));
+  background: color-mix(in srgb, var(--sig-color) 9%, var(--surface));
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: transform 0.16s var(--spring-bounce), background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.signal-chip-btn:hover,
+.signal-chip-btn.active {
+  background: color-mix(in srgb, var(--sig-color) 20%, var(--surface));
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--sig-color) 22%, transparent);
+  transform: translateY(-1px);
+}
+
+.signal-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--sig-color);
+  flex-shrink: 0;
+}
+
+.signal-chip-tone {
+  font-size: 0.68rem;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.signal-inspector-drawer {
+  margin-top: 8px;
+  padding: 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--card-pillar, var(--primary)) 7%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--card-pillar, var(--primary)) 32%, var(--border));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: swiftEnter 0.22s var(--spring);
+}
+
+.signal-inspector-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.signal-inspector-title {
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.signal-inspector-detail {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.signal-meters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.signal-meter-box {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.signal-meter-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.sentiment-track {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+
+.sentiment-mid {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+
+.sentiment-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  transition: width 0.25s var(--spring), left 0.25s var(--spring);
+}
+
+.signal-tag-link {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.signal-tag-link:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  transform: translateY(-1px);
+}
+
+/* Interactive Radar Layout and Spotlight */
+.viz-radar-layout {
+  display: grid;
+  grid-template-columns: minmax(250px, 310px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+  width: 100%;
+}
+
+.viz-radar-svg-box {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.radar-hit-node {
+  cursor: pointer;
+  transition: r 0.18s ease, opacity 0.18s ease;
+}
+
+.radar-axis-label {
+  cursor: pointer;
+  user-select: none;
+  transition: fill 0.15s ease, font-weight 0.15s ease;
+}
+
+.viz-spotlight-card {
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--spot-color, var(--primary));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-card);
+}
+
+.viz-spotlight-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.viz-spotlight-title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.viz-progress-bar {
+  height: 9px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+
+.viz-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--spot-color, var(--primary));
+  transition: width 0.3s var(--spring);
+}
+
+.viz-pill-rail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.viz-pill-btn {
+  --pill-color: var(--primary);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: transform 0.16s var(--spring-bounce), background 0.16s ease, border-color 0.16s ease;
+}
+
+.viz-pill-btn.active {
+  background: color-mix(in srgb, var(--pill-color) 18%, var(--surface));
+  border-color: var(--pill-color);
+  font-weight: 700;
+}
+
+/* Interactive Multi-Metric Rhythm Explorer */
+.viz-trends-shell {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.viz-metric-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.viz-trend-svg-wrap {
+  width: 100%;
+  overflow-x: auto;
+  padding: 4px 0;
+}
+
+.viz-trend-hit {
+  cursor: pointer;
+  fill: transparent;
+}
+
+.viz-trend-hit:hover {
+  fill: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.viz-day-inspector {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.viz-day-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.viz-day-chip {
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Interactive 2D Entity Energy vs Sentiment Quadrant */
+.viz-quadrant-shell {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.viz-quadrant-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.35fr) minmax(220px, 0.9fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.viz-quadrant-canvas {
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 10px;
+}
+
+.quadrant-bubble {
+  cursor: pointer;
+  transition: transform 0.18s var(--spring-bounce), opacity 0.18s ease;
+}
+
+.entity-card.interactive {
+  cursor: pointer;
+  transition: transform 0.18s var(--spring-bounce), border-color 0.16s ease, box-shadow 0.18s ease;
+}
+
+.entity-card.interactive:hover,
+.entity-card.interactive.active {
+  border-color: var(--primary);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card);
+}
+
+/* Interactive Business Signal Mix Bar */
+.biz-mix-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--canvas));
+  border: 1px solid var(--border);
+}
+
+.biz-mix-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.biz-mix-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-alt);
+  gap: 2px;
+}
+
+.biz-mix-seg {
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  height: 100%;
+  transition: opacity 0.16s ease, filter 0.16s ease;
+}
+
+.biz-mix-seg:hover {
+  filter: brightness(1.08);
+}
+
+.biz-mix-seg.win { background: #169873; }
+.biz-mix-seg.opportunity { background: #E8A838; }
+.biz-mix-seg.blocker { background: #D95D39; }
+
+.biz-mix-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.biz-topic-chip,
+.biz-person-chip {
+  cursor: pointer;
+  transition: transform 0.16s var(--spring-bounce), border-color 0.16s ease;
+}
+
+.biz-topic-chip:hover,
+.biz-person-chip:hover {
+  transform: translateY(-1px);
+  border-color: var(--primary);
+}
+
+@media (max-width: 900px) {
+  .viz-radar-layout,
+  .viz-quadrant-layout {
+    grid-template-columns: 1fr;
+  }
+}

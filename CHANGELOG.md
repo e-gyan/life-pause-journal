@@ -4,6 +4,16 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.14.0] - 2026-12-18
+
+### Added
+- **Interactive Signal Intelligence Inspector (`static/js/app.js`, `static/css/app.css`):** Upgraded extracted signal chips on every journal entry into interactive triggers that expand an inline Signal Intelligence Drawer displaying the synthesized title, faithful detail, visual Sentiment and Energy gauges, Business Leverage pips, clickable `#tag` stream filters, and one-click status cycling.
+- **Interactive Analytics Visual Suite:**
+  - **Life Themes Balance Radar:** Added interactive vertex selection, live Theme Spotlight card with score bar and health status, mobile pill rail, and one-click `Open Theme in Stream` drilldown.
+  - **Multi-Metric Rhythm Explorer:** Upgraded Trends chart with live toggle pills for Energy, Focus, Mood, Stress, Sleep, and Deep Work, smooth SVG polylines with area shading, interactive day crosshair inspector, and `Open Day` jump.
+  - **Life Graph 2D Quadrant Plot:** Added an interactive Energy vs. Sentiment bubble plot (`Energizers` vs. `Friction`) with type filter pills, spotlight insights, and one-click `Search Notes` drilldown.
+- **Interactive Business Cockpit and AI Transparency:** Added a clickable Business Signal Mix bar (`Wins`, `Opportunities`, `Blockers`) that filters the Chronicle directly, clickable `#topic` and `@person` briefing chips, dual Confidence vs. Outcome calibration bars on scored decisions, and an interactive Quick Capture AI engine status badge (`#ai-engine-pill`).
+
 ## [0.13.0] - 2026-12-18
 
 ### Added

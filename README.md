@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.13.0`  
+**Version:** `0.14.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -20,8 +20,8 @@ The platform separates private reflection from executive business signals, allow
 | :--- | :--- |
 | **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), real-time `#tag`, `@mention`, and Life Theme draft suggestions, voice memo, photo, Life Theme colored stream grouping with inline editing, and 60-second pulse sliders. |
 | **Journal Stream** | Apple-style Life Theme Bookshelf Bento Grid with Pinned Reference Gems, Focused Master-Detail Reader, pagination (`25` per page), search, domain filter, Open Day jump, and inline modification. |
-| **Personal Analytics** | Automatic Life Themes balance radar, streak tracking, sleep and deep-work correlations, and an entity energy matrix. |
-| **Business Cockpit** | Editorial Executive Briefing with live momentum score, focus topics, stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, Decision Ledger, and 1-click executive digest. |
+| **Personal Analytics** | Interactive Life Themes balance radar with live Theme Spotlight and Stream drilldown, multi-metric Rhythm Explorer (Energy, Focus, Mood, Stress, Sleep, Deep Work), 2D Energy vs. Sentiment Quadrant bubble plot, and peak-day correlations. |
+| **Business Cockpit** | Editorial Executive Briefing with live momentum score, clickable Signal Mix bar (Wins, Opportunities, Blockers), interactive focus topics and stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, dual-bar Decision Calibration Ledger, and 1-click executive digest. |
 | **Zero-Code Design Studio** | Users modify colorful palettes, artistic textures, background patterns, cover artwork, and Life Themes directly in the UI or JSON config. |
 | **Enterprise PII Security** | Field-level authenticated encryption at rest, keyed blind-index lookup, memory-hard scrypt hashing, CSRF protection, and GDPR export or erasure. |
 | **Flexible Deployment** | Runs immediately on local SQLite in WAL mode for swift performance; scales seamlessly on Neon with Lakebase Postgres, Neon Auth, Object Storage, AI Gateway, Functions, and Realtime. |

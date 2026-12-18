@@ -37,6 +37,13 @@ const state = {
   analyticsPanel: null,
   businessPanel: null,
   studioPanel: null,
+  aiStatus: null,
+  expandedSignalByCapture: {},
+  selectedRadarIdx: 0,
+  trendMetrics: ["energy_am", "focus_pm", "mood_pm"],
+  selectedTrendIdx: null,
+  selectedEntityIdx: 0,
+  entityTypeFilter: "all",
   chapter: null,
   pendingMediaUrl: null,
   pendingModality: "text",
@@ -796,12 +803,72 @@ function renderSingleCaptureCard(cap, options = {}) {
       </article>`;
   }
 
-  const chips = (cap.signals || [])
+  const signals = cap.signals || [];
+  const activeSigId = state.expandedSignalByCapture[cap.id] || null;
+  const activeSig = signals.find((s) => s.id === activeSigId) || null;
+
+  const chips = signals
     .map((s) => {
       const p = getPillarMeta(s.pillar);
-      return `<span class="signal-chip" style="border-color:${escapeHtml(p.color)}">${escapeHtml(p.short)}: ${escapeHtml(s.signal_type)}</span>`;
+      const isSelected = activeSig && activeSig.id === s.id;
+      const sentIcon = s.sentiment >= 0.2 ? "↗" : s.sentiment <= -0.2 ? "↘" : "•";
+      const valTag = s.business_value_score > 0 ? ` ; ${s.business_value_score}/5` : "";
+      const typeLabel = String(s.signal_type || "signal").replace(/_/g, " ");
+      return `<button type="button" class="signal-chip-btn ${isSelected ? "active" : ""}" style="--sig-color:${escapeHtml(p.color)}" data-inspect-signal="${escapeHtml(s.id)}" data-inspect-capture="${escapeHtml(cap.id)}" title="Click to inspect extracted signal details"><span class="signal-chip-dot"></span><span>${escapeHtml(p.short)}: ${escapeHtml(typeLabel)}</span><span class="signal-chip-tone">${sentIcon}${escapeHtml(valTag)}</span></button>`;
     })
     .join("");
+
+  let inspectorHtml = "";
+  if (activeSig) {
+    const sp = getPillarMeta(activeSig.pillar);
+    const sentPct = Math.round(((activeSig.sentiment + 1) / 2) * 100);
+    const sentLeft = activeSig.sentiment >= 0 ? 50 : sentPct;
+    const sentWidth = Math.max(4, Math.abs(sentPct - 50));
+    const sentColor = activeSig.sentiment >= 0.2 ? "#169873" : activeSig.sentiment <= -0.2 ? "#D95D39" : "#E8A838";
+    const sentWord = activeSig.sentiment >= 0.25 ? "Positive" : activeSig.sentiment <= -0.25 ? "Friction" : "Balanced";
+    const energyLabel =
+      activeSig.energy_impact >= 2
+        ? "+2 Peak Boost"
+        : activeSig.energy_impact === 1
+          ? "+1 Energizing"
+          : activeSig.energy_impact === -1
+            ? "-1 Light Drain"
+            : activeSig.energy_impact <= -2
+              ? "-2 Heavy Drain"
+              : "0 Neutral";
+    const tagLinks = (activeSig.tags || [])
+      .map((t) => `<button type="button" class="signal-tag-link" data-filter-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`)
+      .join("");
+    inspectorHtml = `
+      <div class="signal-inspector-drawer" style="--card-pillar:${escapeHtml(sp.color)}">
+        <div class="signal-inspector-head">
+          <div>
+            <div class="signal-inspector-title">${escapeHtml(activeSig.title || sp.name)}</div>
+            <div class="muted-label">${escapeHtml(sp.name)} ; ${escapeHtml(String(activeSig.signal_type).replace(/_/g, " "))} ; ${escapeHtml(activeSig.domain)}</div>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn btn-soft btn-sm" data-inline-signal-status="${escapeHtml(activeSig.id)}" data-inline-signal-capture="${escapeHtml(cap.id)}" title="Click to cycle signal status">${escapeHtml(activeSig.status || "active")}</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-inspect-signal="${escapeHtml(activeSig.id)}" data-inspect-capture="${escapeHtml(cap.id)}">Close</button>
+          </div>
+        </div>
+        ${activeSig.detail ? `<div class="signal-inspector-detail">${escapeHtml(activeSig.detail)}</div>` : ""}
+        <div class="signal-meters-grid">
+          <div class="signal-meter-box">
+            <div class="signal-meter-label"><span>Sentiment</span><span>${escapeHtml(sentWord)} (${activeSig.sentiment >= 0 ? "+" : ""}${activeSig.sentiment})</span></div>
+            <div class="sentiment-track"><span class="sentiment-mid"></span><span class="sentiment-fill" style="left:${sentLeft}%;width:${sentWidth}%;background:${sentColor}"></span></div>
+          </div>
+          <div class="signal-meter-box">
+            <div class="signal-meter-label"><span>Energy Impact</span><span>${escapeHtml(energyLabel)}</span></div>
+            <div class="sentiment-track"><span class="sentiment-mid"></span><span class="sentiment-fill" style="left:${activeSig.energy_impact >= 0 ? 50 : 50 + activeSig.energy_impact * 25}%;width:${Math.max(4, Math.abs(activeSig.energy_impact) * 25)}%;background:${activeSig.energy_impact >= 0 ? "#169873" : "#D95D39"}"></span></div>
+          </div>
+          <div class="signal-meter-box">
+            <div class="signal-meter-label"><span>Business Leverage</span><span>${activeSig.business_value_score}/5</span></div>
+            <div>${renderValuePips(activeSig.business_value_score)}</div>
+          </div>
+        </div>
+        ${tagLinks ? `<div class="chip-row">${tagLinks}</div>` : ""}
+      </div>`;
+  }
 
   let mediaHtml = "";
   if (cap.media_url) {
@@ -830,6 +897,7 @@ function renderSingleCaptureCard(cap, options = {}) {
       <div class="capture-body formatted-body">${renderFormattedText(cap.raw_text || cap.transcript || "")}</div>
       ${mediaHtml}
       <div class="chip-row">${chips}</div>
+      ${inspectorHtml}
     </article>`;
 }
 
@@ -1613,76 +1681,143 @@ function renderAnalyticsKpis(k) {
 }
 
 function renderRadarSvg(pillars) {
-  if (!pillars || pillars.length < 3 || pillars.length > 10) {
-    $("radar-chart").innerHTML =
+  const host = $("radar-chart");
+  if (!host) return;
+  if (!pillars || !pillars.length) {
+    host.innerHTML = '<p class="muted-label">Add life themes in Design Studio to view balance.</p>';
+    return;
+  }
+
+  const totalSignals = pillars.reduce((acc, p) => acc + (p.count || 0), 0);
+  if (state.selectedRadarIdx >= pillars.length || state.selectedRadarIdx < 0) {
+    state.selectedRadarIdx = 0;
+  }
+  const active = pillars[state.selectedRadarIdx] || pillars[0];
+  const sharePct = totalSignals ? Math.round(((active.count || 0) / totalSignals) * 100) : 0;
+  const healthBadge =
+    (active.score || 0) >= 70
+      ? "Thriving"
+      : (active.score || 0) >= 35
+        ? "Balanced"
+        : "Needs Attention";
+
+  const spotlightHtml = `
+    <div class="viz-spotlight-card" style="--spot-color:${escapeHtml(active.color || "#D95D39")}">
+      <div class="viz-spotlight-top">
+        <div class="viz-spotlight-title">${escapeHtml(active.name)}</div>
+        <span class="art-chip">${escapeHtml(healthBadge)}</span>
+      </div>
+      <div class="muted-label">${active.count || 0} extracted ${active.count === 1 ? "signal" : "signals"} ; ${sharePct}% of total focus ; Score ${active.score || 0}%</div>
+      <div class="viz-progress-bar"><div class="viz-progress-fill" style="width:${Math.max(4, active.score || 0)}%"></div></div>
+      <div class="viz-pill-rail">
+        ${pillars
+          .map(
+            (p, idx) => `
+          <button type="button" class="viz-pill-btn ${idx === state.selectedRadarIdx ? "active" : ""}" style="--pill-color:${escapeHtml(p.color)}" data-radar-idx="${idx}">
+            <span class="signal-chip-dot" style="background:${escapeHtml(p.color)}"></span>
+            <span>${escapeHtml(p.short)} (${p.count || 0})</span>
+          </button>`
+          )
+          .join("")}
+      </div>
+      <div class="btn-group">
+        <button type="button" class="btn btn-soft btn-sm" data-radar-open-theme="${escapeHtml(active.id)}">Open Theme in Stream →</button>
+      </div>
+    </div>`;
+
+  let chartVisualHtml = "";
+  if (pillars.length < 3 || pillars.length > 10) {
+    chartVisualHtml =
       '<div style="width:100%;display:flex;flex-direction:column;gap:8px;">' +
-      ((pillars || [])
+      pillars
         .map(
-          (p) => `
-          <div style="width:100%;">
-            <div style="display:flex;justify-content:space-between;font-size:0.84rem;font-weight:600;margin-bottom:4px;">
+          (p, idx) => `
+          <button type="button" class="viz-pill-btn ${idx === state.selectedRadarIdx ? "active" : ""}" style="width:100%;flex-direction:column;align-items:stretch;padding:10px 12px;border-radius:14px;--pill-color:${escapeHtml(p.color)}" data-radar-idx="${idx}">
+            <div style="display:flex;justify-content:space-between;font-size:0.84rem;font-weight:700;margin-bottom:4px;">
               <span>${escapeHtml(p.name)}</span>
               <span>${p.score || 0}% (${p.count || 0})</span>
             </div>
-            <div style="height:10px;border-radius:999px;background:var(--surface-alt);overflow:hidden;">
-              <div style="height:100%;width:${Math.max(8, p.score || 0)}%;background:${escapeHtml(p.color)};border-radius:999px;"></div>
+            <div style="height:9px;border-radius:999px;background:var(--surface-alt);overflow:hidden;">
+              <div style="height:100%;width:${Math.max(6, p.score || 0)}%;background:${escapeHtml(p.color)};border-radius:999px;"></div>
             </div>
-          </div>`
+          </button>`
         )
-        .join("") || '<p class="muted-label">Add life themes in Design Studio to view balance.</p>') +
+        .join("") +
       "</div>";
-    return;
-  }
-  const size = 270;
-  const cx = size / 2;
-  const cy = size / 2;
-  const radius = 92;
-  const n = pillars.length || 7;
+  } else {
+    const size = 288;
+    const cx = size / 2;
+    const cy = size / 2;
+    const radius = 96;
+    const n = pillars.length;
 
-  const rings = [0.25, 0.5, 0.75, 1.0].map((r) => {
-    const pts = pillars
-      .map((_, i) => {
+    const rings = [0.25, 0.5, 0.75, 1.0].map((r) => {
+      const pts = pillars
+        .map((_, i) => {
+          const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
+          return `${cx + Math.cos(angle) * radius * r},${cy + Math.sin(angle) * radius * r}`;
+        })
+        .join(" ");
+      return `<polygon points="${pts}" fill="none" stroke="var(--border)" stroke-width="1" stroke-dasharray="${r === 1 ? "" : "3 3"}"/>`;
+    });
+
+    const axes = pillars.map((p, i) => {
+      const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
+      const x2 = cx + Math.cos(angle) * radius;
+      const y2 = cy + Math.sin(angle) * radius;
+      const lx = cx + Math.cos(angle) * (radius + 26);
+      const ly = cy + Math.sin(angle) * (radius + 26);
+      const isAct = i === state.selectedRadarIdx;
+      return `
+        <line x1="${cx}" y1="${cy}" x2="${x2}" y2="${y2}" stroke="${isAct ? escapeHtml(p.color) : "var(--border)"}" stroke-width="${isAct ? 2.2 : 1}"/>
+        <text class="radar-axis-label" data-radar-idx="${i}" x="${lx}" y="${ly}" text-anchor="middle" dominant-baseline="middle" font-size="${isAct ? 12 : 10.5}" font-weight="${isAct ? 800 : 600}" fill="${isAct ? escapeHtml(p.color) : "var(--ink)"}">${escapeHtml(p.short)}</text>`;
+    });
+
+    const dataPts = pillars
+      .map((p, i) => {
+        const ratio = Math.max(0.12, (p.score || 0) / 100);
         const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-        return `${cx + Math.cos(angle) * radius * r},${cy + Math.sin(angle) * radius * r}`;
+        return `${cx + Math.cos(angle) * radius * ratio},${cy + Math.sin(angle) * radius * ratio}`;
       })
       .join(" ");
-    return `<polygon points="${pts}" fill="none" stroke="var(--border)" stroke-width="1"/>`;
-  });
 
-  const axes = pillars.map((p, i) => {
-    const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-    const x2 = cx + Math.cos(angle) * radius;
-    const y2 = cy + Math.sin(angle) * radius;
-    const lx = cx + Math.cos(angle) * (radius + 24);
-    const ly = cy + Math.sin(angle) * (radius + 24);
-    return `
-      <line x1="${cx}" y1="${cy}" x2="${x2}" y2="${y2}" stroke="var(--border)" stroke-width="1"/>
-      <text x="${lx}" y="${ly}" text-anchor="middle" dominant-baseline="middle" font-size="11" font-weight="600" fill="var(--ink)">${escapeHtml(p.short)}</text>`;
-  });
-
-  const dataPts = pillars
-    .map((p, i) => {
+    const dots = pillars.map((p, i) => {
       const ratio = Math.max(0.12, (p.score || 0) / 100);
       const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-      return `${cx + Math.cos(angle) * radius * ratio},${cy + Math.sin(angle) * radius * ratio}`;
-    })
-    .join(" ");
+      const x = cx + Math.cos(angle) * radius * ratio;
+      const y = cy + Math.sin(angle) * radius * ratio;
+      const isAct = i === state.selectedRadarIdx;
+      return `
+        ${isAct ? `<circle cx="${x}" cy="${y}" r="11" fill="${escapeHtml(p.color)}" fill-opacity="0.22"/>` : ""}
+        <circle class="radar-hit-node" data-radar-idx="${i}" cx="${x}" cy="${y}" r="${isAct ? 7 : 5}" fill="${escapeHtml(p.color)}" stroke="#fff" stroke-width="2"><title>${escapeHtml(p.name)}: ${p.score || 0}% (${p.count || 0})</title></circle>`;
+    });
 
-  const dots = pillars.map((p, i) => {
-    const ratio = Math.max(0.12, (p.score || 0) / 100);
-    const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
-    const x = cx + Math.cos(angle) * radius * ratio;
-    const y = cy + Math.sin(angle) * radius * ratio;
-    return `<circle cx="${x}" cy="${y}" r="5" fill="${escapeHtml(p.color)}" stroke="#fff" stroke-width="1.5"/>`;
-  });
+    chartVisualHtml = `
+      <div class="viz-radar-svg-box">
+        <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Interactive Life Themes Balance">
+          ${rings.join("")}
+          ${axes.join("")}
+          <polygon points="${dataPts}" fill="var(--primary)" fill-opacity="0.2" stroke="var(--primary)" stroke-width="2.5"/>
+          ${dots.join("")}
+        </svg>
+      </div>`;
+  }
 
-  $("radar-chart").innerHTML = `
-    <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="Life Themes Balance">
-      ${rings.join("")}
-      ${axes.join("")}
-      <polygon points="${dataPts}" fill="var(--primary)" fill-opacity="0.22" stroke="var(--primary)" stroke-width="2.5"/>
-      ${dots.join("")}
-    </svg>`;
+  host.innerHTML = `<div class="viz-radar-layout">${chartVisualHtml}${spotlightHtml}</div>`;
+
+  host.onclick = (ev) => {
+    const idxEl = ev.target.closest("[data-radar-idx]");
+    if (idxEl) {
+      state.selectedRadarIdx = parseInt(idxEl.dataset.radarIdx, 10) || 0;
+      renderRadarSvg(pillars);
+      return;
+    }
+    const openBtn = ev.target.closest("[data-radar-open-theme]");
+    if (openBtn) {
+      switchView("stream");
+      openThemeReader(openBtn.dataset.radarOpenTheme);
+    }
+  };
 }
 
 function renderDriftAlerts(alerts) {
@@ -1691,35 +1826,163 @@ function renderDriftAlerts(alerts) {
     : '<div class="insight-box">All active life themes are balanced within this window.</div>';
 }
 
+const TREND_METRIC_CATALOG = [
+  { key: "energy_am", label: "Energy (AM)", color: "#D95D39", max: 5, unit: "/5" },
+  { key: "focus_pm", label: "Focus (PM)", color: "#169873", max: 5, unit: "/5" },
+  { key: "mood_pm", label: "Mood (PM)", color: "#7C5CFF", max: 5, unit: "/5" },
+  { key: "stress_pm", label: "Stress (PM)", color: "#E05286", max: 5, unit: "/5" },
+  { key: "sleep_hours", label: "Sleep", color: "#1D6FA5", max: 10, unit: "h" },
+  { key: "deep_work_hours", label: "Deep Work", color: "#E8A838", max: 8, unit: "h" },
+];
+
 function renderTrendsSvg(trends) {
+  const host = $("trends-chart");
+  if (!host) return;
   if (!trends.length) {
-    $("trends-chart").innerHTML = '<p class="muted-label">No Daily Pulse entries logged in this date range.</p>';
+    host.innerHTML = '<p class="muted-label">No Daily Pulse entries logged in this date range.</p>';
     return;
   }
-  const slice = trends.slice(-21);
-  const width = 420;
-  const height = 160;
-  const pad = 20;
-  const slotW = Math.floor((width - pad * 2) / Math.max(slice.length, 1));
-  const barW = Math.max(10, Math.min(34, slotW - 6));
 
-  const bars = slice
-    .map((row, idx) => {
-      const x = pad + idx * slotW + Math.floor((slotW - barW) / 2);
-      const energyH = ((row.energy_am || 0) / 5) * (height - 46);
-      const focusH = ((row.focus_pm || 0) / 5) * (height - 46);
-      const label = row.date.slice(5);
-      return `
-        <rect x="${x}" y="${height - 24 - energyH}" width="${Math.floor(barW / 2)}" height="${energyH}" rx="3" fill="var(--primary)"/>
-        <rect x="${x + Math.floor(barW / 2) + 1}" y="${height - 24 - focusH}" width="${Math.floor(barW / 2)}" height="${focusH}" rx="3" fill="var(--secondary)"/>
-        <text x="${x + barW / 2}" y="${height - 8}" text-anchor="middle" font-size="9" fill="var(--ink-muted)">${escapeHtml(label)}</text>`;
+  const slice = trends.slice(-24);
+  if (state.selectedTrendIdx == null || state.selectedTrendIdx >= slice.length || state.selectedTrendIdx < 0) {
+    state.selectedTrendIdx = slice.length - 1;
+  }
+  const activeMetrics = TREND_METRIC_CATALOG.filter((m) => state.trendMetrics.includes(m.key));
+  const metricsToDraw = activeMetrics.length ? activeMetrics : [TREND_METRIC_CATALOG[0]];
+
+  const width = 560;
+  const height = 210;
+  const padL = 32;
+  const padR = 16;
+  const padT = 16;
+  const padB = 30;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const stepX = slice.length > 1 ? plotW / (slice.length - 1) : 0;
+
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map((frac) => {
+    const y = padT + plotH * (1 - frac);
+    const val = Math.round(frac * 5);
+    return `
+      <line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="var(--border)" stroke-width="1" stroke-dasharray="${frac === 0 ? "" : "3 3"}"/>
+      <text x="${padL - 8}" y="${y + 3}" text-anchor="end" font-size="9" fill="var(--ink-muted)">${val}</text>`;
+  });
+
+  const seriesHtml = metricsToDraw
+    .map((metric) => {
+      const pts = slice
+        .map((row, idx) => {
+          const raw = row[metric.key];
+          if (raw == null) return null;
+          const x = slice.length > 1 ? padL + idx * stepX : padL + plotW / 2;
+          const norm = Math.max(0, Math.min(1, Number(raw) / metric.max));
+          const y = padT + plotH * (1 - norm);
+          return { x, y, val: raw, idx };
+        })
+        .filter(Boolean);
+
+      if (!pts.length) return "";
+      const poly = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      const area =
+        pts.length > 1
+          ? `<polygon points="${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} ${poly} ${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)}" fill="${metric.color}" fill-opacity="0.09"/>`
+          : "";
+      const circles = pts
+        .map((p) => {
+          const isSel = p.idx === state.selectedTrendIdx;
+          return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isSel ? 5.5 : 3.2}" fill="${metric.color}" stroke="#fff" stroke-width="${isSel ? 2 : 1.2}"/>`;
+        })
+        .join("");
+
+      return `${area}<polyline points="${poly}" fill="none" stroke="${metric.color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>${circles}`;
     })
     .join("");
 
-  $("trends-chart").innerHTML = `
-    <svg width="100%" viewBox="0 0 ${width} ${height}" role="img" aria-label="Energy and Focus Trend">
-      ${bars}
-    </svg>`;
+  const selX = slice.length > 1 ? padL + state.selectedTrendIdx * stepX : padL + plotW / 2;
+  const hitSlotW = slice.length > 1 ? Math.max(16, stepX) : plotW;
+  const hitsAndLabels = slice
+    .map((row, idx) => {
+      const x = slice.length > 1 ? padL + idx * stepX : padL + plotW / 2;
+      const showLabel = slice.length <= 10 || idx === 0 || idx === slice.length - 1 || idx % Math.ceil(slice.length / 7) === 0 || idx === state.selectedTrendIdx;
+      return `
+        <rect class="viz-trend-hit" data-trend-idx="${idx}" x="${(x - hitSlotW / 2).toFixed(1)}" y="${padT}" width="${hitSlotW.toFixed(1)}" height="${plotH + 20}"/>
+        ${showLabel ? `<text x="${x.toFixed(1)}" y="${height - 9}" text-anchor="middle" font-size="9.5" font-weight="${idx === state.selectedTrendIdx ? 700 : 500}" fill="${idx === state.selectedTrendIdx ? "var(--primary)" : "var(--ink-muted)"}">${escapeHtml(row.date.slice(5))}</text>` : ""}`;
+    })
+    .join("");
+
+  const selRow = slice[state.selectedTrendIdx];
+  const dayPretty = new Date(selRow.date + "T12:00:00").toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+
+  const metricChips = [
+    selRow.energy_am != null ? `Energy ${selRow.energy_am}/5` : null,
+    selRow.focus_pm != null ? `Focus ${selRow.focus_pm}/5` : null,
+    selRow.mood_pm != null ? `Mood ${selRow.mood_pm}/5` : null,
+    selRow.stress_pm != null ? `Stress ${selRow.stress_pm}/5` : null,
+    selRow.sleep_hours != null ? `Sleep ${selRow.sleep_hours}h` : null,
+    selRow.deep_work_hours != null ? `Deep Work ${selRow.deep_work_hours}h` : null,
+    selRow.sentiment != null ? `Sentiment ${selRow.sentiment >= 0 ? "+" : ""}${selRow.sentiment}` : null,
+  ]
+    .filter(Boolean)
+    .map((txt) => `<span class="viz-day-chip">${escapeHtml(txt)}</span>`)
+    .join("");
+
+  const togglesHtml = TREND_METRIC_CATALOG.map((m) => {
+    const on = state.trendMetrics.includes(m.key);
+    return `<button type="button" class="viz-pill-btn ${on ? "active" : ""}" style="--pill-color:${m.color}" data-toggle-metric="${m.key}"><span class="signal-chip-dot" style="background:${m.color}"></span><span>${escapeHtml(m.label)}</span></button>`;
+  }).join("");
+
+  host.innerHTML = `
+    <div class="viz-trends-shell">
+      <div class="viz-metric-toggles">${togglesHtml}</div>
+      <div class="viz-trend-svg-wrap">
+        <svg width="100%" viewBox="0 0 ${width} ${height}" role="img" aria-label="Interactive Daily Rhythm Chart">
+          ${gridLines.join("")}
+          <line x1="${selX.toFixed(1)}" y1="${padT}" x2="${selX.toFixed(1)}" y2="${padT + plotH}" stroke="var(--primary)" stroke-width="1.4" stroke-dasharray="4 3" opacity="0.7"/>
+          ${seriesHtml}
+          ${hitsAndLabels}
+        </svg>
+      </div>
+      <div class="viz-day-inspector">
+        <div class="stack-sm" style="gap:6px;">
+          <strong>${escapeHtml(dayPretty)} (${escapeHtml(selRow.date)})</strong>
+          <div class="viz-day-metrics">${metricChips || '<span class="muted-label">No pulse scores recorded on this day.</span>'}</div>
+        </div>
+        <button type="button" class="btn btn-soft btn-sm" data-trend-open-day="${escapeHtml(selRow.date)}">Open Day →</button>
+      </div>
+    </div>`;
+
+  host.onclick = (ev) => {
+    const toggleBtn = ev.target.closest("[data-toggle-metric]");
+    if (toggleBtn) {
+      const key = toggleBtn.dataset.toggleMetric;
+      if (state.trendMetrics.includes(key)) {
+        if (state.trendMetrics.length > 1) {
+          state.trendMetrics = state.trendMetrics.filter((k) => k !== key);
+        }
+      } else {
+        state.trendMetrics = state.trendMetrics.concat([key]);
+      }
+      renderTrendsSvg(trends);
+      return;
+    }
+    const hit = ev.target.closest("[data-trend-idx]");
+    if (hit) {
+      state.selectedTrendIdx = parseInt(hit.dataset.trendIdx, 10) || 0;
+      renderTrendsSvg(trends);
+      return;
+    }
+    const openDay = ev.target.closest("[data-trend-open-day]");
+    if (openDay) {
+      state.activeDate = openDay.dataset.trendOpenDay;
+      updateHeroDate();
+      switchView("today");
+      loadChapter();
+    }
+  };
 }
 
 function renderCorrelations(items) {
@@ -1736,20 +1999,132 @@ function renderCorrelations(items) {
 
 function renderEntityMatrix(entities) {
   const wrap = $("entity-matrix");
+  if (!wrap) return;
   if (!entities.length) {
     wrap.innerHTML = '<p class="muted-label">Use @Name or #topic in your notes to populate your Life Graph.</p>';
     return;
   }
-  wrap.innerHTML = entities
+
+  const typeColors = { person: "#D95D39", topic: "#169873", habit: "#7C5CFF", project: "#1D6FA5" };
+  const typesPresent = ["all"].concat(Array.from(new Set(entities.map((e) => e.entity_type))));
+  const filtered =
+    state.entityTypeFilter === "all"
+      ? entities
+      : entities.filter((e) => e.entity_type === state.entityTypeFilter);
+  const list = filtered.length ? filtered : entities;
+  if (state.selectedEntityIdx >= list.length || state.selectedEntityIdx < 0) {
+    state.selectedEntityIdx = 0;
+  }
+  const active = list[state.selectedEntityIdx] || list[0];
+
+  const qW = 360;
+  const qH = 220;
+  const pad = 28;
+  const midX = qW / 2;
+  const midY = qH / 2;
+  const maxMentions = Math.max(1, ...list.map((e) => e.mention_count || 1));
+
+  const bubbles = list
+    .map((e, idx) => {
+      const sent = Math.max(-1, Math.min(1, Number(e.avg_sentiment) || 0));
+      const eng = Math.max(-2, Math.min(2, Number(e.avg_energy_impact) || 0));
+      const cx = pad + ((sent + 1) / 2) * (qW - pad * 2);
+      const cy = pad + ((2 - eng) / 4) * (qH - pad * 2);
+      const r = 6 + ((e.mention_count || 1) / maxMentions) * 11;
+      const col = typeColors[e.entity_type] || "#D95D39";
+      const isAct = idx === state.selectedEntityIdx;
+      return `
+        ${isAct ? `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${(r + 5).toFixed(1)}" fill="${col}" fill-opacity="0.22"/>` : ""}
+        <circle class="quadrant-bubble" data-entity-idx="${idx}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${col}" fill-opacity="${isAct ? 0.95 : 0.72}" stroke="#fff" stroke-width="${isAct ? 2.2 : 1.2}"><title>${escapeHtml(e.name)} (${e.mention_count}x)</title></circle>`;
+    })
+    .join("");
+
+  const quadInsight =
+    active.avg_energy_impact >= 0 && active.avg_sentiment >= 0
+      ? "Energizer: consistently lifts mood and energy."
+      : active.avg_energy_impact < 0 && active.avg_sentiment < 0
+        ? "Friction Watch: linked with lower energy and stress."
+        : active.avg_sentiment >= 0
+          ? "High-Effort Win: rewarding outcome requiring recovery."
+          : "Neutral Watch: monitor trend over more entries.";
+
+  const filterBar = typesPresent
     .map(
-      (e) => `
-      <div class="entity-card">
+      (t) =>
+        `<button type="button" class="viz-pill-btn ${state.entityTypeFilter === t ? "active" : ""}" style="--pill-color:${typeColors[t] || "var(--primary)"}" data-entity-type="${escapeHtml(t)}">${escapeHtml(t === "all" ? `All (${entities.length})` : t)}</button>`
+    )
+    .join("");
+
+  const quadrantShell = `
+    <div class="viz-quadrant-shell">
+      <div class="viz-pill-rail">${filterBar}</div>
+      <div class="viz-quadrant-layout">
+        <div class="viz-quadrant-canvas">
+          <svg width="100%" viewBox="0 0 ${qW} ${qH}" role="img" aria-label="Energy and Sentiment Quadrant">
+            <rect x="${midX}" y="${pad}" width="${qW - pad - midX}" height="${midY - pad}" fill="#169873" fill-opacity="0.07" rx="6"/>
+            <rect x="${pad}" y="${midY}" width="${midX - pad}" height="${qH - pad - midY}" fill="#D95D39" fill-opacity="0.07" rx="6"/>
+            <line x1="${pad}" y1="${midY}" x2="${qW - pad}" y2="${midY}" stroke="var(--border)" stroke-width="1.2" stroke-dasharray="4 3"/>
+            <line x1="${midX}" y1="${pad}" x2="${midX}" y2="${qH - pad}" stroke="var(--border)" stroke-width="1.2" stroke-dasharray="4 3"/>
+            <text x="${qW - pad - 4}" y="${pad + 12}" text-anchor="end" font-size="9" font-weight="700" fill="#169873">ENERGIZERS</text>
+            <text x="${pad + 4}" y="${qH - pad - 5}" text-anchor="start" font-size="9" font-weight="700" fill="#D95D39">FRICTION</text>
+            <text x="${midX}" y="14" text-anchor="middle" font-size="9" fill="var(--ink-muted)">+ Energy</text>
+            <text x="${midX}" y="${qH - 6}" text-anchor="middle" font-size="9" fill="var(--ink-muted)">- Energy</text>
+            <text x="${qW - 6}" y="${midY - 4}" text-anchor="end" font-size="8.5" fill="var(--ink-muted)">+ Mood</text>
+            <text x="6" y="${midY - 4}" text-anchor="start" font-size="8.5" fill="var(--ink-muted)">- Mood</text>
+            ${bubbles}
+          </svg>
+        </div>
+        <div class="viz-spotlight-card" style="--spot-color:${typeColors[active.entity_type] || "var(--primary)"}">
+          <div class="viz-spotlight-top">
+            <div class="viz-spotlight-title">${escapeHtml(active.name)}</div>
+            <span class="art-chip">${escapeHtml(active.entity_type)}</span>
+          </div>
+          <div class="muted-label">${active.mention_count} ${active.mention_count === 1 ? "mention" : "mentions"} ; Energy ${active.avg_energy_impact >= 0 ? "+" : ""}${active.avg_energy_impact} ; Sentiment ${active.avg_sentiment >= 0 ? "+" : ""}${active.avg_sentiment}</div>
+          <div class="signal-inspector-detail">${escapeHtml(quadInsight)}</div>
+          <div class="btn-group">
+            <button type="button" class="btn btn-soft btn-sm" data-entity-search="${escapeHtml(active.name)}">Search Notes →</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  const cardsHtml = list
+    .map(
+      (e, idx) => `
+      <div class="entity-card interactive ${idx === state.selectedEntityIdx ? "active" : ""}" data-entity-idx="${idx}">
         <strong>${escapeHtml(e.name)}</strong>
         <div class="entity-meta">${escapeHtml(e.entity_type)} ; ${e.mention_count} mentions</div>
         <div class="entity-meta">Energy ${e.avg_energy_impact >= 0 ? "+" : ""}${e.avg_energy_impact} ; Sentiment ${e.avg_sentiment}</div>
       </div>`
     )
     .join("");
+
+  wrap.innerHTML = quadrantShell + cardsHtml;
+
+  wrap.onclick = (ev) => {
+    const typeBtn = ev.target.closest("[data-entity-type]");
+    if (typeBtn) {
+      state.entityTypeFilter = typeBtn.dataset.entityType;
+      state.selectedEntityIdx = 0;
+      renderEntityMatrix(entities);
+      return;
+    }
+    const idxEl = ev.target.closest("[data-entity-idx]");
+    if (idxEl) {
+      state.selectedEntityIdx = parseInt(idxEl.dataset.entityIdx, 10) || 0;
+      renderEntityMatrix(entities);
+      return;
+    }
+    const searchBtn = ev.target.closest("[data-entity-search]");
+    if (searchBtn) {
+      const q = searchBtn.dataset.entitySearch;
+      openAnalyticsPanel("search");
+      if ($("year-search-input")) {
+        $("year-search-input").value = q;
+        $("btn-year-search").click();
+      }
+    }
+  };
 }
 
 /* Business Cockpit */
@@ -1845,12 +2220,68 @@ async function loadBusinessCockpit() {
     $("biz-momentum-ring").innerHTML = renderMomentumRingSvg(momentum);
 
     $("biz-focus-themes").innerHTML = (briefing.focus_themes || [])
-      .map((t) => `<span class="biz-topic-chip">#${escapeHtml(t.tag)} (${t.count})</span>`)
+      .map((t) => `<button type="button" class="biz-topic-chip" data-biz-search="${escapeHtml(t.tag)}">#${escapeHtml(t.tag)} (${t.count})</button>`)
       .join("");
 
     $("biz-key-people").innerHTML = (briefing.key_people || [])
-      .map((p) => `<span class="biz-person-chip">@${escapeHtml(p.name)} ; ${p.mentions}x</span>`)
+      .map((p) => `<button type="button" class="biz-person-chip" data-biz-search="${escapeHtml(p.name)}">@${escapeHtml(p.name)} ; ${p.mentions}x</button>`)
       .join("");
+
+    const mixBox = $("biz-signal-mix");
+    if (mixBox) {
+      const wCnt = (data.wins || []).length;
+      const oCnt = (data.ideas_and_market || []).length;
+      const bCnt = (data.blockers || []).length;
+      const totalMix = wCnt + oCnt + bCnt;
+      if (totalMix > 0) {
+        const wPct = Math.round((wCnt / totalMix) * 100);
+        const oPct = Math.round((oCnt / totalMix) * 100);
+        const bPct = Math.max(0, 100 - wPct - oPct);
+        mixBox.classList.remove("hidden");
+        mixBox.innerHTML = `
+          <div class="biz-mix-head">
+            <span>Business Signal Mix (click any bar or pill to filter Chronicle)</span>
+            <span>${totalMix} active signals</span>
+          </div>
+          <div class="biz-mix-bar">
+            ${wCnt ? `<button type="button" class="biz-mix-seg win" style="width:${wPct}%" data-mix-filter="win" title="Wins: ${wCnt} (${wPct}%)"></button>` : ""}
+            ${oCnt ? `<button type="button" class="biz-mix-seg opportunity" style="width:${oPct}%" data-mix-filter="opportunity" title="Opportunities: ${oCnt} (${oPct}%)"></button>` : ""}
+            ${bCnt ? `<button type="button" class="biz-mix-seg blocker" style="width:${bPct}%" data-mix-filter="blocker" title="Blockers: ${bCnt} (${bPct}%)"></button>` : ""}
+          </div>
+          <div class="biz-mix-legend">
+            <button type="button" class="viz-pill-btn" style="--pill-color:#169873" data-mix-filter="win"><span class="signal-chip-dot" style="background:#169873"></span><span>Wins ${wCnt} (${wPct}%)</span></button>
+            <button type="button" class="viz-pill-btn" style="--pill-color:#E8A838" data-mix-filter="opportunity"><span class="signal-chip-dot" style="background:#E8A838"></span><span>Opportunities ${oCnt} (${oPct}%)</span></button>
+            <button type="button" class="viz-pill-btn" style="--pill-color:#D95D39" data-mix-filter="blocker"><span class="signal-chip-dot" style="background:#D95D39"></span><span>Blockers ${bCnt} (${bPct}%)</span></button>
+          </div>`;
+        mixBox.onclick = (ev) => {
+          const seg = ev.target.closest("[data-mix-filter]");
+          if (!seg) return;
+          state.bizTimelineFilter = seg.dataset.mixFilter;
+          document.querySelectorAll("#biz-timeline-filter .seg-btn").forEach((b) => {
+            b.classList.toggle("active", b.dataset.bfilter === state.bizTimelineFilter);
+          });
+          openBusinessPanel("chronicle");
+          renderBusinessTimeline();
+        };
+      } else {
+        mixBox.classList.add("hidden");
+      }
+    }
+
+    const wireBizChipSearch = (el) => {
+      if (!el) return;
+      el.onclick = (ev) => {
+        const chip = ev.target.closest("[data-biz-search]");
+        if (!chip) return;
+        const q = chip.dataset.bizSearch;
+        state.refStreamQuery = q;
+        if ($("stream-search-input")) $("stream-search-input").value = q;
+        switchView("stream");
+        openThemeReader("all");
+      };
+    };
+    wireBizChipSearch($("biz-focus-themes"));
+    wireBizChipSearch($("biz-key-people"));
 
     const nextBox = $("biz-next-focus");
     if (briefing.next_focus && briefing.next_focus.length) {
@@ -1931,6 +2362,7 @@ async function loadBusinessCockpit() {
               ${d.actual_outcome ? `<div class="insight-box">Actual Outcome: ${escapeHtml(d.actual_outcome)}</div>` : ""}
               <div class="biz-chronicle-head">
                 <span class="muted-label">Confidence ${d.confidence_score}/10 <span class="confidence-bar"><span class="confidence-fill" style="width:${d.confidence_score * 10}%"></span></span></span>
+                ${d.outcome_score != null ? `<span class="muted-label">Outcome ${d.outcome_score}/5 <span class="confidence-bar"><span class="confidence-fill" style="width:${d.outcome_score * 20}%;background:#169873"></span></span></span>` : ""}
                 <span class="muted-label">Review ${escapeHtml(d.review_date)} ; ${escapeHtml(d.status)}</span>
               </div>
             </article>`
@@ -2109,6 +2541,36 @@ async function startNeonRealtimeSync() {
   }
 }
 
+async function loadAiEngineStatus() {
+  const pill = $("ai-engine-pill");
+  const info = $("ai-engine-info");
+  if (!pill) return;
+  try {
+    const status = await api("/api/journal/ai-status");
+    state.aiStatus = status;
+    const isGemini = status.active_provider === "gemini";
+    const isGateway = status.active_provider === "neon_ai_gateway";
+    pill.classList.toggle("ai-active", isGemini || isGateway);
+    pill.classList.remove("hidden");
+    if (isGemini) {
+      pill.textContent = `✦ ${status.gemini_model} ; ${status.gemini_thinking_level} thinking`;
+    } else if (isGateway) {
+      pill.textContent = "✦ Neon AI Gateway ; Local Fallback Ready";
+    } else {
+      pill.textContent = "✦ Smart Local NLP";
+    }
+    if (info) {
+      info.innerHTML = `
+        <strong>Active Intelligence Engine: ${escapeHtml(isGemini ? `${status.gemini_model} (Gemini Interactions API)` : isGateway ? "Neon AI Gateway with Local Fallback" : "Local NLP Engine")}</strong>
+        <div>Signal extraction uses <strong>${escapeHtml(status.gemini_thinking_level)}</strong> thinking for grounded titles, sentiment, energy impact, business leverage, and Life Theme mapping; live draft suggestions use <strong>${escapeHtml(status.gemini_suggest_thinking_level)}</strong> thinking for swift typing.</div>
+        ${!status.gemini_key_configured ? '<div class="muted-label">Tip: add GEMINI_API_KEY in .env.local to activate live Gemini 4 Carbon reasoning.</div>' : ""}`;
+    }
+    pill.onclick = () => {
+      if (info) info.classList.toggle("hidden");
+    };
+  } catch (_) {}
+}
+
 function onAuthenticated(profile) {
   state.user = profile;
   state.csrfToken = profile.csrf_token || "";
@@ -2124,6 +2586,7 @@ function onAuthenticated(profile) {
   updateSyncStatusPill();
   loadChapter();
   loadPersonalAnalytics();
+  loadAiEngineStatus();
   if (navigator.onLine) {
     syncOfflineQueue(false);
     startNeonRealtimeSync();
@@ -2433,6 +2896,47 @@ function bindEvents() {
     });
 
     containerEl.onclick = async (ev) => {
+      const inspectBtn = ev.target.closest("[data-inspect-signal]");
+      if (inspectBtn) {
+        const capId = inspectBtn.dataset.inspectCapture;
+        const sigId = inspectBtn.dataset.inspectSignal;
+        if (state.expandedSignalByCapture[capId] === sigId) {
+          delete state.expandedSignalByCapture[capId];
+        } else {
+          state.expandedSignalByCapture[capId] = sigId;
+        }
+        rerenderFn();
+        return;
+      }
+
+      const tagBtn = ev.target.closest("[data-filter-tag]");
+      if (tagBtn) {
+        const tag = tagBtn.dataset.filterTag;
+        state.refStreamQuery = `#${tag}`;
+        if ($("stream-search-input")) $("stream-search-input").value = `#${tag}`;
+        switchView("stream");
+        openThemeReader("all");
+        return;
+      }
+
+      const inlineStatusBtn = ev.target.closest("[data-inline-signal-status]");
+      if (inlineStatusBtn) {
+        const sigId = inlineStatusBtn.dataset.inlineSignalStatus;
+        const current = inlineStatusBtn.textContent.trim();
+        const next = current === "active" ? "in_progress" : current === "in_progress" ? "resolved" : "active";
+        try {
+          await api(`/api/journal/signals/${sigId}`, {
+            method: "PATCH",
+            body: JSON.stringify({ status: next }),
+          });
+          toast(`Signal marked ${next.replace("_", " ")}.`);
+          await reloadFn();
+        } catch (err) {
+          toast(err.message);
+        }
+        return;
+      }
+
       const pinBtn = ev.target.closest("[data-pin-capture]");
       if (pinBtn) {
         await togglePinCapture(pinBtn.dataset.pinCapture, pinBtn);
