@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.15.0`  
+**Version:** `0.16.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -65,7 +65,8 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `app/security.py` | `PIIVault` (`MultiFernet` key-rotatable encryption), HMAC blind indexing, `scrypt` password hashing, signed session tokens, PII redaction. |
 | `app/database.py` | Async SQLAlchemy engine configured with SQLite WAL pragmas and PostgreSQL compatibility. |
 | `app/models.py` | Multi-tenant ORM schema (`User`, `DailyChapter`, `Capture`, `LifeSignal`, `Decision`, `Entity`, `EntityMention`, `AuditLog`). |
-| `app/services/extractor.py` | AI-powered signal, entity, decision extraction (`gemini-4-carbon`, `thinking_level=high`), AI draft theme/tag suggestions, and instant local NLP fallback. |
+| `app/services/pii_proxy.py` | Reversible per-request PII Redaction Proxy masking emails, phones, IDs, account numbers, and URL secrets before external AI calls and restoring them locally. |
+| `app/services/extractor.py` | AI-powered signal, entity, decision extraction (`gemini-4-carbon`, `thinking_level=high`), Voice-to-Insight transcription (`gemini-transcribe-1`, `v1beta`), 30-second evening closeout synthesis, AI card descriptions, and instant local NLP fallback. |
 | `app/services/analytics.py` | Computes Life Themes balance, drift alerts, trends, correlations, business cockpit, executive digest, and Ask My Year search. |
 | `app/services/compliance.py` | Redacted audit trail, GDPR Article 20 portable JSON export, and GDPR Article 17 account erasure. |
 | `app/services/demo_seed.py` | Production-safe, idempotent demo account and 7-day sample dataset seeder (`development` only). |
@@ -151,7 +152,7 @@ Users can tailor the visual experience without editing source code:
 | **Health** | `GET /api/health` |
 | **Auth and Compliance** | `GET /api/auth/demo-status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/profile`, `GET /api/auth/export`, `DELETE /api/auth/account` |
 | **Design Studio** | `GET /api/studio/catalog`, `PATCH /api/studio/preferences`, `POST /api/studio/banner-upload` |
-| **Daily Journal** | `GET /api/journal/ai-status`, `POST /api/journal/card-descriptions`, `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `GET /api/journal/stream/summary`, `GET /api/journal/stream`, `PUT /api/journal/chapter`, `POST /api/journal/suggest`, `POST /api/journal/captures`, `PATCH /api/journal/captures/{id}`, `PATCH /api/journal/captures/{id}/pin`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
+| **Daily Journal** | `GET /api/journal/ai-status`, `POST /api/journal/card-descriptions`, `POST /api/journal/voice-transcribe`, `POST /api/journal/chapter/{entry_date}/closeout-draft`, `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `GET /api/journal/stream/summary`, `GET /api/journal/stream`, `PUT /api/journal/chapter`, `POST /api/journal/suggest`, `POST /api/journal/captures`, `PATCH /api/journal/captures/{id}`, `PATCH /api/journal/captures/{id}/pin`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
 | **Analytics** | `GET /api/analytics/personal` (`days`, `start_date`, `end_date`), `GET /api/analytics/business` (`days`, `start_date`, `end_date`), `GET /api/analytics/search` |
 | **Neon Services** | `GET /api/neon/status`, `GET /api/neon/pulse`, `POST /api/neon/realtime/seal` |
 | **Private Media** | `GET /api/media/{filename}` (strictly authenticated owner only; backed by Neon Object Storage or local disk) |

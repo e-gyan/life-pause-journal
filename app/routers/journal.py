@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -34,10 +34,13 @@ from app.schemas import (
 from app.security import get_vault
 from app.services.defaults import load_default_pillars
 from app.services.extractor import (
+    AUDIO_MIME_BY_EXT,
     extract_intelligence,
     generate_card_descriptions_ai,
+    generate_evening_closeout_ai,
     get_ai_engine_status,
     suggest_for_draft_ai,
+    transcribe_voice_to_insight,
 )
 from app.services.storage import put_user_media
 
@@ -716,6 +719,111 @@ async def upload_capture_media(
     filename = f"media_{secrets.token_hex(8)}{suffix}"
     stored = await put_user_media(user.id, filename, content, content_type=file.content_type)
     return {"media_url": f"/api/media/{filename}", "storage": stored["backend"]}
+
+
+@router.post("/voice-transcribe")
+async def voice_transcribe_to_insight(
+    file: UploadFile = File(...),
+    domain: str = Form(default="personal"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Store a private voice memo, transcribe via gemini-transcribe-1 (v1beta), and return AI suggestions."""
+    settings = get_settings()
+    suffix = Path(file.filename or "voice_pause.webm").suffix.lower()
+    if suffix not in AUDIO_MIME_BY_EXT:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported audio format. Use WEBM, WAV, MP3, OGG, or M4A.",
+        )
+    content = await file.read()
+    if len(content) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Audio exceeds {settings.max_upload_mb} MB limit.",
+        )
+
+    mime_type = AUDIO_MIME_BY_EXT[suffix]
+    filename = f"voice_{secrets.token_hex(8)}{suffix}"
+    stored = await put_user_media(user.id, filename, content, content_type=mime_type)
+
+    vault = get_vault()
+    people_res = await db.execute(
+        select(Entity)
+        .where(Entity.user_id == user.id, Entity.entity_type == "person")
+        .order_by(Entity.mention_count.desc())
+        .limit(12)
+    )
+    topics_res = await db.execute(
+        select(Entity)
+        .where(Entity.user_id == user.id, Entity.entity_type == "topic")
+        .order_by(Entity.mention_count.desc())
+        .limit(20)
+    )
+    known_people = [(vault.decrypt(e.name_encrypted) or "", e.domain) for e in people_res.scalars().all()]
+    known_topics = [vault.decrypt(e.name_encrypted) or "" for e in topics_res.scalars().all()]
+    safe_domain = domain if domain in {"personal", "business", "both"} else "personal"
+
+    result = await transcribe_voice_to_insight(
+        content,
+        mime_type=mime_type,
+        requested_domain=safe_domain,
+        known_people=known_people,
+        known_topics=known_topics,
+        user_pillars=user.pillars_config or load_default_pillars(),
+        user_id=user.id,
+    )
+    return {
+        "media_url": f"/api/media/{filename}",
+        "storage": stored["backend"],
+        **result,
+    }
+
+
+@router.post("/chapter/{entry_date}/closeout-draft")
+async def generate_chapter_closeout_draft(
+    entry_date: date,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Generate a 30-second AI-guided evening closeout draft from today's captures and outcomes."""
+    vault = get_vault()
+    res = await db.execute(
+        select(DailyChapter)
+        .options(selectinload(DailyChapter.captures))
+        .where(DailyChapter.user_id == user.id, DailyChapter.entry_date == entry_date)
+    )
+    chapter = res.scalar_one_or_none()
+    if chapter is None:
+        return await generate_evening_closeout_ai(
+            entry_date=entry_date.isoformat(),
+            existing_headline=None,
+            outcomes=[],
+            captures_text=[],
+            avg_sentiment=None,
+            existing_pulse={},
+            business_role=user.business_role or "Builder and Strategist",
+        )
+
+    captures_text = [
+        (vault.decrypt(c.raw_text_encrypted) or vault.decrypt(c.transcript_encrypted) or "").strip()
+        for c in sorted(chapter.captures or [], key=lambda x: x.captured_at)
+    ]
+    captures_text = [t for t in captures_text if t]
+    return await generate_evening_closeout_ai(
+        entry_date=entry_date.isoformat(),
+        existing_headline=vault.decrypt(chapter.headline_encrypted),
+        outcomes=list(chapter.top_outcomes or []),
+        captures_text=captures_text,
+        avg_sentiment=chapter.sentiment_avg,
+        existing_pulse={
+            "mood_pm": chapter.mood_pm,
+            "focus_pm": chapter.focus_pm,
+            "stress_pm": chapter.stress_pm,
+            "fulfillment_pm": chapter.fulfillment_pm,
+        },
+        business_role=user.business_role or "Builder and Strategist",
+    )
 
 
 @router.patch("/signals/{signal_id}", response_model=SignalOut)

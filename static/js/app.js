@@ -39,6 +39,8 @@ const state = {
   studioPanel: null,
   aiStatus: null,
   aiCardCopy: {},
+  closeoutDraft: null,
+  closeoutPulse: { mood_pm: 4, focus_pm: 4, stress_pm: 2, fulfillment_pm: 4 },
   expandedSignalByCapture: {},
   selectedRadarIdx: 0,
   trendMetrics: ["energy_am", "focus_pm", "mood_pm"],
@@ -1396,19 +1398,36 @@ async function toggleVoiceCapture() {
       const blob = new Blob(chunks, { type: "audio/webm" });
       const fd = new FormData();
       fd.append("file", blob, "voice_pause.webm");
+      fd.append("domain", state.activeDomain || "personal");
+      $("capture-media-preview").classList.remove("hidden");
+      $("capture-media-preview").innerHTML = `<span>Transcribing voice pause (${duration}s)...</span>`;
       try {
-        const uploaded = await api("/api/journal/media", { method: "POST", body: fd });
+        const uploaded = await api("/api/journal/voice-transcribe", { method: "POST", body: fd });
         state.pendingMediaUrl = uploaded.media_url;
         state.pendingModality = "voice";
         state.pendingAudioDuration = duration;
-        $("capture-media-preview").classList.remove("hidden");
-        $("capture-media-preview").innerHTML = `<span>Voice memo attached (${duration}s)</span><button type="button" id="btn-clear-media" class="btn btn-ghost btn-sm">Clear</button>`;
+        const badge = uploaded.transcription_source && uploaded.transcription_source !== "fallback"
+          ? ` ; transcribed by ${uploaded.transcription_source}`
+          : "";
+        $("capture-media-preview").innerHTML = `<span>Voice memo attached (${duration}s${escapeHtml(badge)})</span><button type="button" id="btn-clear-media" class="btn btn-ghost btn-sm">Clear</button>`;
         $("btn-clear-media").onclick = clearPendingMedia;
-        if (!$("capture-input").value.trim()) {
-          $("capture-input").value = `Voice pause recorded (${duration}s). Add summary or tags.`;
+
+        const box = $("capture-input");
+        if (uploaded.transcript && uploaded.transcript.trim()) {
+          box.value = uploaded.transcript.trim();
+          autoSizeTextarea(box);
+        } else if (!box.value.trim()) {
+          box.value = `Voice pause recorded (${duration}s). Add summary or tags.`;
+          autoSizeTextarea(box);
         }
-        toast("Voice memo attached.");
+        if (uploaded.suggestions) {
+          renderDraftSuggestions(uploaded.suggestions);
+        } else {
+          scheduleDraftSuggestions();
+        }
+        toast(uploaded.transcript ? "Voice transcribed and ready to save." : "Voice memo attached.");
       } catch (err) {
+        $("capture-media-preview").classList.add("hidden");
         toast(err.message);
       }
     };
@@ -3327,6 +3346,176 @@ function bindEvents() {
   $("decision-modal").onclick = (ev) => {
     if (ev.target === $("decision-modal")) closeDecisionModal();
   };
+
+  /* 30-Second Guided AI Evening Closeout */
+  const syncCloseoutPulseButtons = () => {
+    document.querySelectorAll("#closeout-pulse-grid [data-closeout-metric]").forEach((group) => {
+      const metric = group.dataset.closeoutMetric;
+      const val = state.closeoutPulse[metric];
+      group.querySelectorAll("[data-cval]").forEach((b) => {
+        b.classList.toggle("active", parseInt(b.dataset.cval, 10) === val);
+      });
+    });
+  };
+
+  document.querySelectorAll("#closeout-pulse-grid [data-closeout-metric]").forEach((group) => {
+    const metric = group.dataset.closeoutMetric;
+    group.querySelectorAll("[data-cval]").forEach((btn) => {
+      btn.onclick = () => {
+        state.closeoutPulse[metric] = parseInt(btn.dataset.cval, 10);
+        syncCloseoutPulseButtons();
+      };
+    });
+  });
+
+  const closeCloseoutModal = () => {
+    $("closeout-modal").classList.add("hidden");
+  };
+
+  if ($("btn-closeout-cancel")) $("btn-closeout-cancel").onclick = closeCloseoutModal;
+  if ($("closeout-modal")) {
+    $("closeout-modal").onclick = (ev) => {
+      if (ev.target === $("closeout-modal")) closeCloseoutModal();
+    };
+  }
+
+  if ($("btn-evening-closeout")) {
+    $("btn-evening-closeout").onclick = async () => {
+      if (!state.user) return;
+      const modal = $("closeout-modal");
+      modal.classList.remove("hidden");
+      $("closeout-summary").textContent = "Synthesizing your day through the PII Redaction Proxy...";
+      $("closeout-headline").value = $("pulse-headline").value.trim();
+      $("closeout-lesson").value = "";
+      $("closeout-tomorrow-prompt").classList.add("hidden");
+
+      try {
+        const draft = await api(`/api/journal/chapter/${state.activeDate}/closeout-draft`, { method: "POST" });
+        state.closeoutDraft = draft;
+        $("closeout-summary").textContent = draft.summary || "Review and confirm your evening closeout.";
+        $("closeout-headline").value = draft.headline || "";
+        $("closeout-lesson").value = draft.key_lesson || "";
+
+        const redactedNote = draft.pii_redacted_count
+          ? ` ; ${draft.pii_redacted_count} PII masked`
+          : "";
+        $("closeout-source-pill").textContent = draft.source === "gemini"
+          ? `✦ ${draft.model}${redactedNote}`
+          : "Smart Local Closeout";
+
+        const sp = draft.suggested_pulse || {};
+        state.closeoutPulse = {
+          mood_pm: sp.mood_pm || parseInt($("m-mood").value, 10) || 4,
+          focus_pm: sp.focus_pm || parseInt($("m-focus").value, 10) || 4,
+          stress_pm: sp.stress_pm || parseInt($("m-stress").value, 10) || 2,
+          fulfillment_pm: sp.fulfillment_pm || parseInt($("m-fulfillment").value, 10) || 4,
+        };
+        syncCloseoutPulseButtons();
+
+        const outcomes = (state.chapter && state.chapter.top_outcomes) || [];
+        const completedSet = new Set(draft.completed_outcome_ids || []);
+        const wrap = $("closeout-outcomes-wrap");
+        const list = $("closeout-outcomes-list");
+        if (outcomes.length) {
+          wrap.classList.remove("hidden");
+          list.innerHTML = outcomes
+            .map((o) => {
+              const checked = completedSet.has(o.id) || Boolean(o.done);
+              const aiSuggested = completedSet.has(o.id) && !o.done;
+              return `
+                <div class="closeout-outcome-item">
+                  <label>
+                    <input type="checkbox" data-closeout-outcome="${escapeHtml(o.id)}" ${checked ? "checked" : ""}>
+                    <span>${escapeHtml(o.title)}</span>
+                  </label>
+                  ${aiSuggested ? '<span class="art-chip">Detected today</span>' : ""}
+                </div>`;
+            })
+            .join("");
+        } else {
+          wrap.classList.add("hidden");
+          list.innerHTML = "";
+        }
+
+        if (draft.tomorrow_prompt) {
+          $("closeout-tomorrow-prompt").innerHTML = `<strong>Tomorrow's Focus Cue:</strong> ${escapeHtml(draft.tomorrow_prompt)}`;
+          $("closeout-tomorrow-prompt").classList.remove("hidden");
+        }
+        refreshAutoWrapFields(modal);
+      } catch (err) {
+        $("closeout-summary").textContent = err.message;
+      }
+    };
+  }
+
+  if ($("btn-closeout-apply")) {
+    $("btn-closeout-apply").onclick = async () => {
+      const btn = $("btn-closeout-apply");
+      btn.disabled = true;
+      try {
+        const headline = $("closeout-headline").value.trim() || null;
+        const checkedIds = new Set(
+          Array.from(document.querySelectorAll("#closeout-outcomes-list input[type='checkbox']:checked")).map(
+            (el) => el.dataset.closeoutOutcome
+          )
+        );
+        const updatedOutcomes = ((state.chapter && state.chapter.top_outcomes) || []).map((o) =>
+          Object.assign({}, o, { done: checkedIds.has(o.id) })
+        );
+
+        $("pulse-headline").value = headline || "";
+        $("m-mood").value = state.closeoutPulse.mood_pm;
+        $("m-focus").value = state.closeoutPulse.focus_pm;
+        $("m-stress").value = state.closeoutPulse.stress_pm;
+        $("m-fulfillment").value = state.closeoutPulse.fulfillment_pm;
+        ["mood", "focus", "stress", "fulfillment"].forEach((k) => {
+          const el = $(`m-${k}`);
+          if (el) updateSliderDescriptor(k, el.value);
+        });
+
+        await api("/api/journal/chapter", {
+          method: "PUT",
+          body: JSON.stringify({
+            entry_date: state.activeDate,
+            sleep_hours: $("m-sleep").value ? parseFloat($("m-sleep").value) : null,
+            deep_work_hours: $("m-deep").value ? parseFloat($("m-deep").value) : null,
+            energy_am: parseInt($("m-energy").value, 10),
+            clarity_am: parseInt($("m-clarity").value, 10),
+            mood_pm: state.closeoutPulse.mood_pm,
+            focus_pm: state.closeoutPulse.focus_pm,
+            stress_pm: state.closeoutPulse.stress_pm,
+            fulfillment_pm: state.closeoutPulse.fulfillment_pm,
+            headline,
+            top_outcomes: updatedOutcomes,
+          }),
+        });
+
+        const lesson = $("closeout-lesson").value.trim();
+        if (lesson && $("closeout-save-lesson").checked) {
+          await api("/api/journal/captures", {
+            method: "POST",
+            body: JSON.stringify({
+              entry_date: state.activeDate,
+              modality: "checkin",
+              raw_text: `Evening Closeout Lesson: ${lesson}`,
+              domain: "personal",
+              visibility: "private",
+              pillar_hint: "mind",
+            }),
+          });
+        }
+
+        closeCloseoutModal();
+        triggerCelebration($("btn-evening-closeout"));
+        toast("Day closed out cleanly.");
+        await loadChapter();
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
 
   $("btn-decision-save").onclick = async () => {
     const id = state.reviewingDecisionId;

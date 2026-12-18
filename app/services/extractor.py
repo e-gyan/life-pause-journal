@@ -7,6 +7,7 @@ and Neon AI Gateway when configured, with seamless sub-5ms local NLP fallback.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import importlib.util
 import json
@@ -20,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.config import get_settings
 from app.services.defaults import load_default_pillars
+from app.services.pii_proxy import PIIRedactionSession
 
 PILLAR_KEYWORDS: dict[str, set[str]] = {
     "work_business": {
@@ -294,6 +296,25 @@ class _GeminiCardDescriptionsSchema(BaseModel):
     )
 
 
+class _GeminiCloseoutPulseSchema(BaseModel):
+    mood_pm: int = Field(ge=1, le=5)
+    focus_pm: int = Field(ge=1, le=5)
+    stress_pm: int = Field(ge=1, le=5)
+    fulfillment_pm: int = Field(ge=1, le=5)
+
+
+class _GeminiCloseoutSchema(BaseModel):
+    headline: str = Field(description="Concise 1-line chapter headline for the day (max 14 words; no '&' or em-dash).")
+    summary: str = Field(description="Brief 1 to 2 sentence synthesis of the day grounded strictly in the entries.")
+    completed_outcome_ids: list[str] = Field(
+        default_factory=list,
+        description="IDs from today's top_outcomes explicitly evidenced as completed in today's entries.",
+    )
+    suggested_pulse: _GeminiCloseoutPulseSchema
+    key_lesson: str = Field(description="One clear takeaway or reflection draft grounded in today's entries.")
+    tomorrow_prompt: str = Field(description="One sharp, practical question or focus cue for tomorrow morning.")
+
+
 def _is_google_genai_installed() -> bool:
     try:
         return importlib.util.find_spec("google.genai") is not None
@@ -334,8 +355,10 @@ def get_ai_engine_status() -> dict[str, Any]:
         "gemini_sdk_installed": sdk_installed,
         "gemini_key_configured": gemini_key,
         "gemini_model": settings.gemini_model.strip() or "gemini-4-carbon",
+        "gemini_transcribe_model": settings.gemini_transcribe_model.strip() or "gemini-transcribe-1",
         "gemini_thinking_level": settings.gemini_thinking_level.strip().lower() or "high",
         "gemini_suggest_thinking_level": settings.gemini_suggest_thinking_level.strip().lower() or "low",
+        "pii_redaction_proxy": True,
         "neon_ai_gateway_configured": neon_gw,
     }
 
@@ -1035,15 +1058,17 @@ async def _extract_via_gemini(
     pillar_hint: Optional[str],
     user_pillars: list[dict[str, Any]] | None,
 ) -> ExtractionResult | None:
-    """Call Gemini Interactions API with high-level thinking and strict JSON schema."""
+    """Call Gemini Interactions API with high-level thinking, PII redaction proxy, and strict JSON schema."""
     settings = get_settings()
     api_key = settings.resolved_gemini_api_key()
     if not api_key or not _is_google_genai_installed():
         return None
 
     pillars = _normalize_user_pillars(user_pillars)
+    pii = PIIRedactionSession()
+    masked_text = pii.mask(text)
     prompt = _build_extraction_prompt(
-        text,
+        masked_text,
         requested_domain=requested_domain,
         pillar_hint=pillar_hint,
         pillars=pillars,
@@ -1071,8 +1096,9 @@ async def _extract_via_gemini(
         )
         raw_json = getattr(interaction, "output_text", None) or "{}"
         validated = _GeminiExtractionSchema.model_validate_json(raw_json)
+        restored_payload = pii.restore_obj(validated.model_dump())
         return _parse_ai_extraction(
-            validated.model_dump(),
+            restored_payload,
             text=text,
             requested_domain=requested_domain,
             pillar_hint=pillar_hint,
@@ -1090,16 +1116,18 @@ async def _extract_via_neon_ai_gateway(
     pillar_hint: Optional[str],
     user_pillars: list[dict[str, Any]] | None,
 ) -> ExtractionResult | None:
-    """Call Neon AI Gateway OpenAI-compatible Chat Completions endpoint."""
+    """Call Neon AI Gateway OpenAI-compatible Chat Completions endpoint with PII redaction proxy."""
     settings = get_settings()
     if not settings.is_neon_ai_gateway_enabled():
         return None
 
     pillars = _normalize_user_pillars(user_pillars)
+    pii = PIIRedactionSession()
+    masked_text = pii.mask(text)
     base = settings.neon_ai_gateway_base_url.strip().rstrip("/")
     token = settings.neon_ai_gateway_token.strip()
     prompt = _build_extraction_prompt(
-        text,
+        masked_text,
         requested_domain=requested_domain,
         pillar_hint=pillar_hint,
         pillars=pillars,
@@ -1133,7 +1161,7 @@ async def _extract_via_neon_ai_gateway(
                 return None
             data = res.json()
             content = data["choices"][0]["message"]["content"]
-            parsed = json.loads(content or "{}")
+            parsed = pii.restore_obj(json.loads(content or "{}"))
             return _parse_ai_extraction(
                 parsed,
                 text=text,
@@ -1277,6 +1305,8 @@ async def _suggest_via_gemini(
 
     model_name = settings.gemini_model.strip() or "gemini-4-carbon"
     suggest_thinking = settings.gemini_suggest_thinking_level.strip().lower() or "low"
+    pii = PIIRedactionSession()
+    masked_text = pii.mask(text)
     people_str = ", ".join(p[0] for p in (known_people or [])[:10] if p[0]) or "none"
     topics_str = ", ".join(t for t in (known_topics or [])[:12] if t) or "none"
     prompt = (
@@ -1285,7 +1315,7 @@ async def _suggest_via_gemini(
         f"{_format_pillars_for_prompt(pillars)}\n"
         f"User's known people: {people_str}\n"
         f"User's historical topics: {topics_str}\n\n"
-        f"Unsaved Draft Text:\n{text}"
+        f"Unsaved Draft Text:\n{masked_text}"
     )
 
     try:
@@ -1308,8 +1338,9 @@ async def _suggest_via_gemini(
         )
         raw_json = getattr(interaction, "output_text", None) or "{}"
         validated = _GeminiSuggestSchema.model_validate_json(raw_json)
+        restored = pii.restore_obj(validated.model_dump())
         return _normalize_ai_suggestions(
-            validated.model_dump(),
+            restored,
             text=text,
             pillars=pillars,
             source="gemini",
@@ -1333,13 +1364,15 @@ async def _suggest_via_neon_ai_gateway(
 
     base = settings.neon_ai_gateway_base_url.strip().rstrip("/")
     token = settings.neon_ai_gateway_token.strip()
+    pii = PIIRedactionSession()
+    masked_text = pii.mask(text)
     people_str = ", ".join(p[0] for p in (known_people or [])[:10] if p[0]) or "none"
     topics_str = ", ".join(t for t in (known_topics or [])[:12] if t) or "none"
     prompt = (
         f"Domain selected: {requested_domain}\n"
         f"Active Life Themes (exact IDs only):\n{_format_pillars_for_prompt(pillars)}\n"
         f"Known people: {people_str}\nKnown topics: {topics_str}\n\n"
-        f"Unsaved Draft Text:\n{text}"
+        f"Unsaved Draft Text:\n{masked_text}"
     )
 
     try:
@@ -1368,7 +1401,7 @@ async def _suggest_via_neon_ai_gateway(
             if res.status_code != 200:
                 return None
             content = res.json()["choices"][0]["message"]["content"]
-            parsed = json.loads(content or "{}")
+            parsed = pii.restore_obj(json.loads(content or "{}"))
             return _normalize_ai_suggestions(
                 parsed,
                 text=text,
@@ -1659,3 +1692,277 @@ async def generate_card_descriptions_ai(
         "source": used_source,
         "model": model_name if used_source == "gemini" else ("neon_ai_gateway" if used_source == "neon_ai_gateway" else "local-nlp"),
     }
+
+
+AUDIO_MIME_BY_EXT: dict[str, str] = {
+    ".webm": "audio/webm",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mp3",
+    ".mpeg": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/m4a",
+    ".flac": "audio/flac",
+    ".aac": "audio/aac",
+    ".opus": "audio/opus",
+}
+
+
+async def transcribe_voice_to_insight(
+    audio_bytes: bytes,
+    *,
+    mime_type: str,
+    requested_domain: str = "personal",
+    known_people: list[tuple[str, str]] | None = None,
+    known_topics: list[str] | None = None,
+    user_pillars: list[dict[str, Any]] | None = None,
+    user_id: str = "",
+) -> dict[str, Any]:
+    """Transcribe a voice pause with gemini-transcribe-1 (v1beta smart mode) and generate AI suggestions."""
+    settings = get_settings()
+    pillars = _normalize_user_pillars(user_pillars)
+    provider = settings.ai_provider.strip().lower()
+    transcribe_model = settings.gemini_transcribe_model.strip() or "gemini-transcribe-1"
+
+    transcript = ""
+    transcription_source = "fallback"
+
+    if (
+        audio_bytes
+        and provider != "local"
+        and settings.is_gemini_enabled()
+        and _is_google_genai_installed()
+    ):
+        vocab_candidates: list[str] = []
+        for p in pillars:
+            if p["name"]:
+                vocab_candidates.append(p["name"])
+        for person_name, _ in (known_people or [])[:30]:
+            if person_name:
+                vocab_candidates.append(person_name)
+        for topic in (known_topics or [])[:30]:
+            if topic:
+                vocab_candidates.append(topic)
+        custom_vocab = list(dict.fromkeys(v.strip() for v in vocab_candidates if v and len(v.strip()) >= 2))[:100]
+
+        try:
+            from google import genai
+
+            client = genai.Client(
+                api_key=settings.resolved_gemini_api_key(),
+                http_options={"api_version": "v1beta"},
+            )
+            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
+            t_config: dict[str, Any] = {"mode": "smart"}
+            if custom_vocab:
+                t_config["custom_vocabulary"] = custom_vocab
+
+            interaction = await asyncio.to_thread(
+                client.interactions.create,
+                model=transcribe_model,
+                input=[{"type": "audio", "data": audio_b64, "mime_type": mime_type}],
+                store=False,
+                timeout=45.0,
+                generation_config={"transcription_config": t_config},
+            )
+            cleaned = (getattr(interaction, "output_text", None) or "").strip()
+            if cleaned:
+                transcript = cleaned
+                transcription_source = transcribe_model
+        except Exception:
+            transcript = ""
+            transcription_source = "fallback"
+
+    suggestions = (
+        await suggest_for_draft_ai(
+            transcript,
+            requested_domain=requested_domain,
+            known_people=known_people,
+            known_topics=known_topics,
+            user_pillars=pillars,
+            user_id=user_id,
+        )
+        if transcript
+        else {
+            "tags": [],
+            "mentions": [],
+            "suggested_pillar": None,
+            "pillar_reason": "",
+            "source": "local",
+            "model": "local-nlp",
+        }
+    )
+
+    return {
+        "transcript": transcript,
+        "transcription_source": transcription_source,
+        "suggestions": suggestions,
+    }
+
+
+def _local_evening_closeout(
+    *,
+    entry_date: str,
+    existing_headline: str | None,
+    outcomes: list[dict[str, Any]],
+    captures_text: list[str],
+    avg_sentiment: float | None,
+    existing_pulse: dict[str, int | None],
+) -> dict[str, Any]:
+    joined_low = " ".join(captures_text).lower()
+    completed_ids: list[str] = []
+    for item in outcomes:
+        oid = str(item.get("id", ""))
+        if not oid:
+            continue
+        if item.get("done"):
+            completed_ids.append(oid)
+            continue
+        title_words = [w for w in re.findall(r"[a-z0-9]{4,}", str(item.get("title", "")).lower()) if w not in STOP_TAG_WORDS]
+        if title_words and sum(1 for w in title_words if w in joined_low) >= max(1, min(2, len(title_words))):
+            completed_ids.append(oid)
+
+    sent = avg_sentiment if avg_sentiment is not None else 0.15
+    mood_est = existing_pulse.get("mood_pm") or (5 if sent >= 0.45 else 4 if sent >= 0.1 else 3 if sent >= -0.2 else 2)
+    focus_est = existing_pulse.get("focus_pm") or (4 if len(captures_text) >= 2 else 3)
+    stress_est = existing_pulse.get("stress_pm") or (4 if sent <= -0.25 else 2 if sent >= 0.25 else 3)
+    fulfill_est = existing_pulse.get("fulfillment_pm") or (5 if len(completed_ids) == len(outcomes) and outcomes else 4 if completed_ids else 3)
+
+    if existing_headline and existing_headline.strip():
+        headline = _clean_card_sentence(existing_headline)
+    elif captures_text:
+        first_line = captures_text[0].splitlines()[0].strip()
+        headline = _clean_card_sentence(first_line[:95])
+    else:
+        headline = f"Intentional closeout for {entry_date}"
+
+    summary = (
+        f"Captured {len(captures_text)} {'entry' if len(captures_text) == 1 else 'entries'} today"
+        + (f"; {len(completed_ids)} of {len(outcomes)} outcomes progressed." if outcomes else ".")
+    )
+    key_lesson = (
+        "Carry forward what energized today and protect one focused block tomorrow morning."
+        if sent >= 0
+        else "Clear the highest-friction blocker early tomorrow and protect recovery sleep tonight."
+    )
+    tomorrow_prompt = (
+        "Which single outcome tomorrow will create the clearest personal and business momentum?"
+    )
+
+    return {
+        "entry_date": entry_date,
+        "headline": headline,
+        "summary": summary,
+        "completed_outcome_ids": completed_ids,
+        "suggested_pulse": {
+            "mood_pm": max(1, min(5, int(mood_est))),
+            "focus_pm": max(1, min(5, int(focus_est))),
+            "stress_pm": max(1, min(5, int(stress_est))),
+            "fulfillment_pm": max(1, min(5, int(fulfill_est))),
+        },
+        "key_lesson": key_lesson,
+        "tomorrow_prompt": tomorrow_prompt,
+        "pii_redacted_count": 0,
+        "source": "local",
+        "model": "local-nlp",
+    }
+
+
+async def generate_evening_closeout_ai(
+    *,
+    entry_date: str,
+    existing_headline: str | None,
+    outcomes: list[dict[str, Any]],
+    captures_text: list[str],
+    avg_sentiment: float | None,
+    existing_pulse: dict[str, int | None],
+    business_role: str = "Builder and Strategist",
+) -> dict[str, Any]:
+    """Synthesize a 30-second guided evening closeout using Gemini 4 through the PII Redaction Proxy."""
+    fallback = _local_evening_closeout(
+        entry_date=entry_date,
+        existing_headline=existing_headline,
+        outcomes=outcomes,
+        captures_text=captures_text,
+        avg_sentiment=avg_sentiment,
+        existing_pulse=existing_pulse,
+    )
+
+    settings = get_settings()
+    provider = settings.ai_provider.strip().lower()
+    if provider == "local" or not captures_text:
+        return fallback
+
+    pii = PIIRedactionSession()
+    masked_entries = "\n".join(f"{idx + 1}. {pii.mask(txt[:800])}" for idx, txt in enumerate(captures_text[:12]))
+    masked_outcomes = "\n".join(
+        f"- id={o.get('id')} ; done={bool(o.get('done'))} ; title={pii.mask(str(o.get('title', '')))}"
+        for o in outcomes
+    ) or "none"
+    masked_headline = pii.mask(existing_headline or "")
+
+    prompt = (
+        f"Date: {entry_date}\n"
+        f"User role: {business_role}\n"
+        f"Existing headline: {masked_headline or 'none'}\n"
+        f"Average capture sentiment: {avg_sentiment if avg_sentiment is not None else 'n/a'}\n"
+        f"Top Outcomes:\n{masked_outcomes}\n\n"
+        f"Today's Journal Captures:\n{masked_entries}"
+    )
+    sys_inst = (
+        "You synthesize a calm, crisp 30-second guided evening closeout for Life Pause Journal. "
+        "Stay strictly grounded in today's captures. Mark an outcome ID in completed_outcome_ids only when "
+        "already done or clearly evidenced as accomplished in today's entries. "
+        "Estimate evening mood_pm, focus_pm, stress_pm, and fulfillment_pm (1 to 5) realistically from the notes. "
+        "Keep writing simple, clear, brief, minimalist, and professional; never use '&' or em-dash."
+    )
+
+    valid_outcome_ids = {str(o.get("id", "")) for o in outcomes if o.get("id")}
+    already_done_ids = {str(o.get("id", "")) for o in outcomes if o.get("done") and o.get("id")}
+
+    if provider in {"auto", "gemini"} and settings.is_gemini_enabled() and _is_google_genai_installed():
+        model_name = settings.gemini_model.strip() or "gemini-4-carbon"
+        thinking = settings.gemini_suggest_thinking_level.strip().lower() or "low"
+        try:
+            from google import genai
+
+            client = genai.Client(api_key=settings.resolved_gemini_api_key())
+            interaction = await asyncio.to_thread(
+                client.interactions.create,
+                model=model_name,
+                system_instruction=sys_inst,
+                input=prompt,
+                store=False,
+                timeout=22.0,
+                generation_config={"thinking_level": thinking},
+                response_format={
+                    "type": "text",
+                    "mime_type": "application/json",
+                    "schema": _GeminiCloseoutSchema.model_json_schema(),
+                },
+            )
+            raw_json = getattr(interaction, "output_text", None) or "{}"
+            validated = _GeminiCloseoutSchema.model_validate_json(raw_json)
+            restored = pii.restore_obj(validated.model_dump())
+            completed = sorted((set(restored.get("completed_outcome_ids") or []) & valid_outcome_ids) | already_done_ids)
+            pulse = restored.get("suggested_pulse") or {}
+            return {
+                "entry_date": entry_date,
+                "headline": _clean_card_sentence(str(restored.get("headline") or fallback["headline"])),
+                "summary": _clean_card_sentence(str(restored.get("summary") or fallback["summary"])),
+                "completed_outcome_ids": completed,
+                "suggested_pulse": {
+                    "mood_pm": max(1, min(5, int(pulse.get("mood_pm", fallback["suggested_pulse"]["mood_pm"])))),
+                    "focus_pm": max(1, min(5, int(pulse.get("focus_pm", fallback["suggested_pulse"]["focus_pm"])))),
+                    "stress_pm": max(1, min(5, int(pulse.get("stress_pm", fallback["suggested_pulse"]["stress_pm"])))),
+                    "fulfillment_pm": max(1, min(5, int(pulse.get("fulfillment_pm", fallback["suggested_pulse"]["fulfillment_pm"])))),
+                },
+                "key_lesson": _clean_card_sentence(str(restored.get("key_lesson") or fallback["key_lesson"])),
+                "tomorrow_prompt": _clean_card_sentence(str(restored.get("tomorrow_prompt") or fallback["tomorrow_prompt"])),
+                "pii_redacted_count": pii.redacted_count,
+                "source": "gemini",
+                "model": model_name,
+            }
+        except Exception:
+            pass
+
+    return fallback

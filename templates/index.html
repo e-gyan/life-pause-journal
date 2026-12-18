@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.15.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.16.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -232,7 +232,10 @@
             <article class="card pulse-card">
               <div class="card-header">
                 <h3>Daily Pulse</h3>
-                <button type="button" id="btn-save-pulse" class="btn btn-secondary btn-sm">Save Pulse</button>
+                <div class="btn-group">
+                  <button type="button" id="btn-evening-closeout" class="btn btn-soft btn-sm" title="30-second AI guided evening closeout">✦ 30s Closeout</button>
+                  <button type="button" id="btn-save-pulse" class="btn btn-secondary btn-sm">Save Pulse</button>
+                </div>
               </div>
 
               <label class="field">
@@ -729,8 +732,92 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.15.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.15.0" defer></script>
-  <script src="/static/js/app.js?v=0.15.0" defer></script>
+  <!-- 30-Second Guided AI Evening Closeout Modal -->
+  <div id="closeout-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="closeout-modal-title">
+    <div class="modal-card closeout-modal-card">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="card-header">
+        <div>
+          <h3 id="closeout-modal-title">30-Second Evening Closeout</h3>
+          <p id="closeout-summary" class="muted-label">Synthesizing your day...</p>
+        </div>
+        <span id="closeout-source-pill" class="art-chip">PII Protected</span>
+      </div>
+
+      <label class="field">
+        <span>Chapter Headline</span>
+        <textarea id="closeout-headline" rows="1" class="auto-wrap-field" maxlength="200" placeholder="One line defining today"></textarea>
+      </label>
+
+      <div id="closeout-outcomes-wrap" class="stack-sm hidden">
+        <span class="muted-label"><strong>Top Outcomes Progress</strong></span>
+        <div id="closeout-outcomes-list" class="stack-sm"></div>
+      </div>
+
+      <div class="closeout-pulse-grid" id="closeout-pulse-grid">
+        <div class="closeout-score-row">
+          <span>Evening Mood</span>
+          <div class="segmented" data-closeout-metric="mood_pm">
+            <button type="button" class="seg-btn" data-cval="1">1</button>
+            <button type="button" class="seg-btn" data-cval="2">2</button>
+            <button type="button" class="seg-btn" data-cval="3">3</button>
+            <button type="button" class="seg-btn active" data-cval="4">4</button>
+            <button type="button" class="seg-btn" data-cval="5">5</button>
+          </div>
+        </div>
+        <div class="closeout-score-row">
+          <span>Focus</span>
+          <div class="segmented" data-closeout-metric="focus_pm">
+            <button type="button" class="seg-btn" data-cval="1">1</button>
+            <button type="button" class="seg-btn" data-cval="2">2</button>
+            <button type="button" class="seg-btn" data-cval="3">3</button>
+            <button type="button" class="seg-btn active" data-cval="4">4</button>
+            <button type="button" class="seg-btn" data-cval="5">5</button>
+          </div>
+        </div>
+        <div class="closeout-score-row">
+          <span>Stress</span>
+          <div class="segmented" data-closeout-metric="stress_pm">
+            <button type="button" class="seg-btn" data-cval="1">1</button>
+            <button type="button" class="seg-btn active" data-cval="2">2</button>
+            <button type="button" class="seg-btn" data-cval="3">3</button>
+            <button type="button" class="seg-btn" data-cval="4">4</button>
+            <button type="button" class="seg-btn" data-cval="5">5</button>
+          </div>
+        </div>
+        <div class="closeout-score-row">
+          <span>Fulfillment</span>
+          <div class="segmented" data-closeout-metric="fulfillment_pm">
+            <button type="button" class="seg-btn" data-cval="1">1</button>
+            <button type="button" class="seg-btn" data-cval="2">2</button>
+            <button type="button" class="seg-btn" data-cval="3">3</button>
+            <button type="button" class="seg-btn active" data-cval="4">4</button>
+            <button type="button" class="seg-btn" data-cval="5">5</button>
+          </div>
+        </div>
+      </div>
+
+      <label class="field">
+        <span>Closing Lesson</span>
+        <textarea id="closeout-lesson" rows="2" class="auto-wrap-field" maxlength="800" placeholder="One takeaway to carry into tomorrow"></textarea>
+      </label>
+
+      <label class="closeout-check-line">
+        <input type="checkbox" id="closeout-save-lesson" checked>
+        <span>Save closing lesson to today's Daily Stream</span>
+      </label>
+
+      <div id="closeout-tomorrow-prompt" class="closeout-prompt-box hidden"></div>
+
+      <div class="modal-actions">
+        <button type="button" id="btn-closeout-cancel" class="btn btn-soft btn-sm">Cancel</button>
+        <button type="button" id="btn-closeout-apply" class="btn btn-primary btn-sm">Complete Day</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/offline.js?v=0.16.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.16.0" defer></script>
+  <script src="/static/js/app.js?v=0.16.0" defer></script>
 </body>
 </html>

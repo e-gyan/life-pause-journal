@@ -4,6 +4,13 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.16.0] - 2026-12-18
+
+### Added
+- **Phase 1: Reversible PII Redaction Proxy (`app/services/pii_proxy.py`):** Automatically tokenizes emails, phone numbers, government IDs, account numbers, URL secrets, and optional confidential terms into ephemeral placeholders before outbound Gemini or Neon AI Gateway requests, restoring real values strictly locally after response parsing.
+- **Phase 1: Voice-to-Insight Transcription (`POST /api/journal/voice-transcribe`):** Uses `gemini-transcribe-1` on `v1beta` (`mode="smart"`, `store=False`, custom vocabulary built from user Life Themes and stakeholders) to store private voice memos, transcribe clean prose, and immediately surface AI Life Theme, `#tag`, and `@mention` suggestions in Quick Capture.
+- **Phase 1: 30-Second Guided AI Evening Closeout (`POST /api/journal/chapter/{entry_date}/closeout-draft`, `#closeout-modal`):** Pre-fills a grounded Chapter Headline, detects completed Top 3 Outcomes from today's notes, suggests calibrated evening pulse scores (`mood_pm`, `focus_pm`, `stress_pm`, `fulfillment_pm`), drafts a closing lesson, and surfaces tomorrow's focus prompt in a one-tap bottom-sheet modal.
+
 ## [0.15.0] - 2026-12-18
 
 ### Added

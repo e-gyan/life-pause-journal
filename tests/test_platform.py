@@ -852,5 +852,183 @@ def test_gemini_empty_card_descriptions_for_journal_analytics_and_business(isola
         assert "Rhythm and Drivers" in res_local.json()["descriptions"]["rhythm"]
 
 
+def test_phase1_pii_proxy_voice_transcribe_and_evening_closeout(isolated_env: Path, monkeypatch) -> None:
+    import json
+    from datetime import date
+    from types import SimpleNamespace
+
+    import google.genai as genai
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+    from app.services.pii_proxy import PIIRedactionSession
+
+    # 1. Direct unit check of reversible PII Redaction Proxy
+    pii = PIIRedactionSession(extra_confidential_terms=["Project Helios"])
+    raw_secret_note = (
+        "Emailed ceo@acme.com and called 415-555-0199 regarding Project Helios with token=supersecret12345."
+    )
+    masked = pii.mask(raw_secret_note)
+    assert "ceo@acme.com" not in masked
+    assert "415-555-0199" not in masked
+    assert "Project Helios" not in masked
+    assert "supersecret12345" not in masked
+    assert pii.redacted_count == 4
+    assert pii.restore_text(masked) == raw_secret_note
+
+    # 2. End-to-end mocked Gemini v1beta transcription + PII-masked closeout draft
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-phase1-gemini-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-4-carbon")
+    monkeypatch.setenv("GEMINI_TRANSCRIBE_MODEL", "gemini-transcribe-1")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    client_inits: list[dict] = []
+    interaction_calls: list[dict] = []
+
+    class _FakeInteractions:
+        def create(self, **kwargs):
+            interaction_calls.append(kwargs)
+            model = kwargs.get("model", "")
+            if model == "gemini-transcribe-1":
+                return SimpleNamespace(
+                    output_text="Finished client pricing deck with Maya and shipped onboarding checklist."
+                )
+            schema_props = kwargs.get("response_format", {}).get("schema", {}).get("properties", {})
+            if "suggested_pillar" in schema_props:
+                return SimpleNamespace(
+                    output_text=json.dumps(
+                        {
+                            "suggested_pillar": "work_business",
+                            "pillar_reason": "Client pricing and onboarding progress.",
+                            "tags": ["pricing", "onboarding"],
+                            "mentions": ["Maya"],
+                        }
+                    )
+                )
+            if "completed_outcome_ids" in schema_props:
+                # Confirm outbound prompt masked raw email and phone before reaching Gemini
+                assert "client@secretcorp.com" not in kwargs["input"]
+                assert "212-555-0188" not in kwargs["input"]
+                assert "[EMAIL_1]" in kwargs["input"]
+                assert "[PHONE_1]" in kwargs["input"]
+                return SimpleNamespace(
+                    output_text=json.dumps(
+                        {
+                            "headline": "Shipped pricing proposal and aligned [EMAIL_1]",
+                            "summary": "Completed the key onboarding milestone and followed up at [PHONE_1].",
+                            "completed_outcome_ids": ["o1"],
+                            "suggested_pulse": {
+                                "mood_pm": 5,
+                                "focus_pm": 4,
+                                "stress_pm": 2,
+                                "fulfillment_pm": 5,
+                            },
+                            "key_lesson": "Clear morning focus blocks made closing client deliverables effortless.",
+                            "tomorrow_prompt": "What single pricing test will you run first tomorrow morning?",
+                        }
+                    )
+                )
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "overall_sentiment": 0.65,
+                        "dominant_pillar": "work_business",
+                        "signals": [
+                            {
+                                "pillar": "work_business",
+                                "domain": "business",
+                                "signal_type": "win",
+                                "title": "Sent pricing deck to [EMAIL_1]",
+                                "detail": "Followed up via [PHONE_1] and finalized onboarding milestones.",
+                                "sentiment": 0.7,
+                                "energy_impact": 2,
+                                "business_value_score": 4,
+                                "tags": ["pricing", "onboarding"],
+                            }
+                        ],
+                        "decisions": [],
+                        "entities": [],
+                    }
+                )
+            )
+
+    class _FakeClient:
+        def __init__(self, api_key: str, http_options=None):
+            client_inits.append({"api_key": api_key, "http_options": http_options})
+            self.interactions = _FakeInteractions()
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+
+    app = create_app()
+    with TestClient(app) as client:
+        user = _register_user(client, "phase1@example.com", "Phase One Founder")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+        today_str = date.today().isoformat()
+
+        # Verify AI status reports transcribe model and PII proxy enabled
+        ai_stat = client.get("/api/journal/ai-status").json()
+        assert ai_stat["pii_redaction_proxy"] is True
+        assert ai_stat["gemini_transcribe_model"] == "gemini-transcribe-1"
+
+        # Test Voice-to-Insight upload + v1beta gemini-transcribe-1 + AI suggestions
+        voice_res = client.post(
+            "/api/journal/voice-transcribe",
+            headers=headers,
+            files={"file": ("walk_note.webm", b"OggS-fake-webm-audio-bytes", "audio/webm")},
+            data={"domain": "business"},
+        )
+        assert voice_res.status_code == 200
+        v_data = voice_res.json()
+        assert v_data["media_url"].startswith("/api/media/voice_")
+        assert v_data["transcription_source"] == "gemini-transcribe-1"
+        assert "pricing deck" in v_data["transcript"]
+        assert v_data["suggestions"]["suggested_pillar"] == "work_business"
+        assert "pricing" in v_data["suggestions"]["tags"]
+        assert any((init.get("http_options") or {}).get("api_version") == "v1beta" for init in client_inits)
+
+        # Save outcomes and a PII-containing capture, then verify PII was masked outbound and restored locally
+        chap_put = client.put(
+            "/api/journal/chapter",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "top_outcomes": [
+                    {"id": "o1", "title": "Ship onboarding checklist", "domain": "business", "done": False},
+                    {"id": "o2", "title": "Evening walk", "domain": "personal", "done": False},
+                ],
+            },
+        )
+        assert chap_put.status_code == 200
+
+        cap_res = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "modality": "text",
+                "raw_text": "Shipped onboarding checklist and emailed client@secretcorp.com or 212-555-0188.",
+                "domain": "business",
+                "visibility": "business_workspace",
+            },
+        )
+        assert cap_res.status_code == 201
+        assert "client@secretcorp.com" in cap_res.json()["signals"][0]["title"]
+
+        # Test 30-Second Guided AI Evening Closeout draft
+        closeout_res = client.post(f"/api/journal/chapter/{today_str}/closeout-draft", headers=headers)
+        assert closeout_res.status_code == 200
+        c_data = closeout_res.json()
+        assert c_data["source"] == "gemini"
+        assert c_data["pii_redacted_count"] == 2
+        assert "client@secretcorp.com" in c_data["headline"]
+        assert "212-555-0188" in c_data["summary"]
+        assert "o1" in c_data["completed_outcome_ids"]
+        assert c_data["suggested_pulse"]["mood_pm"] == 5
+        assert c_data["tomorrow_prompt"]
+
+
+
 
 

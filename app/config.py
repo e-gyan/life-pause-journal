@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     google_api_key: str = ""
     gemini_model: str = "gemini-4-carbon"
+    gemini_transcribe_model: str = "gemini-transcribe-1"
     gemini_thinking_level: str = "high"
     gemini_suggest_thinking_level: str = "low"
 

@@ -3063,3 +3063,82 @@ body[data-mode="dark"] .card {
     grid-template-columns: 1fr;
   }
 }
+
+/* Phase 1: 30-Second Guided AI Evening Closeout */
+.closeout-modal-card {
+  max-width: 560px;
+  max-height: 88vh;
+  overflow-y: auto;
+  gap: 12px;
+}
+
+.closeout-pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.closeout-score-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.closeout-score-row .segmented {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.closeout-score-row .seg-btn {
+  flex: 1;
+  padding: 5px 4px;
+}
+
+.closeout-outcome-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+
+.closeout-outcome-item label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  flex: 1;
+}
+
+.closeout-check-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.closeout-prompt-box {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--secondary) 10%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--secondary) 32%, var(--border));
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+@media (max-width: 600px) {
+  .closeout-pulse-grid {
+    grid-template-columns: 1fr;
+  }
+}
