@@ -68,11 +68,13 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = False
     session_ttl_hours: int = 168
 
-    # Optional AI enrichment provider ("auto", "neon", "gemini", "local")
+    # Optional AI enrichment provider ("auto", "gemini", "neon", "local")
     ai_provider: str = "auto"
     gemini_api_key: str = ""
+    google_api_key: str = ""
     gemini_model: str = "gemini-4-carbon"
     gemini_thinking_level: str = "high"
+    gemini_suggest_thinking_level: str = "low"
 
     # Paths
     config_dir: Path = ROOT_DIR / "config"
@@ -95,6 +97,12 @@ class Settings(BaseSettings):
 
     def is_neon_auth_enabled(self) -> bool:
         return bool(self.neon_auth_base_url.strip() and self.neon_auth_jwks_url.strip())
+
+    def resolved_gemini_api_key(self) -> str:
+        return self.gemini_api_key.strip() or self.google_api_key.strip()
+
+    def is_gemini_enabled(self) -> bool:
+        return bool(self.resolved_gemini_api_key())
 
     def is_neon_ai_gateway_enabled(self) -> bool:
         return bool(self.neon_ai_gateway_base_url.strip() and self.neon_ai_gateway_token.strip())

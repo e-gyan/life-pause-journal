@@ -1,17 +1,25 @@
-"""Swift signal, entity, and decision extraction engine with Neon AI Gateway and Gemini plug-ins."""
+"""AI-powered signal, entity, decision extraction, and smart draft suggestion engine.
+
+Leverages Gemini 4 (gemini-4-carbon with configurable thinking_level via the Interactions API)
+and Neon AI Gateway when configured, with seamless sub-5ms local NLP fallback.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import importlib.util
 import json
 import re
+import time
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import httpx
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
+from app.services.defaults import load_default_pillars
 
 PILLAR_KEYWORDS: dict[str, set[str]] = {
     "work_business": {
@@ -50,6 +58,20 @@ PILLAR_KEYWORDS: dict[str, set[str]] = {
         "burnout", "confidence", "doubt", "grateful", "mood", "pause",
     },
 }
+
+VALID_SIGNAL_TYPES = {
+    "win",
+    "blocker",
+    "idea",
+    "market_signal",
+    "lesson",
+    "finance_event",
+    "gratitude",
+    "milestone",
+    "habit",
+}
+VALID_DOMAINS = {"personal", "business", "both"}
+VALID_ENTITY_TYPES = {"person", "project", "topic", "habit"}
 
 POSITIVE_WORDS = {
     "win", "won", "energized", "great", "strong", "clear", "clarity", "proud", "shipped",
@@ -90,6 +112,41 @@ STOP_NAMES = {
     "September", "October", "November", "December", "Today", "Tomorrow", "Morning",
     "Evening", "Team", "Client", "Clients", "Project", "Product", "Market",
 }
+STOP_TAG_WORDS = {
+    "about", "after", "again", "against", "almost", "already", "always", "another",
+    "around", "because", "before", "being", "between", "could", "doing", "during",
+    "every", "first", "found", "going", "great", "having", "however", "into", "just",
+    "little", "made", "make", "might", "more", "most", "much", "need", "never", "next",
+    "other", "over", "really", "right", "should", "since", "some", "something", "still",
+    "such", "take", "than", "that", "their", "them", "then", "there", "these", "they",
+    "thing", "things", "think", "this", "those", "through", "today", "tomorrow", "under",
+    "until", "very", "want", "were", "what", "when", "where", "which", "while", "with",
+    "without", "would", "yesterday", "your",
+}
+
+TAG_SUGGESTION_MAP: list[tuple[str, set[str]]] = [
+    ("pricing", {"price", "pricing", "tier", "retainer", "quote", "discount", "willing to pay"}),
+    ("onboarding", {"onboard", "onboarding", "kickoff", "setup", "concierge"}),
+    ("clients", {"client", "clients", "customer", "customers", "prospect", "account"}),
+    ("product", {"product", "feature", "roadmap", "launch", "shipped", "build", "prototype"}),
+    ("strategy", {"strategy", "strategic", "roadmap", "plan", "quarter", "q1", "q2", "q3", "q4"}),
+    ("ops", {"ops", "operations", "workflow", "process", "meeting", "calls", "inbox", "delegat"}),
+    ("finances", {"revenue", "profit", "margin", "budget", "savings", "invest", "invoice", "cashflow"}),
+    ("focus", {"focus", "deep work", "distracted", "context-switching", "flow", "clarity"}),
+    ("wellness", {"sleep", "workout", "gym", "walk", "run", "energy", "rest", "recovery", "hydration"}),
+    ("growth", {"book", "reading", "course", "podcast", "learned", "lesson", "skill", "practice"}),
+    ("network", {"mentor", "dinner", "coffee", "colleague", "community", "intro", "network"}),
+    ("calm", {"meditat", "calm", "stress", "anxious", "burnout", "grateful", "gratitude", "pause"}),
+    ("decision", {"decided", "decision", "commit", "committing", "chose to", "test a"}),
+    ("win", {"closed", "shipped", "won", "milestone", "breakthrough", "achieved", "proud"}),
+    ("blocker", {"blocked", "blocker", "stuck", "bottleneck", "delayed", "skipped", "drained"}),
+    ("idea", {"idea", "opportunity", "what if", "hypothesis", "concept", "explore"}),
+]
+
+# Short-lived in-memory cache for live draft suggestions to keep typing responsive
+_SUGGEST_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_SUGGEST_CACHE_TTL_SEC = 45.0
+_SUGGEST_CACHE_MAX_SIZE = 256
 
 
 @dataclass
@@ -131,6 +188,171 @@ class ExtractionResult:
     signals: list[ExtractedSignal] = field(default_factory=list)
     decisions: list[ExtractedDecision] = field(default_factory=list)
     entities: list[ExtractedEntity] = field(default_factory=list)
+    provider: str = "local"
+
+
+class _GeminiSignalSchema(BaseModel):
+    pillar: str = Field(description="Exact ID from the user's active Life Themes list.")
+    domain: Literal["personal", "business", "both"] = Field(
+        description="Whether this signal is personal, business, or both."
+    )
+    signal_type: Literal[
+        "win",
+        "blocker",
+        "idea",
+        "market_signal",
+        "lesson",
+        "finance_event",
+        "gratitude",
+        "milestone",
+        "habit",
+    ] = Field(description="Precise signal category grounded in the entry.")
+    title: str = Field(description="Crisp 4 to 12 word synthesis directly reflecting the journal text.")
+    detail: str = Field(description="Faithful 1 to 2 sentence summary grounded strictly in the text.")
+    sentiment: float = Field(ge=-1.0, le=1.0, description="Sentiment score from -1.0 to 1.0.")
+    energy_impact: int = Field(ge=-2, le=2, description="Energy impact from -2 (draining) to +2 (energizing).")
+    business_value_score: int = Field(
+        ge=0,
+        le=5,
+        description="Business leverage score: 0 purely personal, 1-2 minor ops, 3 useful pattern, 4 strong win/blocker/idea, 5 major revenue/client/strategic signal.",
+    )
+    tags: list[str] = Field(
+        default_factory=list,
+        description="2 to 5 specific lowercase slug tags grounded strictly in the text.",
+    )
+
+
+class _GeminiDecisionSchema(BaseModel):
+    domain: Literal["personal", "business", "both"] = "business"
+    title: str = Field(description="Specific decision or commitment stated in the text.")
+    rationale: str = Field(default="", description="Reasoning stated in the text.")
+    expected_outcome: str = Field(default="", description="Expected result or success metric.")
+    confidence_score: int = Field(default=7, ge=1, le=10)
+    review_days: int = Field(default=30, ge=1, le=365)
+
+
+class _GeminiEntitySchema(BaseModel):
+    entity_type: Literal["person", "project", "topic", "habit"] = "topic"
+    name: str = Field(description="Exact person, project, topic, or habit named in the text.")
+    domain: Literal["personal", "business", "both"] = "personal"
+    sentiment: float = Field(default=0.0, ge=-1.0, le=1.0)
+    energy_impact: int = Field(default=0, ge=-2, le=2)
+
+
+class _GeminiExtractionSchema(BaseModel):
+    overall_sentiment: float = Field(default=0.0, ge=-1.0, le=1.0)
+    dominant_pillar: str = Field(description="Exact ID from the user's active Life Themes list.")
+    signals: list[_GeminiSignalSchema] = Field(
+        default_factory=list,
+        description="1 to 4 tight, non-overlapping signals directly anchored in the entry text.",
+    )
+    decisions: list[_GeminiDecisionSchema] = Field(
+        default_factory=list,
+        description="Only genuine decisions or commitments explicitly present in the entry text.",
+    )
+    entities: list[_GeminiEntitySchema] = Field(
+        default_factory=list,
+        description="Only people, projects, topics, or habits explicitly referenced in the entry text.",
+    )
+
+
+class _GeminiSuggestSchema(BaseModel):
+    suggested_pillar: Optional[str] = Field(
+        default=None,
+        description="Exact ID from the user's active Life Themes list that best matches the draft text.",
+    )
+    pillar_reason: str = Field(
+        default="",
+        description="Brief 4 to 10 word reason linking the draft text to the chosen Life Theme.",
+    )
+    tags: list[str] = Field(
+        default_factory=list,
+        description="2 to 5 concise lowercase hyphenated tags directly derived from the draft text.",
+    )
+    mentions: list[str] = Field(
+        default_factory=list,
+        description="Up to 4 person handles referenced in the draft text or clearly relevant from known people.",
+    )
+
+
+def _is_google_genai_installed() -> bool:
+    try:
+        return importlib.util.find_spec("google.genai") is not None
+    except ModuleNotFoundError:
+        return False
+
+
+def get_ai_engine_status() -> dict[str, Any]:
+    """Return active AI model routing and SDK readiness without exposing secrets."""
+    settings = get_settings()
+    provider = settings.ai_provider.strip().lower()
+    sdk_installed = _is_google_genai_installed()
+    gemini_key = settings.is_gemini_enabled()
+    neon_gw = settings.is_neon_ai_gateway_enabled()
+
+    if provider == "local":
+        active = "local"
+    elif provider == "gemini":
+        active = "gemini" if (sdk_installed and gemini_key) else "local"
+    elif provider == "neon":
+        if neon_gw:
+            active = "neon_ai_gateway"
+        elif sdk_installed and gemini_key:
+            active = "gemini"
+        else:
+            active = "local"
+    else:  # "auto"
+        if sdk_installed and gemini_key:
+            active = "gemini"
+        elif neon_gw:
+            active = "neon_ai_gateway"
+        else:
+            active = "local"
+
+    return {
+        "configured_provider": provider,
+        "active_provider": active,
+        "gemini_sdk_installed": sdk_installed,
+        "gemini_key_configured": gemini_key,
+        "gemini_model": settings.gemini_model.strip() or "gemini-4-carbon",
+        "gemini_thinking_level": settings.gemini_thinking_level.strip().lower() or "high",
+        "gemini_suggest_thinking_level": settings.gemini_suggest_thinking_level.strip().lower() or "low",
+        "neon_ai_gateway_configured": neon_gw,
+    }
+
+
+def _normalize_user_pillars(user_pillars: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    source = user_pillars if user_pillars else load_default_pillars()
+    normalized: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for p in source:
+        pid = str(p.get("id", "")).strip()
+        name = str(p.get("name", "")).strip()
+        if not pid or pid in seen:
+            continue
+        seen.add(pid)
+        normalized.append(
+            {
+                "id": pid,
+                "name": name or pid.replace("_", " ").title(),
+                "description": str(p.get("description", "")).strip(),
+            }
+        )
+    if not normalized:
+        return [
+            {"id": p["id"], "name": p["name"], "description": p.get("description", "")}
+            for p in load_default_pillars()
+        ]
+    return normalized
+
+
+def _clean_tag_slug(raw: str) -> str:
+    cleaned = raw.strip().lstrip("#").lower().replace(" ", "-")
+    cleaned = re.sub(r"[^a-z0-9_-]+", "", cleaned)
+    cleaned = cleaned.strip("-_")[:30]
+    if len(cleaned) < 2 or cleaned in STOP_TAG_WORDS:
+        return ""
+    return cleaned
 
 
 def _score_sentiment(text: str) -> tuple[float, int]:
@@ -155,18 +377,43 @@ def _score_sentiment(text: str) -> tuple[float, int]:
     return sentiment, energy
 
 
-def _classify_pillar(sentence: str, default_domain: str, pillar_hint: Optional[str]) -> str:
+def _classify_pillar(
+    sentence: str,
+    default_domain: str,
+    pillar_hint: Optional[str],
+    user_pillars: list[dict[str, str]] | None = None,
+) -> str:
+    pillars = _normalize_user_pillars(user_pillars)
+    valid_ids = {p["id"] for p in pillars}
     if pillar_hint and pillar_hint.strip():
-        return pillar_hint.strip()
+        hint = pillar_hint.strip()
+        if hint in valid_ids or not user_pillars:
+            return hint
+
     low = sentence.lower()
     scores: dict[str, int] = {}
-    for pillar, keywords in PILLAR_KEYWORDS.items():
-        score = sum(1 for kw in keywords if kw in low)
+
+    # Score against built-in keywords for matching IDs AND against custom Life Theme names/descriptions
+    for p in pillars:
+        pid = p["id"]
+        score = 0
+        if pid in PILLAR_KEYWORDS:
+            score += sum(2 for kw in PILLAR_KEYWORDS[pid] if kw in low)
+        name_low = p["name"].lower()
+        if name_low and len(name_low) >= 3 and name_low in low:
+            score += 5
+        for token in re.findall(r"[a-z]{3,}", f"{p['name']} {p['description']}".lower()):
+            if token not in STOP_TAG_WORDS and re.search(rf"\b{re.escape(token)}\b", low):
+                score += 2
         if score > 0:
-            scores[pillar] = score
+            scores[pid] = score
+
     if scores:
         return max(scores.items(), key=lambda item: item[1])[0]
-    return "work_business" if default_domain == "business" else "mind"
+
+    fallback_biz = "work_business" if "work_business" in valid_ids else pillars[0]["id"]
+    fallback_pers = "mind" if "mind" in valid_ids else pillars[0]["id"]
+    return fallback_biz if default_domain == "business" else fallback_pers
 
 
 def _classify_domain(sentence: str, pillar: str, requested_domain: str) -> str:
@@ -178,7 +425,7 @@ def _classify_domain(sentence: str, pillar: str, requested_domain: str) -> str:
         return "both" if personal_hits >= 2 else "business"
     if pillar == "finances" and (biz_hits > 0 or fin_hits > 0):
         return "both" if requested_domain == "personal" else "business"
-    return requested_domain
+    return requested_domain if requested_domain in VALID_DOMAINS else "personal"
 
 
 def _classify_signal_type(sentence: str) -> str:
@@ -206,34 +453,229 @@ def _business_value(domain: str, signal_type: str, sentiment: float) -> int:
     return base
 
 
+def _token_similarity(a: str, b: str) -> float:
+    ta = {w for w in re.findall(r"[a-z0-9]{3,}", a.lower()) if w not in STOP_TAG_WORDS}
+    tb = {w for w in re.findall(r"[a-z0-9]{3,}", b.lower()) if w not in STOP_TAG_WORDS}
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / max(1, len(ta | tb))
+
+
+def _resolve_valid_pillar(candidate: str | None, pillars: list[dict[str, str]], fallback: str) -> str:
+    if not candidate:
+        return fallback
+    raw = candidate.strip()
+    by_id = {p["id"]: p["id"] for p in pillars}
+    if raw in by_id:
+        return raw
+    low = raw.lower()
+    for p in pillars:
+        if p["id"].lower() == low or p["name"].lower() == low:
+            return p["id"]
+    for p in pillars:
+        if low in p["name"].lower() or p["name"].lower() in low:
+            return p["id"]
+    return fallback
+
+
+def _tighten_extraction_result(
+    result: ExtractionResult,
+    *,
+    text: str,
+    requested_domain: str,
+    pillar_hint: Optional[str],
+    user_pillars: list[dict[str, Any]] | None,
+) -> ExtractionResult:
+    """Validate, deduplicate, and strictly align extracted signals with user Life Themes and text."""
+    pillars = _normalize_user_pillars(user_pillars)
+    explicit_hint = pillar_hint.strip() if (pillar_hint and pillar_hint.strip()) else None
+    fallback_pillar = (
+        _resolve_valid_pillar(explicit_hint, pillars, pillars[0]["id"])
+        if explicit_hint
+        else _classify_pillar(text, requested_domain, None, pillars)
+    )
+    explicit_tags = [_clean_tag_slug(t) for t in TAG_RE.findall(text)]
+    explicit_tags = [t for t in explicit_tags if t]
+
+    tightened_signals: list[ExtractedSignal] = []
+    for sig in result.signals:
+        title = " ".join(sig.title.split()).strip(" .;-")[:110]
+        detail = " ".join(sig.detail.split()).strip()[:500]
+        if not title:
+            continue
+        if any(_token_similarity(title, existing.title) >= 0.72 for existing in tightened_signals):
+            continue
+
+        resolved_pillar = (
+            _resolve_valid_pillar(explicit_hint, pillars, fallback_pillar)
+            if explicit_hint
+            else _resolve_valid_pillar(sig.pillar, pillars, fallback_pillar)
+        )
+        sig_domain = sig.domain if sig.domain in VALID_DOMAINS else requested_domain
+        sig_type = sig.signal_type if sig.signal_type in VALID_SIGNAL_TYPES else _classify_signal_type(detail or title)
+        sentiment = round(max(-1.0, min(1.0, float(sig.sentiment))), 3)
+        energy = max(-2, min(2, int(sig.energy_impact)))
+        biz_val = max(0, min(5, int(sig.business_value_score)))
+        if sig_domain == "personal" and biz_val > 1:
+            biz_val = 1 if sig_type in {"blocker", "habit"} else 0
+
+        cleaned_tags: list[str] = []
+        for raw_t in list(explicit_tags) + list(sig.tags or []):
+            slug = _clean_tag_slug(str(raw_t))
+            if slug and slug not in cleaned_tags:
+                cleaned_tags.append(slug)
+        if not cleaned_tags:
+            cleaned_tags = [t for t in (_clean_tag_slug(resolved_pillar), _clean_tag_slug(sig_type)) if t]
+
+        tightened_signals.append(
+            ExtractedSignal(
+                pillar=resolved_pillar,
+                domain=sig_domain,
+                signal_type=sig_type,
+                title=title,
+                detail=detail or title,
+                sentiment=sentiment,
+                energy_impact=energy,
+                business_value_score=biz_val,
+                tags=cleaned_tags[:5],
+            )
+        )
+        if len(tightened_signals) >= 4:
+            break
+
+    if not tightened_signals:
+        local_fallback = extract_local(
+            text,
+            requested_domain=requested_domain,
+            pillar_hint=pillar_hint,
+            user_pillars=user_pillars,
+        )
+        tightened_signals = local_fallback.signals[:4]
+
+    pillar_counts: dict[str, int] = {}
+    for s in tightened_signals:
+        pillar_counts[s.pillar] = pillar_counts.get(s.pillar, 0) + 1
+    dominant = (
+        _resolve_valid_pillar(explicit_hint, pillars, fallback_pillar)
+        if explicit_hint
+        else _resolve_valid_pillar(
+            result.dominant_pillar,
+            pillars,
+            max(pillar_counts.items(), key=lambda item: item[1])[0] if pillar_counts else fallback_pillar,
+        )
+    )
+
+    seen_decisions: set[str] = set()
+    tightened_decisions: list[ExtractedDecision] = []
+    for dec in result.decisions:
+        d_title = " ".join(dec.title.split()).strip(" .")[:220]
+        if len(d_title) < 6 or d_title.lower() in seen_decisions:
+            continue
+        seen_decisions.add(d_title.lower())
+        tightened_decisions.append(
+            ExtractedDecision(
+                domain=dec.domain if dec.domain in VALID_DOMAINS else requested_domain,
+                title=d_title,
+                rationale=" ".join((dec.rationale or "").split())[:400],
+                expected_outcome=" ".join((dec.expected_outcome or "Review progress on scheduled date.").split())[:300],
+                confidence_score=max(1, min(10, int(dec.confidence_score))),
+                review_days=max(1, min(365, int(dec.review_days))),
+            )
+        )
+        if len(tightened_decisions) >= 3:
+            break
+
+    seen_entities: set[tuple[str, str]] = set()
+    tightened_entities: list[ExtractedEntity] = []
+    for ent in result.entities:
+        etype = ent.entity_type if ent.entity_type in VALID_ENTITY_TYPES else "topic"
+        ename = " ".join(ent.name.split()).strip()[:120]
+        norm = ename.lower()
+        if len(norm) < 2 or ename in STOP_NAMES or (etype, norm) in seen_entities:
+            continue
+        seen_entities.add((etype, norm))
+        tightened_entities.append(
+            ExtractedEntity(
+                entity_type=etype,
+                name=ename,
+                domain=ent.domain if ent.domain in VALID_DOMAINS else requested_domain,
+                sentiment=round(max(-1.0, min(1.0, float(ent.sentiment))), 3),
+                energy_impact=max(-2, min(2, int(ent.energy_impact))),
+            )
+        )
+        if len(tightened_entities) >= 8:
+            break
+
+    overall_sentiment = round(max(-1.0, min(1.0, float(result.overall_sentiment))), 3)
+    return ExtractionResult(
+        overall_sentiment=overall_sentiment,
+        dominant_pillar=dominant,
+        signals=tightened_signals,
+        decisions=tightened_decisions,
+        entities=tightened_entities,
+        provider=result.provider,
+    )
+
+
+def _derive_text_tags(text: str, limit: int = 4) -> list[str]:
+    """Derive clean topical tag slugs directly from the entry text."""
+    low = text.lower()
+    tags: list[str] = []
+    for tag_name, keywords in TAG_SUGGESTION_MAP:
+        if any(kw in low for kw in keywords):
+            tags.append(tag_name)
+    if len(tags) < limit:
+        words = re.findall(r"\b[a-z]{4,18}\b", low)
+        counts: dict[str, int] = {}
+        for w in words:
+            if w not in STOP_TAG_WORDS and w not in POSITIVE_WORDS and w not in NEGATIVE_WORDS:
+                counts[w] = counts.get(w, 0) + 1
+        for word, _ in sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0]))):
+            slug = _clean_tag_slug(word)
+            if slug and slug not in tags:
+                tags.append(slug)
+            if len(tags) >= limit:
+                break
+    return tags[:limit]
+
+
 def extract_local(
     text: str,
     *,
     requested_domain: str = "personal",
     pillar_hint: Optional[str] = None,
+    user_pillars: list[dict[str, Any]] | None = None,
 ) -> ExtractionResult:
     """Fast local extraction turning free-form prose into structured analytics records."""
+    pillars = _normalize_user_pillars(user_pillars)
     cleaned = text.strip()
     if not cleaned:
-        return ExtractionResult(overall_sentiment=0.0, dominant_pillar=pillar_hint or "mind")
+        fallback = _classify_pillar("", requested_domain, pillar_hint, pillars)
+        return ExtractionResult(overall_sentiment=0.0, dominant_pillar=fallback, provider="local")
 
     overall_sentiment, overall_energy = _score_sentiment(cleaned)
     raw_sentences = [s.strip() for s in re.split(r"(?<=[.!?\n])\s+", cleaned) if len(s.strip()) >= 8]
     if not raw_sentences:
         raw_sentences = [cleaned]
 
-    explicit_tags = [t.lower() for t in TAG_RE.findall(cleaned)]
+    explicit_tags = [_clean_tag_slug(t) for t in TAG_RE.findall(cleaned)]
+    explicit_tags = [t for t in explicit_tags if t]
     signals: list[ExtractedSignal] = []
     pillar_counts: dict[str, int] = {}
 
     for sentence in raw_sentences[:5]:
-        pillar = _classify_pillar(sentence, requested_domain, pillar_hint)
+        pillar = _classify_pillar(sentence, requested_domain, pillar_hint, pillars)
         domain = _classify_domain(sentence, pillar, requested_domain)
         sig_type = _classify_signal_type(sentence)
         sent, energy = _score_sentiment(sentence)
         biz_score = _business_value(domain, sig_type, sent)
-        title = sentence[:110].rstrip(" .")
-        tags = list(dict.fromkeys(explicit_tags + [pillar, sig_type]))[:6]
+        title = re.sub(r"\s+", " ", sentence).strip(" .;-")[:110]
+        if any(_token_similarity(title, s.title) >= 0.72 for s in signals):
+            continue
+        derived = _derive_text_tags(sentence, limit=3)
+        tags = list(dict.fromkeys(explicit_tags + derived))[:5]
+        if not tags:
+            tags = [t for t in (_clean_tag_slug(pillar), _clean_tag_slug(sig_type)) if t]
 
         signals.append(
             ExtractedSignal(
@@ -249,16 +691,21 @@ def extract_local(
             )
         )
         pillar_counts[pillar] = pillar_counts.get(pillar, 0) + 1
+        if len(signals) >= 4:
+            break
 
-    dominant_pillar = max(pillar_counts.items(), key=lambda item: item[1])[0] if pillar_counts else (pillar_hint or "mind")
+    dominant_pillar = (
+        max(pillar_counts.items(), key=lambda item: item[1])[0]
+        if pillar_counts
+        else _classify_pillar(cleaned, requested_domain, pillar_hint, pillars)
+    )
 
-    # Decisions extraction
     decisions: list[ExtractedDecision] = []
     for pattern in DECISION_PATTERNS:
         for match in pattern.findall(cleaned):
             decision_title = match.strip().rstrip(" .")
             if len(decision_title) >= 8:
-                dec_pillar = _classify_pillar(decision_title, requested_domain, pillar_hint)
+                dec_pillar = _classify_pillar(decision_title, requested_domain, pillar_hint, pillars)
                 dec_domain = _classify_domain(decision_title, dec_pillar, requested_domain)
                 decisions.append(
                     ExtractedDecision(
@@ -271,7 +718,6 @@ def extract_local(
                     )
                 )
 
-    # Entities extraction: people, tags/topics, habits
     entities: list[ExtractedEntity] = []
     seen_entities: set[tuple[str, str]] = set()
 
@@ -319,27 +765,8 @@ def extract_local(
         signals=signals,
         decisions=decisions[:2],
         entities=entities[:8],
+        provider="local",
     )
-
-
-TAG_SUGGESTION_MAP: list[tuple[str, set[str]]] = [
-    ("pricing", {"price", "pricing", "tier", "retainer", "quote", "discount", "willing to pay"}),
-    ("onboarding", {"onboard", "onboarding", "kickoff", "setup", "concierge"}),
-    ("clients", {"client", "clients", "customer", "customers", "prospect", "account"}),
-    ("product", {"product", "feature", "roadmap", "launch", "shipped", "build", "prototype"}),
-    ("strategy", {"strategy", "strategic", "roadmap", "plan", "quarter", "q1", "q2", "q3", "q4"}),
-    ("ops", {"ops", "operations", "workflow", "process", "meeting", "calls", "inbox", "delegat"}),
-    ("finances", {"revenue", "profit", "margin", "budget", "savings", "invest", "invoice", "cashflow"}),
-    ("focus", {"focus", "deep work", "distracted", "context-switching", "flow", "clarity"}),
-    ("wellness", {"sleep", "workout", "gym", "walk", "run", "energy", "rest", "recovery", "hydration"}),
-    ("growth", {"book", "reading", "course", "podcast", "learned", "lesson", "skill", "practice"}),
-    ("network", {"mentor", "dinner", "coffee", "colleague", "community", "intro", "network"}),
-    ("calm", {"meditat", "calm", "stress", "anxious", "burnout", "grateful", "gratitude", "pause"}),
-    ("decision", {"decided", "decision", "commit", "committing", "chose to", "test a"}),
-    ("win", {"closed", "shipped", "won", "milestone", "breakthrough", "achieved", "proud"}),
-    ("blocker", {"blocked", "blocker", "stuck", "bottleneck", "delayed", "skipped", "drained"}),
-    ("idea", {"idea", "opportunity", "what if", "hypothesis", "concept", "explore"}),
-]
 
 
 def suggest_for_draft(
@@ -348,8 +775,10 @@ def suggest_for_draft(
     requested_domain: str = "personal",
     known_people: list[tuple[str, str]] | None = None,
     known_topics: list[str] | None = None,
+    user_pillars: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Generate swift real-time #tag, @mention, and Life Theme suggestions for an unsaved draft."""
+    """Generate swift local #tag, @mention, and Life Theme suggestions for an unsaved draft."""
+    pillars = _normalize_user_pillars(user_pillars)
     cleaned = text.strip()
     low = cleaned.lower()
     existing_tags = {t.lower() for t in TAG_RE.findall(cleaned)}
@@ -358,55 +787,60 @@ def suggest_for_draft(
     suggested_tags: list[str] = []
 
     def _push_tag(tag: str) -> None:
-        norm = re.sub(r"[^a-z0-9_-]+", "", tag.strip().lower())
-        if norm and norm not in existing_tags and norm not in suggested_tags:
-            suggested_tags.append(norm)
+        slug = _clean_tag_slug(tag)
+        if slug and slug not in existing_tags and slug not in suggested_tags:
+            suggested_tags.append(slug)
 
     if cleaned:
         for tag_name, keywords in TAG_SUGGESTION_MAP:
             if any(kw in low for kw in keywords):
                 _push_tag(tag_name)
 
-        # Match user's own historical topics if referenced in draft
         for topic in known_topics or []:
             slug = topic.strip().lower().replace(" ", "-")
             words = [w for w in re.split(r"[\s_-]+", topic.lower()) if len(w) >= 3]
             if words and any(w in low for w in words):
                 _push_tag(slug)
 
+        if len(suggested_tags) < 3:
+            for derived in _derive_text_tags(cleaned, limit=4):
+                _push_tag(derived)
+
     suggested_mentions: list[str] = []
 
     def _push_mention(name: str) -> None:
-        handle = name.strip().split()[0]
+        handle = name.strip().lstrip("@").split()[0]
         handle_clean = re.sub(r"[^A-Za-z0-9_-]+", "", handle)
         if not handle_clean or handle_clean in STOP_NAMES:
             return
-        if handle_clean.lower() not in existing_mentions and handle_clean.lower() not in {m.lower() for m in suggested_mentions}:
+        if handle_clean.lower() not in existing_mentions and handle_clean.lower() not in {
+            m.lower() for m in suggested_mentions
+        }:
             suggested_mentions.append(handle_clean)
 
-    # 1. Detect capitalized names typed naturally in draft (e.g., "with Maya")
     if cleaned:
         for person in WITH_PERSON_RE.findall(cleaned):
             _push_mention(person)
 
-    # 2. Match user's known people mentioned in draft without @
-    for person_name, person_domain in known_people or []:
+    for person_name, _person_domain in known_people or []:
         first = person_name.strip().split()[0]
         if first and len(first) >= 2 and re.search(rf"\b{re.escape(first)}\b", cleaned, re.IGNORECASE):
             _push_mention(first)
 
-    # 3. Offer top frequent domain-matched known people if slots remain
     for person_name, person_domain in known_people or []:
         if len(suggested_mentions) >= 4:
             break
         if requested_domain == "both" or person_domain in {requested_domain, "both"}:
             _push_mention(person_name)
 
-    suggested_pillar = _classify_pillar(cleaned, requested_domain, None) if len(cleaned) >= 10 else None
+    suggested_pillar = _classify_pillar(cleaned, requested_domain, None, pillars) if len(cleaned) >= 10 else None
     return {
         "tags": suggested_tags[:5],
         "mentions": suggested_mentions[:4],
         "suggested_pillar": suggested_pillar,
+        "pillar_reason": "",
+        "source": "local",
+        "model": "local-nlp",
     }
 
 
@@ -416,36 +850,38 @@ def _parse_ai_extraction(
     text: str,
     requested_domain: str,
     pillar_hint: Optional[str],
+    provider_name: str,
+    user_pillars: list[dict[str, Any]] | None = None,
 ) -> ExtractionResult:
-    return ExtractionResult(
+    raw_result = ExtractionResult(
         overall_sentiment=float(parsed.get("overall_sentiment", 0.0)),
         dominant_pillar=str(parsed.get("dominant_pillar", pillar_hint or "mind")),
         signals=[
             ExtractedSignal(
-                pillar=str(s.get("pillar", "mind")),
+                pillar=str(s.get("pillar", pillar_hint or "mind")),
                 domain=str(s.get("domain", requested_domain)),
                 signal_type=str(s.get("signal_type", "lesson")),
-                title=str(s.get("title", text[:80])),
-                detail=str(s.get("detail", text[:300])),
+                title=str(s.get("title", "")),
+                detail=str(s.get("detail", "")),
                 sentiment=float(s.get("sentiment", 0.0)),
                 energy_impact=int(s.get("energy_impact", 0)),
                 business_value_score=int(s.get("business_value_score", 0)),
                 tags=[str(t) for t in s.get("tags", [])][:6],
             )
             for s in parsed.get("signals", [])
-        ]
-        or extract_local(text, requested_domain=requested_domain, pillar_hint=pillar_hint).signals,
+            if isinstance(s, dict)
+        ],
         decisions=[
             ExtractedDecision(
                 domain=str(d.get("domain", requested_domain)),
                 title=str(d.get("title", "")),
                 rationale=str(d.get("rationale", "")),
                 expected_outcome=str(d.get("expected_outcome", "")),
-                confidence_score=max(1, min(10, int(d.get("confidence_score", 7)))),
-                review_days=max(1, min(365, int(d.get("review_days", 30)))),
+                confidence_score=int(d.get("confidence_score", 7)),
+                review_days=int(d.get("review_days", 30)),
             )
             for d in parsed.get("decisions", [])
-            if d.get("title")
+            if isinstance(d, dict) and d.get("title")
         ],
         entities=[
             ExtractedEntity(
@@ -456,8 +892,70 @@ def _parse_ai_extraction(
                 energy_impact=int(e.get("energy_impact", 0)),
             )
             for e in parsed.get("entities", [])
-            if e.get("name")
+            if isinstance(e, dict) and e.get("name")
         ],
+        provider=provider_name,
+    )
+    return _tighten_extraction_result(
+        raw_result,
+        text=text,
+        requested_domain=requested_domain,
+        pillar_hint=pillar_hint,
+        user_pillars=user_pillars,
+    )
+
+
+def _format_pillars_for_prompt(pillars: list[dict[str, str]]) -> str:
+    lines = []
+    for p in pillars:
+        desc = f" ({p['description']})" if p["description"] else ""
+        lines.append(f"- {p['id']}: {p['name']}{desc}")
+    return "\n".join(lines)
+
+
+def _build_extraction_system_instruction() -> str:
+    return (
+        "You are an executive intelligence and personal reflection analyst for Life Pause Journal. "
+        "Reason deeply about the user's journal note before emitting JSON. "
+        "Every extracted signal, decision, entity, and tag MUST stay strictly grounded in what the user wrote. "
+        "Never invent facts, names, metrics, or events not present in the note. "
+        "Keep signals tight and high-signal: extract 1 to 4 distinct, non-overlapping signals; "
+        "write crisp 4 to 12 word titles that synthesize the real point instead of copying raw fragments; "
+        "write faithful 1 to 2 sentence details preserving the user's exact nuance; "
+        "assign pillar strictly from the provided Life Themes IDs; "
+        "assign specific lowercase topical tags derived from the text; "
+        "extract decisions only when a real commitment, choice, or experiment is stated."
+    )
+
+
+def _build_extraction_prompt(
+    text: str,
+    *,
+    requested_domain: str,
+    pillar_hint: Optional[str],
+    pillars: list[dict[str, str]],
+) -> str:
+    hint_line = (
+        f"User-selected Life Theme hint (honor this as primary pillar): {pillar_hint.strip()}\n"
+        if pillar_hint and pillar_hint.strip()
+        else "User-selected Life Theme hint: none (infer the closest Life Theme ID from the text)\n"
+    )
+    return (
+        f"Requested domain context: {requested_domain}\n"
+        f"{hint_line}"
+        f"Active Life Themes (use exact IDs only):\n{_format_pillars_for_prompt(pillars)}\n\n"
+        f"Journal Entry:\n{text}"
+    )
+
+
+def _build_suggest_system_instruction() -> str:
+    return (
+        "You generate real-time smart metadata suggestions for an unsaved journal draft. "
+        "Base every suggestion strictly on the provided draft text and the user's active Life Themes. "
+        "Choose the single best matching Life Theme ID from the provided list; "
+        "suggest 2 to 5 concise lowercase hyphenated topical tags directly reflecting the draft's concepts "
+        "(never repeat tags already written in the draft); "
+        "suggest up to 4 person handles only when clearly referenced in the draft or directly relevant from known people."
     )
 
 
@@ -511,28 +1009,318 @@ async def check_neon_ai_gateway_status() -> dict[str, Any]:
         return {"enabled": True, "status": "error", "detail": str(exc)[:180]}
 
 
+async def _extract_via_gemini(
+    text: str,
+    *,
+    requested_domain: str,
+    pillar_hint: Optional[str],
+    user_pillars: list[dict[str, Any]] | None,
+) -> ExtractionResult | None:
+    """Call Gemini Interactions API with high-level thinking and strict JSON schema."""
+    settings = get_settings()
+    api_key = settings.resolved_gemini_api_key()
+    if not api_key or not _is_google_genai_installed():
+        return None
+
+    pillars = _normalize_user_pillars(user_pillars)
+    prompt = _build_extraction_prompt(
+        text,
+        requested_domain=requested_domain,
+        pillar_hint=pillar_hint,
+        pillars=pillars,
+    )
+    model_name = settings.gemini_model.strip() or "gemini-4-carbon"
+    thinking_level = settings.gemini_thinking_level.strip().lower() or "high"
+
+    try:
+        from google import genai
+
+        client = genai.Client(api_key=api_key)
+        interaction = await asyncio.to_thread(
+            client.interactions.create,
+            model=model_name,
+            system_instruction=_build_extraction_system_instruction(),
+            input=prompt,
+            store=False,
+            timeout=45.0,
+            generation_config={"thinking_level": thinking_level},
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _GeminiExtractionSchema.model_json_schema(),
+            },
+        )
+        raw_json = getattr(interaction, "output_text", None) or "{}"
+        validated = _GeminiExtractionSchema.model_validate_json(raw_json)
+        return _parse_ai_extraction(
+            validated.model_dump(),
+            text=text,
+            requested_domain=requested_domain,
+            pillar_hint=pillar_hint,
+            provider_name=f"gemini:{model_name}",
+            user_pillars=pillars,
+        )
+    except Exception:
+        return None
+
+
 async def _extract_via_neon_ai_gateway(
     text: str,
     *,
     requested_domain: str,
     pillar_hint: Optional[str],
+    user_pillars: list[dict[str, Any]] | None,
 ) -> ExtractionResult | None:
     """Call Neon AI Gateway OpenAI-compatible Chat Completions endpoint."""
     settings = get_settings()
     if not settings.is_neon_ai_gateway_enabled():
         return None
 
+    pillars = _normalize_user_pillars(user_pillars)
     base = settings.neon_ai_gateway_base_url.strip().rstrip("/")
     token = settings.neon_ai_gateway_token.strip()
+    prompt = _build_extraction_prompt(
+        text,
+        requested_domain=requested_domain,
+        pillar_hint=pillar_hint,
+        pillars=pillars,
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            res = await client.post(
+                f"{base}/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": settings.neon_ai_gateway_model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                _build_extraction_system_instruction()
+                                + " Return compact valid JSON with keys: overall_sentiment, dominant_pillar, "
+                                "signals, decisions, entities."
+                            ),
+                        },
+                        {"role": "user", "content": prompt},
+                    ],
+                    "response_format": {"type": "json_object"},
+                },
+            )
+            if res.status_code != 200:
+                return None
+            data = res.json()
+            content = data["choices"][0]["message"]["content"]
+            parsed = json.loads(content or "{}")
+            return _parse_ai_extraction(
+                parsed,
+                text=text,
+                requested_domain=requested_domain,
+                pillar_hint=pillar_hint,
+                provider_name="neon_ai_gateway",
+                user_pillars=pillars,
+            )
+    except Exception:
+        return None
+
+
+async def extract_intelligence(
+    text: str,
+    *,
+    requested_domain: str = "personal",
+    pillar_hint: Optional[str] = None,
+    user_pillars: list[dict[str, Any]] | None = None,
+) -> ExtractionResult:
+    """Route to Gemini 4 (high thinking) or Neon AI Gateway; fall back swiftly to local extraction."""
+    settings = get_settings()
+    provider = settings.ai_provider.lower().strip()
+
+    if provider == "gemini":
+        gem = await _extract_via_gemini(
+            text,
+            requested_domain=requested_domain,
+            pillar_hint=pillar_hint,
+            user_pillars=user_pillars,
+        )
+        if gem is not None:
+            return gem
+    elif provider == "neon":
+        neon_res = await _extract_via_neon_ai_gateway(
+            text,
+            requested_domain=requested_domain,
+            pillar_hint=pillar_hint,
+            user_pillars=user_pillars,
+        )
+        if neon_res is not None:
+            return neon_res
+        gem = await _extract_via_gemini(
+            text,
+            requested_domain=requested_domain,
+            pillar_hint=pillar_hint,
+            user_pillars=user_pillars,
+        )
+        if gem is not None:
+            return gem
+    elif provider == "auto":
+        # Prefer direct Gemini when GEMINI_API_KEY is configured, otherwise try Neon AI Gateway
+        if settings.is_gemini_enabled():
+            gem = await _extract_via_gemini(
+                text,
+                requested_domain=requested_domain,
+                pillar_hint=pillar_hint,
+                user_pillars=user_pillars,
+            )
+            if gem is not None:
+                return gem
+        if settings.is_neon_ai_gateway_enabled():
+            neon_res = await _extract_via_neon_ai_gateway(
+                text,
+                requested_domain=requested_domain,
+                pillar_hint=pillar_hint,
+                user_pillars=user_pillars,
+            )
+            if neon_res is not None:
+                return neon_res
+
+    return _tighten_extraction_result(
+        extract_local(
+            text,
+            requested_domain=requested_domain,
+            pillar_hint=pillar_hint,
+            user_pillars=user_pillars,
+        ),
+        text=text,
+        requested_domain=requested_domain,
+        pillar_hint=pillar_hint,
+        user_pillars=user_pillars,
+    )
+
+
+def _normalize_ai_suggestions(
+    raw: dict[str, Any],
+    *,
+    text: str,
+    pillars: list[dict[str, str]],
+    source: str,
+    model: str,
+) -> dict[str, Any]:
+    existing_tags = {t.lower() for t in TAG_RE.findall(text)}
+    existing_mentions = {m.lower() for m in MENTION_RE.findall(text)}
+
+    tags: list[str] = []
+    for item in raw.get("tags") or []:
+        slug = _clean_tag_slug(str(item))
+        if slug and slug not in existing_tags and slug not in tags:
+            tags.append(slug)
+
+    mentions: list[str] = []
+    for item in raw.get("mentions") or []:
+        handle = re.sub(r"[^A-Za-z0-9_-]+", "", str(item).strip().lstrip("@").split()[0] if str(item).strip() else "")
+        if not handle or handle in STOP_NAMES:
+            continue
+        if handle.lower() not in existing_mentions and handle.lower() not in {m.lower() for m in mentions}:
+            mentions.append(handle)
+
+    valid_ids = {p["id"] for p in pillars}
+    cand_pillar = str(raw.get("suggested_pillar") or "").strip()
+    suggested_pillar = (
+        _resolve_valid_pillar(cand_pillar, pillars, "") if cand_pillar else ""
+    )
+    if suggested_pillar not in valid_ids:
+        suggested_pillar = None
+
+    reason = " ".join(str(raw.get("pillar_reason") or "").split()).strip()[:100]
+    return {
+        "tags": tags[:5],
+        "mentions": mentions[:4],
+        "suggested_pillar": suggested_pillar,
+        "pillar_reason": reason,
+        "source": source,
+        "model": model,
+    }
+
+
+async def _suggest_via_gemini(
+    text: str,
+    *,
+    requested_domain: str,
+    pillars: list[dict[str, str]],
+    known_people: list[tuple[str, str]] | None,
+    known_topics: list[str] | None,
+) -> dict[str, Any] | None:
+    settings = get_settings()
+    api_key = settings.resolved_gemini_api_key()
+    if not api_key or not _is_google_genai_installed():
+        return None
+
+    model_name = settings.gemini_model.strip() or "gemini-4-carbon"
+    suggest_thinking = settings.gemini_suggest_thinking_level.strip().lower() or "low"
+    people_str = ", ".join(p[0] for p in (known_people or [])[:10] if p[0]) or "none"
+    topics_str = ", ".join(t for t in (known_topics or [])[:12] if t) or "none"
     prompt = (
-        "Extract structured JSON from this personal and business journal note. "
-        "Return valid JSON with keys: overall_sentiment (-1 to 1), dominant_pillar "
-        "(one of mind, body, work_business, finances, relationships, growth, story), "
-        "signals (list of {pillar, domain, signal_type, title, detail, sentiment, "
-        "energy_impact, business_value_score, tags}), decisions (list of {domain, title, "
-        "rationale, expected_outcome, confidence_score, review_days}), entities (list of "
-        "{entity_type, name, domain, sentiment, energy_impact}). Note:\n"
-        f"{text}"
+        f"Domain selected: {requested_domain}\n"
+        f"Active Life Themes (choose suggested_pillar strictly from these exact IDs):\n"
+        f"{_format_pillars_for_prompt(pillars)}\n"
+        f"User's known people: {people_str}\n"
+        f"User's historical topics: {topics_str}\n\n"
+        f"Unsaved Draft Text:\n{text}"
+    )
+
+    try:
+        from google import genai
+
+        client = genai.Client(api_key=api_key)
+        interaction = await asyncio.to_thread(
+            client.interactions.create,
+            model=model_name,
+            system_instruction=_build_suggest_system_instruction(),
+            input=prompt,
+            store=False,
+            timeout=15.0,
+            generation_config={"thinking_level": suggest_thinking},
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _GeminiSuggestSchema.model_json_schema(),
+            },
+        )
+        raw_json = getattr(interaction, "output_text", None) or "{}"
+        validated = _GeminiSuggestSchema.model_validate_json(raw_json)
+        return _normalize_ai_suggestions(
+            validated.model_dump(),
+            text=text,
+            pillars=pillars,
+            source="gemini",
+            model=model_name,
+        )
+    except Exception:
+        return None
+
+
+async def _suggest_via_neon_ai_gateway(
+    text: str,
+    *,
+    requested_domain: str,
+    pillars: list[dict[str, str]],
+    known_people: list[tuple[str, str]] | None,
+    known_topics: list[str] | None,
+) -> dict[str, Any] | None:
+    settings = get_settings()
+    if not settings.is_neon_ai_gateway_enabled():
+        return None
+
+    base = settings.neon_ai_gateway_base_url.strip().rstrip("/")
+    token = settings.neon_ai_gateway_token.strip()
+    people_str = ", ".join(p[0] for p in (known_people or [])[:10] if p[0]) or "none"
+    topics_str = ", ".join(t for t in (known_topics or [])[:12] if t) or "none"
+    prompt = (
+        f"Domain selected: {requested_domain}\n"
+        f"Active Life Themes (exact IDs only):\n{_format_pillars_for_prompt(pillars)}\n"
+        f"Known people: {people_str}\nKnown topics: {topics_str}\n\n"
+        f"Unsaved Draft Text:\n{text}"
     )
 
     try:
@@ -546,117 +1334,132 @@ async def _extract_via_neon_ai_gateway(
                 json={
                     "model": settings.neon_ai_gateway_model,
                     "messages": [
-                        {"role": "system", "content": "Return compact valid JSON only."},
+                        {
+                            "role": "system",
+                            "content": (
+                                _build_suggest_system_instruction()
+                                + " Return valid JSON with keys: suggested_pillar, pillar_reason, tags, mentions."
+                            ),
+                        },
                         {"role": "user", "content": prompt},
                     ],
                     "response_format": {"type": "json_object"},
-                    "temperature": 0.2,
                 },
             )
             if res.status_code != 200:
                 return None
-            data = res.json()
-            content = data["choices"][0]["message"]["content"]
+            content = res.json()["choices"][0]["message"]["content"]
             parsed = json.loads(content or "{}")
-            return _parse_ai_extraction(
+            return _normalize_ai_suggestions(
                 parsed,
                 text=text,
-                requested_domain=requested_domain,
-                pillar_hint=pillar_hint,
+                pillars=pillars,
+                source="neon_ai_gateway",
+                model=settings.neon_ai_gateway_model,
             )
     except Exception:
         return None
 
 
-class _GeminiSignalSchema(BaseModel):
-    pillar: str = "mind"
-    domain: str = "personal"
-    signal_type: str = "lesson"
-    title: str
-    detail: str = ""
-    sentiment: float = 0.0
-    energy_impact: int = 0
-    business_value_score: int = 0
-    tags: list[str] = Field(default_factory=list)
-
-
-class _GeminiDecisionSchema(BaseModel):
-    domain: str = "business"
-    title: str
-    rationale: str = ""
-    expected_outcome: str = ""
-    confidence_score: int = 7
-    review_days: int = 30
-
-
-class _GeminiEntitySchema(BaseModel):
-    entity_type: str = "topic"
-    name: str
-    domain: str = "personal"
-    sentiment: float = 0.0
-    energy_impact: int = 0
-
-
-class _GeminiExtractionSchema(BaseModel):
-    overall_sentiment: float = 0.0
-    dominant_pillar: str = "mind"
-    signals: list[_GeminiSignalSchema] = Field(default_factory=list)
-    decisions: list[_GeminiDecisionSchema] = Field(default_factory=list)
-    entities: list[_GeminiEntitySchema] = Field(default_factory=list)
-
-
-async def extract_intelligence(
+async def suggest_for_draft_ai(
     text: str,
     *,
     requested_domain: str = "personal",
-    pillar_hint: Optional[str] = None,
-) -> ExtractionResult:
-    """Route to Neon AI Gateway or Gemini when configured; fall back swiftly to local extraction."""
+    known_people: list[tuple[str, str]] | None = None,
+    known_topics: list[str] | None = None,
+    user_pillars: list[dict[str, Any]] | None = None,
+    user_id: str = "",
+) -> dict[str, Any]:
+    """Generate AI-powered Life Theme, #tag, and @mention suggestions with caching and local fallback."""
+    pillars = _normalize_user_pillars(user_pillars)
+    cleaned = text.strip()
+    if len(cleaned) < 12:
+        return suggest_for_draft(
+            cleaned,
+            requested_domain=requested_domain,
+            known_people=known_people,
+            known_topics=known_topics,
+            user_pillars=pillars,
+        )
+
     settings = get_settings()
     provider = settings.ai_provider.lower().strip()
+    pillar_sig = ",".join(p["id"] for p in pillars)
+    cache_key = hashlib.sha256(
+        f"{user_id}|{provider}|{requested_domain}|{pillar_sig}|{cleaned}".encode("utf-8")
+    ).hexdigest()
 
-    if provider in {"auto", "neon"} and settings.is_neon_ai_gateway_enabled():
-        neon_result = await _extract_via_neon_ai_gateway(
-            text,
+    now = time.monotonic()
+    cached = _SUGGEST_CACHE.get(cache_key)
+    if cached and (now - cached[0]) <= _SUGGEST_CACHE_TTL_SEC:
+        return dict(cached[1])
+
+    ai_result: dict[str, Any] | None = None
+    if provider == "gemini":
+        ai_result = await _suggest_via_gemini(
+            cleaned,
             requested_domain=requested_domain,
-            pillar_hint=pillar_hint,
+            pillars=pillars,
+            known_people=known_people,
+            known_topics=known_topics,
         )
-        if neon_result is not None:
-            return neon_result
-
-    if provider == "gemini" and settings.gemini_api_key.strip():
-        try:
-            from google import genai
-
-            client = genai.Client(api_key=settings.gemini_api_key.strip())
-            prompt = (
-                "Extract structured JSON from this personal and business journal note. "
-                "Classify dominant_pillar as one of mind, body, work_business, finances, "
-                "relationships, growth, or story; score overall_sentiment from -1 to 1; "
-                "and extract signals, decisions, and entities. Note:\n"
-                f"{text}"
-            )
-            thinking_level = settings.gemini_thinking_level.strip().lower() or "high"
-            interaction = await asyncio.to_thread(
-                client.interactions.create,
-                model=settings.gemini_model.strip() or "gemini-4-carbon",
-                input=prompt,
-                store=False,
-                generation_config={"thinking_level": thinking_level},
-                response_format={
-                    "type": "text",
-                    "mime_type": "application/json",
-                    "schema": _GeminiExtractionSchema.model_json_schema(),
-                },
-            )
-            raw_json = getattr(interaction, "output_text", None) or "{}"
-            parsed: dict[str, Any] = json.loads(raw_json)
-            return _parse_ai_extraction(
-                parsed,
-                text=text,
+    elif provider == "neon":
+        ai_result = await _suggest_via_neon_ai_gateway(
+            cleaned,
+            requested_domain=requested_domain,
+            pillars=pillars,
+            known_people=known_people,
+            known_topics=known_topics,
+        )
+        if ai_result is None and settings.is_gemini_enabled():
+            ai_result = await _suggest_via_gemini(
+                cleaned,
                 requested_domain=requested_domain,
-                pillar_hint=pillar_hint,
+                pillars=pillars,
+                known_people=known_people,
+                known_topics=known_topics,
             )
-        except Exception:
-            return extract_local(text, requested_domain=requested_domain, pillar_hint=pillar_hint)
-    return extract_local(text, requested_domain=requested_domain, pillar_hint=pillar_hint)
+    elif provider == "auto":
+        if settings.is_gemini_enabled():
+            ai_result = await _suggest_via_gemini(
+                cleaned,
+                requested_domain=requested_domain,
+                pillars=pillars,
+                known_people=known_people,
+                known_topics=known_topics,
+            )
+        elif settings.is_neon_ai_gateway_enabled():
+            ai_result = await _suggest_via_neon_ai_gateway(
+                cleaned,
+                requested_domain=requested_domain,
+                pillars=pillars,
+                known_people=known_people,
+                known_topics=known_topics,
+            )
+
+    if ai_result is None:
+        return suggest_for_draft(
+            cleaned,
+            requested_domain=requested_domain,
+            known_people=known_people,
+            known_topics=known_topics,
+            user_pillars=pillars,
+        )
+
+    # Merge any explicitly named known people from local detection if AI left mention slots open
+    local_base = suggest_for_draft(
+        cleaned,
+        requested_domain=requested_domain,
+        known_people=known_people,
+        known_topics=known_topics,
+        user_pillars=pillars,
+    )
+    if not ai_result.get("suggested_pillar") and local_base.get("suggested_pillar"):
+        ai_result["suggested_pillar"] = local_base["suggested_pillar"]
+    if not ai_result.get("tags") and local_base.get("tags"):
+        ai_result["tags"] = local_base["tags"]
+
+    if len(_SUGGEST_CACHE) >= _SUGGEST_CACHE_MAX_SIZE:
+        _SUGGEST_CACHE.clear()
+    _SUGGEST_CACHE[cache_key] = (now, dict(ai_result))
+    return ai_result

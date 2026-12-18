@@ -484,3 +484,169 @@ def test_draft_suggestions_and_journal_stream_reference(isolated_env: Path, monk
         assert len(page2["captures"]) == 2
         assert page2["captures"][0]["id"] != page1["captures"][0]["id"]
 
+
+def test_gemini_interactions_high_thinking_extraction_and_smart_suggestions(isolated_env: Path, monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    import google.genai as genai
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key-for-interactions-verification")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-4-carbon")
+    monkeypatch.setenv("GEMINI_THINKING_LEVEL", "high")
+    monkeypatch.setenv("GEMINI_SUGGEST_THINKING_LEVEL", "low")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    recorded_calls: list[dict] = []
+
+    class _FakeInteractions:
+        def create(self, **kwargs):
+            recorded_calls.append(kwargs)
+            schema_props = kwargs.get("response_format", {}).get("schema", {}).get("properties", {})
+            if "suggested_pillar" in schema_props:
+                return SimpleNamespace(
+                    output_text=json.dumps(
+                        {
+                            "suggested_pillar": "leadership",
+                            "pillar_reason": "Focuses on coaching the engineering leads and setting Q3 direction.",
+                            "tags": ["coaching", "q3-roadmap", "already-used", "executive-alignment"],
+                            "mentions": ["Elena", "@Marcus"],
+                        }
+                    )
+                )
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "overall_sentiment": 0.72,
+                        "dominant_pillar": "leadership",
+                        "signals": [
+                            {
+                                "pillar": "leadership",
+                                "domain": "business",
+                                "signal_type": "win",
+                                "title": "Aligned engineering leads on Q3 platform roadmap",
+                                "detail": "Coaching session with Elena unlocked clear ownership across two squads.",
+                                "sentiment": 0.8,
+                                "energy_impact": 2,
+                                "business_value_score": 5,
+                                "tags": ["coaching", "roadmap", "leadership"],
+                            },
+                            {
+                                "pillar": "leadership",
+                                "domain": "business",
+                                "signal_type": "win",
+                                "title": "Aligned engineering leads on Q3 platform roadmap",
+                                "detail": "Duplicate signal that should be tightened away.",
+                                "sentiment": 0.8,
+                                "energy_impact": 2,
+                                "business_value_score": 5,
+                                "tags": ["duplicate"],
+                            },
+                        ],
+                        "decisions": [
+                            {
+                                "domain": "business",
+                                "title": "Delegate weekly architecture reviews to Elena",
+                                "rationale": "Frees 4 hours per week for customer strategy.",
+                                "expected_outcome": "Faster review cycles and higher team autonomy.",
+                                "confidence_score": 8,
+                                "review_days": 30,
+                            }
+                        ],
+                        "entities": [
+                            {
+                                "entity_type": "person",
+                                "name": "Elena",
+                                "domain": "business",
+                                "sentiment": 0.8,
+                                "energy_impact": 2,
+                            }
+                        ],
+                    }
+                )
+            )
+
+    class _FakeClient:
+        def __init__(self, api_key: str):
+            self.api_key = api_key
+            self.interactions = _FakeInteractions()
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+
+    app = create_app()
+    with TestClient(app) as client:
+        user = _register_user(client, "ai@example.com", "AI Executive")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+
+        # 1. Confirm AI engine status detects Gemini SDK, key, gemini-4-carbon, and high thinking
+        ai_stat = client.get("/api/journal/ai-status")
+        assert ai_stat.status_code == 200
+        stat_data = ai_stat.json()
+        assert stat_data["active_provider"] == "gemini"
+        assert stat_data["gemini_sdk_installed"] is True
+        assert stat_data["gemini_key_configured"] is True
+        assert stat_data["gemini_model"] == "gemini-4-carbon"
+        assert stat_data["gemini_thinking_level"] == "high"
+
+        # 2. Add a custom Life Theme ("Leadership") so AI must align with user's custom themes
+        pillars = list(user["pillars_config"]) + [{"name": "Leadership", "color": "#2A9D8F"}]
+        pref = client.patch("/api/studio/preferences", headers=headers, json={"pillars_config": pillars})
+        assert pref.status_code == 200
+
+        # 3. Verify AI-powered smart suggestions leverage gemini-4-carbon and user custom themes
+        sug_res = client.post(
+            "/api/journal/suggest",
+            headers=headers,
+            json={
+                "raw_text": "Coached @Elena on Q3 roadmap ownership and #already-used priorities with Marcus.",
+                "domain": "business",
+            },
+        )
+        assert sug_res.status_code == 200
+        sug_data = sug_res.json()
+        assert sug_data["source"] == "gemini"
+        assert sug_data["model"] == "gemini-4-carbon"
+        assert sug_data["suggested_pillar"] == "leadership"
+        assert "coaching" in sug_data["tags"]
+        assert "already-used" not in sug_data["tags"]
+        assert "Elena" not in sug_data["mentions"]
+        assert "Marcus" in sug_data["mentions"]
+        assert sug_data["pillar_reason"]
+
+        # 4. Verify tightened signal extraction invokes gemini-4-carbon with thinking_level="high" and store=False
+        cap_res = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "modality": "text",
+                "raw_text": "Coached Elena on Q3 platform roadmap ownership. Decided to delegate weekly architecture reviews to Elena.",
+                "domain": "business",
+                "visibility": "business_workspace",
+            },
+        )
+        assert cap_res.status_code == 201
+        cap_data = cap_res.json()
+        assert len(cap_data["signals"]) == 1  # duplicate signal tightened away
+        assert cap_data["signals"][0]["pillar"] == "leadership"
+        assert cap_data["signals"][0]["title"] == "Aligned engineering leads on Q3 platform roadmap"
+        assert cap_data["signals"][0]["business_value_score"] == 5
+
+        assert len(recorded_calls) == 2
+        suggest_call, extract_call = recorded_calls[0], recorded_calls[1]
+        assert suggest_call["model"] == "gemini-4-carbon"
+        assert suggest_call["store"] is False
+        assert suggest_call["generation_config"]["thinking_level"] == "low"
+        assert "leadership: Leadership" in suggest_call["input"]
+
+        assert extract_call["model"] == "gemini-4-carbon"
+        assert extract_call["store"] is False
+        assert extract_call["generation_config"]["thinking_level"] == "high"
+        assert "leadership: Leadership" in extract_call["input"]
+        assert extract_call["response_format"]["mime_type"] == "application/json"
+
+

@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.12.1`  
+**Version:** `0.13.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -65,7 +65,7 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `app/security.py` | `PIIVault` (`MultiFernet` key-rotatable encryption), HMAC blind indexing, `scrypt` password hashing, signed session tokens, PII redaction. |
 | `app/database.py` | Async SQLAlchemy engine configured with SQLite WAL pragmas and PostgreSQL compatibility. |
 | `app/models.py` | Multi-tenant ORM schema (`User`, `DailyChapter`, `Capture`, `LifeSignal`, `Decision`, `Entity`, `EntityMention`, `AuditLog`). |
-| `app/services/extractor.py` | Sub-5ms local signal, entity, and decision extraction with optional Gemini API plug-in. |
+| `app/services/extractor.py` | AI-powered signal, entity, decision extraction (`gemini-4-carbon`, `thinking_level=high`), AI draft theme/tag suggestions, and instant local NLP fallback. |
 | `app/services/analytics.py` | Computes Life Themes balance, drift alerts, trends, correlations, business cockpit, executive digest, and Ask My Year search. |
 | `app/services/compliance.py` | Redacted audit trail, GDPR Article 20 portable JSON export, and GDPR Article 17 account erasure. |
 | `app/services/demo_seed.py` | Production-safe, idempotent demo account and 7-day sample dataset seeder (`development` only). |
@@ -131,7 +131,7 @@ When `APP_ENV=development` and `ENABLE_DEMO_SEED=true`, startup automatically cr
 
 ### Production Configuration Flexibility
 - **Database Scale:** Set `DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/life_pause_journal` and install `pip install ".[postgres]"`.
-- **Optional AI Enrichment:** Set `AI_PROVIDER=gemini`, `GEMINI_API_KEY=<key>`, `GEMINI_MODEL=gemini-4-carbon`, and `GEMINI_THINKING_LEVEL=high`, then install `pip install ".[ai]"`. If omitted, the local NLP engine runs swiftly offline.
+- **AI Intelligence (`gemini-4-carbon`):** Set `GEMINI_API_KEY=<key>` in `.env` or `.env.local` (`AI_PROVIDER=auto`, `GEMINI_MODEL=gemini-4-carbon`, `GEMINI_THINKING_LEVEL=high`, `GEMINI_SUGGEST_THINKING_LEVEL=low`). Check readiness at `GET /api/journal/ai-status`. If omitted, the local NLP engine runs swiftly offline.
 - **Production Secrets:** Set `APP_ENV=production`, `SESSION_COOKIE_SECURE=true`, `ENCRYPTION_KEYS`, `SESSION_SECRET`, and `BLIND_INDEX_SECRET`. See [DEPLOYMENT.md](DEPLOYMENT.md) for the complete step-by-step deployment guide.
 
 ---
@@ -151,7 +151,7 @@ Users can tailor the visual experience without editing source code:
 | **Health** | `GET /api/health` |
 | **Auth and Compliance** | `GET /api/auth/demo-status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/profile`, `GET /api/auth/export`, `DELETE /api/auth/account` |
 | **Design Studio** | `GET /api/studio/catalog`, `PATCH /api/studio/preferences`, `POST /api/studio/banner-upload` |
-| **Daily Journal** | `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `GET /api/journal/stream/summary`, `GET /api/journal/stream`, `PUT /api/journal/chapter`, `POST /api/journal/suggest`, `POST /api/journal/captures`, `PATCH /api/journal/captures/{id}`, `PATCH /api/journal/captures/{id}/pin`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
+| **Daily Journal** | `GET /api/journal/ai-status`, `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `GET /api/journal/stream/summary`, `GET /api/journal/stream`, `PUT /api/journal/chapter`, `POST /api/journal/suggest`, `POST /api/journal/captures`, `PATCH /api/journal/captures/{id}`, `PATCH /api/journal/captures/{id}/pin`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
 | **Analytics** | `GET /api/analytics/personal` (`days`, `start_date`, `end_date`), `GET /api/analytics/business` (`days`, `start_date`, `end_date`), `GET /api/analytics/search` |
 | **Neon Services** | `GET /api/neon/status`, `GET /api/neon/pulse`, `POST /api/neon/realtime/seal` |
 | **Private Media** | `GET /api/media/{filename}` (strictly authenticated owner only; backed by Neon Object Storage or local disk) |

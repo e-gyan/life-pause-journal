@@ -32,7 +32,7 @@ from app.schemas import (
 )
 from app.security import get_vault
 from app.services.defaults import load_default_pillars
-from app.services.extractor import extract_intelligence, suggest_for_draft
+from app.services.extractor import extract_intelligence, get_ai_engine_status, suggest_for_draft_ai
 from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
@@ -133,13 +133,21 @@ async def get_daily_chapter(
     return _serialize_chapter(chapter)
 
 
+@router.get("/ai-status")
+async def journal_ai_status(
+    _user: User = Depends(get_current_user),
+) -> dict:
+    """Return active AI model, thinking levels, and SDK readiness for journaling intelligence."""
+    return get_ai_engine_status()
+
+
 @router.post("/suggest")
 async def suggest_capture_metadata(
     payload: CaptureSuggestRequest,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Suggest relevant #tags, @mentions, and Life Theme for an unsaved Quick Capture draft."""
+    """Suggest relevant #tags, @mentions, and Life Theme for an unsaved Quick Capture draft using AI."""
     vault = get_vault()
     people_res = await db.execute(
         select(Entity)
@@ -158,11 +166,13 @@ async def suggest_capture_metadata(
         for e in people_res.scalars().all()
     ]
     known_topics = [vault.decrypt(e.name_encrypted) or "" for e in topics_res.scalars().all()]
-    return suggest_for_draft(
+    return await suggest_for_draft_ai(
         payload.raw_text,
         requested_domain=payload.domain,
         known_people=known_people,
         known_topics=known_topics,
+        user_pillars=user.pillars_config or load_default_pillars(),
+        user_id=user.id,
     )
 
 
@@ -435,6 +445,7 @@ async def create_capture(
         source_text,
         requested_domain=payload.domain,
         pillar_hint=payload.pillar_hint,
+        user_pillars=user.pillars_config or load_default_pillars(),
     )
 
     capture = Capture(
@@ -576,6 +587,7 @@ async def update_capture(
         cleaned_text,
         requested_domain=capture.domain,
         pillar_hint=payload.pillar_hint,
+        user_pillars=user.pillars_config or load_default_pillars(),
     )
 
     capture.raw_text_encrypted = vault.encrypt(cleaned_text)

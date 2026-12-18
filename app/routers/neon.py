@@ -13,7 +13,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import User
 from app.routers.deps import get_current_user
-from app.services.extractor import check_neon_ai_gateway_status
+from app.services.extractor import check_neon_ai_gateway_status, get_ai_engine_status
 from app.services.neon_auth import check_neon_auth_health
 from app.services.neon_services import (
     check_neon_function_health,
@@ -60,6 +60,7 @@ async def neon_services_status(db: AsyncSession = Depends(get_db)) -> dict:
     return {
         "branch": settings.neon_branch or None,
         "branch_id": settings.neon_branch_id or None,
+        "ai_engine": get_ai_engine_status(),
         "services": {
             "postgres": pg_status,
             "auth": auth_status,

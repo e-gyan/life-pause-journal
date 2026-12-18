@@ -886,17 +886,20 @@ function renderCaptures(captures) {
 }
 
 /* Live Quick Capture Intelligence Suggestions */
+let suggestReqSeq = 0;
+
 function scheduleDraftSuggestions() {
   if (state.suggestTimer) clearTimeout(state.suggestTimer);
   const text = ($("capture-input") && $("capture-input").value) || "";
   if (text.trim().length < 6) {
+    suggestReqSeq += 1;
     if ($("capture-suggestions")) {
       $("capture-suggestions").classList.add("hidden");
       $("capture-suggestions").innerHTML = "";
     }
     return;
   }
-  state.suggestTimer = setTimeout(fetchDraftSuggestions, 280);
+  state.suggestTimer = setTimeout(fetchDraftSuggestions, 420);
 }
 
 async function fetchDraftSuggestions() {
@@ -908,11 +911,13 @@ async function fetchDraftSuggestions() {
     box.innerHTML = "";
     return;
   }
+  const reqId = ++suggestReqSeq;
   try {
     const res = await api("/api/journal/suggest", {
       method: "POST",
       body: JSON.stringify({ raw_text: rawText, domain: state.activeDomain }),
     });
+    if (reqId !== suggestReqSeq) return;
     renderDraftSuggestions(res);
   } catch (_) {}
 }
@@ -923,26 +928,29 @@ function renderDraftSuggestions(data) {
   const tags = data.tags || [];
   const mentions = data.mentions || [];
   const suggestedPillar = data.suggested_pillar;
+  const pillarReason = data.pillar_reason || "";
   const currentHint = $("pillar-hint") ? $("pillar-hint").value : "";
 
   const parts = [];
+  if (suggestedPillar && !currentHint) {
+    const pMeta = getPillarMeta(suggestedPillar);
+    const reasonAttr = pillarReason ? ` title="${escapeHtml(pillarReason)}"` : "";
+    parts.push(`<button type="button" class="suggest-chip theme-hint" data-set-theme="${escapeHtml(suggestedPillar)}"${reasonAttr}>Theme: ${escapeHtml(pMeta.name)}</button>`);
+  }
   tags.forEach((t) => {
     parts.push(`<button type="button" class="suggest-chip" data-add-tag="${escapeHtml(t)}">+ #${escapeHtml(t)}</button>`);
   });
   mentions.forEach((m) => {
     parts.push(`<button type="button" class="suggest-chip mention" data-add-mention="${escapeHtml(m)}">+ @${escapeHtml(m)}</button>`);
   });
-  if (suggestedPillar && !currentHint) {
-    const pMeta = getPillarMeta(suggestedPillar);
-    parts.push(`<button type="button" class="suggest-chip theme-hint" data-set-theme="${escapeHtml(suggestedPillar)}">Theme: ${escapeHtml(pMeta.name)}</button>`);
-  }
 
   if (!parts.length) {
     box.classList.add("hidden");
     box.innerHTML = "";
     return;
   }
-  box.innerHTML = `<span class="suggest-label">Smart Suggestions</span>${parts.join("")}`;
+  const label = data.source && data.source !== "local" ? "AI Smart Suggestions" : "Smart Suggestions";
+  box.innerHTML = `<span class="suggest-label">${label}</span>${parts.join("")}`;
   box.classList.remove("hidden");
 }
 

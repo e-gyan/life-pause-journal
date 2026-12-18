@@ -4,6 +4,13 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.13.0] - 2026-12-18
+
+### Added
+- **Direct Gemini 4 SDK Readiness (`google-genai>=3.8.0`):** Installed `google-genai` as a core dependency, fixed `AI_PROVIDER=auto` to automatically route to Gemini whenever `GEMINI_API_KEY` or `GOOGLE_API_KEY` is configured, and added `GET /api/journal/ai-status` plus `ai_engine` telemetry in `GET /api/neon/status`.
+- **Tightened High-Thinking Signal Extraction (`app/services/extractor.py`):** Upgraded `extract_intelligence()` to pass every user's active custom Life Themes into `gemini-4-carbon` (`thinking_level="high"`, `store=False`, Pydantic structured JSON schema), enforcing strict grounding in the entry text, crisp executive titles, deduplication, and calibrated business value scoring.
+- **AI-Powered Smart Draft Suggestions (`POST /api/journal/suggest`):** Added `suggest_for_draft_ai()` leveraging `gemini-4-carbon` (`GEMINI_SUGGEST_THINKING_LEVEL=low`) with a 45-second cache, custom Life Theme matching with rationale tooltips, and sequence-guarded Quick Capture rendering in `static/js/app.js`.
+
 ## [0.12.1] - 2026-12-18
 
 ### Changed
