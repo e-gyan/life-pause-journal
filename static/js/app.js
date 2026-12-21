@@ -56,9 +56,16 @@ const state = {
   selectedEntityIdx: 0,
   entityTypeFilter: "all",
   chapter: null,
+  memCache: new Map(),
   pendingMediaUrl: null,
   pendingModality: "text",
   pendingAudioDuration: null,
+  pendingAudioBlob: null,
+  pendingAudioExt: ".webm",
+  pendingAudioObjectUrl: null,
+  pendingBrowserTranscript: "",
+  pendingAudioTranscribed: false,
+  recordingTimer: null,
   recorder: null,
   speechRec: null,
   recordingStart: 0,
@@ -291,6 +298,29 @@ function refreshAutoWrapFields(root = document) {
 
 function activeOfflineUserId() {
   return (state.user && state.user.id) || "anon";
+}
+
+function memCacheKey(path) {
+  return `${activeOfflineUserId()}::${path}`;
+}
+
+function memCacheGet(path) {
+  const entry = state.memCache.get(memCacheKey(path));
+  if (!entry) return null;
+  if (Date.now() - entry.ts > 60000) {
+    state.memCache.delete(memCacheKey(path));
+    return null;
+  }
+  return entry.value;
+}
+
+function memCacheSet(path, value) {
+  if (state.memCache.size > 120) state.memCache.clear();
+  state.memCache.set(memCacheKey(path), { ts: Date.now(), value });
+}
+
+function memCacheInvalidateAll() {
+  state.memCache.clear();
 }
 
 async function updateSyncStatusPill() {
@@ -589,12 +619,17 @@ async function api(path, options = {}) {
     if (!res.ok) {
       throw new Error(data.detail || `Request failed (HTTP ${res.status}).`);
     }
-    if (method === "GET" && window.LPJOffline) {
-      const uid = path === "/api/studio/catalog" ? "global" : activeOfflineUserId();
-      window.LPJOffline.cachePut(uid, path, data);
-      if (path === "/api/auth/me" && data && data.id) {
-        window.LPJOffline.cachePut("global", "__last_profile__", data);
+    if (method === "GET") {
+      memCacheSet(path, data);
+      if (window.LPJOffline) {
+        const uid = path === "/api/studio/catalog" ? "global" : activeOfflineUserId();
+        window.LPJOffline.cachePut(uid, path, data);
+        if (path === "/api/auth/me" && data && data.id) {
+          window.LPJOffline.cachePut("global", "__last_profile__", data);
+        }
       }
+    } else if (path !== "/api/journal/suggest" && path !== "/api/journal/card-descriptions" && path !== "/api/analytics/ask") {
+      memCacheInvalidateAll();
     }
     return data;
   } catch (err) {
@@ -792,21 +827,41 @@ function switchView(viewName) {
 }
 
 /* Daily Chapter and Stream */
+let chapterReqSeq = 0;
+
+async function mergePendingIntoChapter(chapter, targetDate) {
+  const serverCaptures = Array.isArray(chapter.captures) ? chapter.captures : [];
+  const pendingForDay = await buildPendingCaptureCards(targetDate);
+  const existingKeys = new Set(serverCaptures.map((c) => `${c.entry_date}|${(c.raw_text || "").trim()}`));
+  const uniquePending = pendingForDay.filter(
+    (p) => !existingKeys.has(`${p.entry_date}|${(p.raw_text || "").trim()}`)
+  );
+  return Object.assign({}, chapter, { captures: uniquePending.concat(serverCaptures) });
+}
+
 async function loadChapter() {
+  const targetDate = state.activeDate;
+  const path = `/api/journal/chapter/${targetDate}`;
+  const reqId = ++chapterReqSeq;
+
+  // 0ms instant render from in-memory SWR cache before revalidating
+  const fastCached = memCacheGet(path);
+  if (fastCached) {
+    const mergedFast = await mergePendingIntoChapter(fastCached, targetDate);
+    if (reqId === chapterReqSeq && state.activeDate === targetDate) {
+      state.chapter = mergedFast;
+      renderChapter(mergedFast);
+    }
+  }
+
   try {
-    const chapter = await api(`/api/journal/chapter/${state.activeDate}`);
-    const serverCaptures = Array.isArray(chapter.captures) ? chapter.captures : [];
-    const pendingForDay = await buildPendingCaptureCards(state.activeDate);
-    // Keep queued offline captures visible even when server returns empty or partial list
-    const existingKeys = new Set(serverCaptures.map((c) => `${c.entry_date}|${(c.raw_text || "").trim()}`));
-    const uniquePending = pendingForDay.filter(
-      (p) => !existingKeys.has(`${p.entry_date}|${(p.raw_text || "").trim()}`)
-    );
-    chapter.captures = uniquePending.concat(serverCaptures);
-    state.chapter = chapter;
-    renderChapter(chapter);
+    const chapter = await api(path);
+    if (reqId !== chapterReqSeq || state.activeDate !== targetDate) return;
+    const merged = await mergePendingIntoChapter(chapter, targetDate);
+    state.chapter = merged;
+    renderChapter(merged);
   } catch (err) {
-    toast(err.message);
+    if (reqId === chapterReqSeq && !fastCached) toast(err.message);
   }
 }
 
@@ -1171,15 +1226,27 @@ function updateMobileReaderSplit() {
   }
 }
 
+let bookshelfReqSeq = 0;
+
 async function loadBookshelfSummary() {
   setStreamStage("bookshelf");
+  const qs = state.refStreamDomain !== "all" ? `?domain=${encodeURIComponent(state.refStreamDomain)}` : "";
+  const path = `/api/journal/stream/summary${qs}`;
+  const reqId = ++bookshelfReqSeq;
+
+  const fastCached = memCacheGet(path);
+  if (fastCached) {
+    state.streamSummary = fastCached;
+    renderBookshelf(fastCached);
+  }
+
   try {
-    const qs = state.refStreamDomain !== "all" ? `?domain=${encodeURIComponent(state.refStreamDomain)}` : "";
-    const summary = await api(`/api/journal/stream/summary${qs}`);
+    const summary = await api(path);
+    if (reqId !== bookshelfReqSeq) return;
     state.streamSummary = summary;
     renderBookshelf(summary);
   } catch (err) {
-    toast(err.message);
+    if (reqId === bookshelfReqSeq && !fastCached) toast(err.message);
   }
 }
 
@@ -1444,21 +1511,35 @@ function renderStreamReader() {
 }
 
 async function togglePinCapture(captureId, anchorEl) {
+  // 0ms optimistic flip in local chapter and stream state
+  const flipInList = (list) => {
+    if (!Array.isArray(list)) return null;
+    const item = list.find((c) => c.id === captureId);
+    if (item) {
+      item.is_pinned = !item.is_pinned;
+      return item.is_pinned;
+    }
+    return null;
+  };
+  const optimisticPin = flipInList(state.chapter && state.chapter.captures) ?? flipInList(state.streamEntries);
+  if (state.chapter) renderCaptures(state.chapter.captures || []);
+  if (state.activeView === "stream" && state.streamStage === "reader") renderStreamReader();
+  softHaptic(12);
+  if (optimisticPin) celebrateSpark(anchorEl);
+
   try {
     const res = await api(`/api/journal/captures/${captureId}/pin`, { method: "PATCH" });
-    softHaptic(12);
-    if (res.is_pinned) {
-      celebrateSpark(anchorEl);
-      toast("Pinned for quick reference.");
-    } else {
-      toast("Removed pin.");
-    }
-    await loadChapter();
+    toast(res.is_pinned ? "Pinned for quick reference." : "Removed pin.");
     if (state.activeView === "stream") {
-      if (state.streamStage === "reader") await loadStreamPage(true, captureId);
-      else await loadBookshelfSummary();
+      if (state.streamStage === "reader") loadStreamPage(true, captureId);
+      else loadBookshelfSummary();
     }
   } catch (err) {
+    // Revert optimistic flip on failure
+    flipInList(state.chapter && state.chapter.captures);
+    flipInList(state.streamEntries);
+    if (state.chapter) renderCaptures(state.chapter.captures || []);
+    if (state.activeView === "stream" && state.streamStage === "reader") renderStreamReader();
     toast(err.message);
   }
 }
@@ -1492,8 +1573,10 @@ async function savePulse(customOutcomes = null) {
 async function saveCapture() {
   if (state.isSavingCapture) return;
   const text = $("capture-input").value.trim();
-  if (!text) {
-    toast("Write a note or record a voice thought first.");
+  const hasAudioBlob = Boolean(state.pendingAudioBlob);
+  const hasMedia = Boolean(state.pendingMediaUrl || hasAudioBlob);
+  if (!text && !hasMedia) {
+    toast("Write a note, attach a photo, or record a voice thought first.");
     return;
   }
   const saveBtn = $("btn-save-capture");
@@ -1503,19 +1586,37 @@ async function saveCapture() {
     saveBtn.disabled = true;
     saveBtn.textContent = "Saving...";
   }
-  const payload = {
-    entry_date: state.activeDate,
-    modality: state.pendingModality,
-    raw_text: text,
-    transcript: state.pendingModality === "voice" ? text : null,
-    media_url: state.pendingMediaUrl,
-    audio_duration_sec: state.pendingAudioDuration,
-    domain: state.activeDomain,
-    visibility: $("visibility-select").value,
-    pillar_hint: $("pillar-hint").value || null,
-    defer_enrichment: true,
-  };
   try {
+    // If user recorded a voice note and clicked Save Entry directly without transcribing, upload audio-only first
+    if (state.pendingAudioBlob && !state.pendingMediaUrl) {
+      const uploaded = await uploadVoiceAudioOnly();
+      if (!uploaded) {
+        return;
+      }
+    }
+
+    const durSec = state.pendingAudioDuration || null;
+    const isVoice = state.pendingModality === "voice";
+    const wasTranscribed = Boolean(state.pendingAudioTranscribed);
+    const resolvedText =
+      text ||
+      (isVoice
+        ? `Voice note${durSec ? ` (${formatDuration(durSec)})` : ""}`
+        : "Photo memory");
+
+    const payload = {
+      entry_date: state.activeDate,
+      modality: state.pendingModality,
+      raw_text: resolvedText,
+      transcript: isVoice && wasTranscribed && text ? text : null,
+      media_url: state.pendingMediaUrl,
+      audio_duration_sec: durSec,
+      domain: state.activeDomain,
+      visibility: $("visibility-select").value,
+      pillar_hint: $("pillar-hint").value || null,
+      defer_enrichment: true,
+    };
+
     const saved = await api("/api/journal/captures", { method: "POST", body: JSON.stringify(payload) });
     $("capture-input").value = "";
     autoSizeTextarea($("capture-input"));
@@ -1544,6 +1645,7 @@ async function saveCapture() {
     if (saved && saved.id) {
       state.chapter.captures = [saved].concat(existingCaps.filter((c) => c.id !== saved.id));
       renderChapter(state.chapter);
+      memCacheSet(`/api/journal/chapter/${state.activeDate}`, state.chapter);
       if (window.LPJOffline && state.user) {
         window.LPJOffline.cachePut(state.user.id, `/api/journal/chapter/${state.activeDate}`, state.chapter);
       }
@@ -1553,7 +1655,9 @@ async function saveCapture() {
       toast(
         saved && saved.enrichment_status === "enriching"
           ? "Entry saved; refining AI signals in background."
-          : "Entry saved and analyzed."
+          : isVoice && !wasTranscribed
+            ? "Voice note saved."
+            : "Entry saved and analyzed."
       );
       if (saved && saved.enrichment_status === "enriching") {
         const savedDate = saved.entry_date || state.activeDate;
@@ -1561,7 +1665,7 @@ async function saveCapture() {
           if (state.user && state.activeView === "today" && state.activeDate === savedDate) {
             loadChapter();
           }
-        }, 4500);
+        }, 4000);
       }
     }
   } catch (err) {
@@ -1575,24 +1679,169 @@ async function saveCapture() {
   }
 }
 
+function formatDuration(sec) {
+  const total = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(total / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function pickSupportedAudioMime() {
+  if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) {
+    return { mime: "audio/webm", ext: ".webm" };
+  }
+  const candidates = [
+    { mime: "audio/webm;codecs=opus", ext: ".webm" },
+    { mime: "audio/webm", ext: ".webm" },
+    { mime: "audio/mp4", ext: ".mp4" },
+    { mime: "audio/ogg;codecs=opus", ext: ".ogg" },
+    { mime: "audio/ogg", ext: ".ogg" },
+  ];
+  for (const c of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(c.mime)) return c;
+    } catch (_) {}
+  }
+  return { mime: "", ext: ".webm" };
+}
+
 function clearPendingMedia() {
+  if (state.pendingAudioObjectUrl) {
+    try { URL.revokeObjectURL(state.pendingAudioObjectUrl); } catch (_) {}
+  }
   state.pendingMediaUrl = null;
   state.pendingModality = "text";
   state.pendingAudioDuration = null;
+  state.pendingAudioBlob = null;
+  state.pendingAudioExt = ".webm";
+  state.pendingAudioObjectUrl = null;
+  state.pendingBrowserTranscript = "";
+  state.pendingAudioTranscribed = false;
   $("capture-media-preview").classList.add("hidden");
   $("capture-media-preview").innerHTML = "";
 }
 
-/* Voice Recording and Live Dictation */
+async function uploadVoiceAudioOnly() {
+  if (!state.pendingAudioBlob) return state.pendingMediaUrl;
+  const fd = new FormData();
+  const ext = state.pendingAudioExt || ".webm";
+  fd.append("file", state.pendingAudioBlob, `voice_pause${ext}`);
+  const uploaded = await api("/api/journal/media", { method: "POST", body: fd, timeoutMs: 25000 });
+  state.pendingMediaUrl = uploaded.media_url;
+  state.pendingModality = "voice";
+  return uploaded.media_url;
+}
+
+async function transcribePendingVoice() {
+  if (!state.pendingAudioBlob) {
+    toast("Record a voice note first.");
+    return;
+  }
+  const statusEl = $("voice-preview-status");
+  const transcribeBtn = $("btn-voice-transcribe");
+  if (transcribeBtn) {
+    transcribeBtn.disabled = true;
+    transcribeBtn.textContent = "Transcribing...";
+  }
+  if (statusEl) statusEl.textContent = "Transcribing audio and analyzing signals...";
+
+  try {
+    const fd = new FormData();
+    const ext = state.pendingAudioExt || ".webm";
+    fd.append("file", state.pendingAudioBlob, `voice_pause${ext}`);
+    fd.append("domain", state.activeDomain || "personal");
+    if (state.pendingBrowserTranscript) {
+      fd.append("browser_transcript", state.pendingBrowserTranscript);
+    }
+    const uploaded = await api("/api/journal/voice-transcribe", { method: "POST", body: fd, timeoutMs: 35000 });
+    state.pendingMediaUrl = uploaded.media_url;
+    state.pendingModality = "voice";
+
+    const box = $("capture-input");
+    const cleanTranscript = (uploaded.transcript || state.pendingBrowserTranscript || "").trim();
+    if (cleanTranscript) {
+      state.pendingAudioTranscribed = true;
+      box.value = box.value.trim() ? `${box.value.trim()}\n${cleanTranscript}` : cleanTranscript;
+      autoSizeTextarea(box);
+      const srcLabel =
+        uploaded.transcription_source && uploaded.transcription_source !== "fallback"
+          ? uploaded.transcription_source
+          : "live dictation";
+      if (statusEl) statusEl.textContent = `Transcribed via ${srcLabel} ; audio attached (${formatDuration(state.pendingAudioDuration)})`;
+      toast("Voice transcribed and ready to save.");
+    } else {
+      if (statusEl) statusEl.textContent = `Audio attached (${formatDuration(state.pendingAudioDuration)}) ; no speech detected, save audio or type a note.`;
+      toast("Audio attached; no speech detected for transcription.");
+    }
+
+    if (uploaded.suggestions && ((uploaded.suggestions.tags || []).length || (uploaded.suggestions.mentions || []).length || uploaded.suggestions.suggested_pillar)) {
+      renderDraftSuggestions(uploaded.suggestions);
+    } else if (cleanTranscript) {
+      scheduleDraftSuggestions();
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Audio ready (${formatDuration(state.pendingAudioDuration)}) ; transcription paused.`;
+    toast(err.message);
+  } finally {
+    if (transcribeBtn) {
+      transcribeBtn.disabled = false;
+      transcribeBtn.textContent = "✦ Transcribe";
+    }
+  }
+}
+
+function renderVoiceChoicePreview() {
+  const wrap = $("capture-media-preview");
+  if (!wrap || !state.pendingAudioObjectUrl) return;
+  const durStr = formatDuration(state.pendingAudioDuration || 1);
+  wrap.classList.remove("hidden");
+  wrap.innerHTML = `
+    <div class="voice-preview-bar">
+      <div class="voice-preview-top">
+        <strong id="voice-preview-status">Voice note recorded (${escapeHtml(durStr)}) ; choose Save Audio or Transcribe</strong>
+        <button type="button" id="btn-clear-media" class="btn btn-ghost btn-sm">Discard</button>
+      </div>
+      <audio class="voice-preview-audio" controls src="${escapeHtml(state.pendingAudioObjectUrl)}"></audio>
+      <div class="voice-preview-actions">
+        <button type="button" id="btn-voice-save-only" class="btn btn-secondary btn-sm">Save Audio Only</button>
+        <button type="button" id="btn-voice-transcribe" class="btn btn-primary btn-sm">✦ Transcribe</button>
+      </div>
+    </div>`;
+
+  $("btn-clear-media").onclick = clearPendingMedia;
+  $("btn-voice-transcribe").onclick = transcribePendingVoice;
+  $("btn-voice-save-only").onclick = async () => {
+    const btn = $("btn-voice-save-only");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Saving Audio...";
+    }
+    try {
+      state.pendingAudioTranscribed = false;
+      await saveCapture();
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Save Audio Only";
+      }
+    }
+  };
+}
+
+/* Voice Recording with Explicit Save Audio vs. Transcribe Choice */
 async function toggleVoiceCapture() {
   const btn = $("btn-voice");
   if (state.recorder && state.recorder.state === "recording") {
+    if (state.recordingTimer) {
+      clearInterval(state.recordingTimer);
+      state.recordingTimer = null;
+    }
     state.recorder.stop();
     if (state.speechRec) {
       try { state.speechRec.stop(); } catch (_) {}
     }
     btn.classList.remove("btn-recording");
-    btn.textContent = "Voice";
+    btn.innerHTML = `<svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg><span>Voice</span>`;
     return;
   }
 
@@ -1604,51 +1853,41 @@ async function toggleVoiceCapture() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const chunks = [];
+    const format = pickSupportedAudioMime();
     state.recordingStart = Date.now();
-    state.recorder = new MediaRecorder(stream);
+    state.pendingBrowserTranscript = "";
+    state.pendingAudioTranscribed = false;
+
+    state.recorder = format.mime
+      ? new MediaRecorder(stream, { mimeType: format.mime })
+      : new MediaRecorder(stream);
+
     state.recorder.ondataavailable = (ev) => {
-      if (ev.data.size > 0) chunks.push(ev.data);
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
     };
-    state.recorder.onstop = async () => {
+    state.recorder.onstop = () => {
       stream.getTracks().forEach((t) => t.stop());
-      const duration = Math.max(1, Math.round((Date.now() - state.recordingStart) / 1000));
-      const blob = new Blob(chunks, { type: "audio/webm" });
-      const fd = new FormData();
-      fd.append("file", blob, "voice_pause.webm");
-      fd.append("domain", state.activeDomain || "personal");
-      $("capture-media-preview").classList.remove("hidden");
-      $("capture-media-preview").innerHTML = `<span>Transcribing voice pause (${duration}s)...</span>`;
-      try {
-        const uploaded = await api("/api/journal/voice-transcribe", { method: "POST", body: fd });
-        state.pendingMediaUrl = uploaded.media_url;
-        state.pendingModality = "voice";
-        state.pendingAudioDuration = duration;
-        const badge = uploaded.transcription_source && uploaded.transcription_source !== "fallback"
-          ? ` ; transcribed by ${uploaded.transcription_source}`
-          : "";
-        $("capture-media-preview").innerHTML = `<span>Voice memo attached (${duration}s${escapeHtml(badge)})</span><button type="button" id="btn-clear-media" class="btn btn-ghost btn-sm">Clear</button>`;
-        $("btn-clear-media").onclick = clearPendingMedia;
-
-        const box = $("capture-input");
-        if (uploaded.transcript && uploaded.transcript.trim()) {
-          box.value = uploaded.transcript.trim();
-          autoSizeTextarea(box);
-        } else if (!box.value.trim()) {
-          box.value = `Voice pause recorded (${duration}s). Add summary or tags.`;
-          autoSizeTextarea(box);
-        }
-        if (uploaded.suggestions) {
-          renderDraftSuggestions(uploaded.suggestions);
-        } else {
-          scheduleDraftSuggestions();
-        }
-        toast(uploaded.transcript ? "Voice transcribed and ready to save." : "Voice memo attached.");
-      } catch (err) {
-        $("capture-media-preview").classList.add("hidden");
-        toast(err.message);
+      if (state.recordingTimer) {
+        clearInterval(state.recordingTimer);
+        state.recordingTimer = null;
       }
+      const duration = Math.max(1, Math.round((Date.now() - state.recordingStart) / 1000));
+      const actualMime = (state.recorder && state.recorder.mimeType) || format.mime || "audio/webm";
+      const blob = new Blob(chunks, { type: actualMime });
+      if (state.pendingAudioObjectUrl) {
+        try { URL.revokeObjectURL(state.pendingAudioObjectUrl); } catch (_) {}
+      }
+      state.pendingAudioBlob = blob;
+      state.pendingAudioExt = actualMime.includes("mp4") ? ".mp4" : actualMime.includes("ogg") ? ".ogg" : format.ext || ".webm";
+      state.pendingAudioObjectUrl = URL.createObjectURL(blob);
+      state.pendingAudioDuration = duration;
+      state.pendingModality = "voice";
+      state.pendingMediaUrl = null;
+      renderVoiceChoicePreview();
+      toast(`Voice note ready (${formatDuration(duration)}). Choose Save Audio Only or Transcribe.`);
     };
 
+    // Quietly capture browser SpeechRecognition as an instant fallback if the user chooses Transcribe
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRec) {
       state.speechRec = new SpeechRec();
@@ -1656,15 +1895,24 @@ async function toggleVoiceCapture() {
       state.speechRec.interimResults = false;
       state.speechRec.onresult = (event) => {
         const latest = event.results[event.results.length - 1][0].transcript;
-        const box = $("capture-input");
-        box.value = (box.value ? box.value + " " : "") + latest.trim();
+        if (latest && latest.trim()) {
+          state.pendingBrowserTranscript = (
+            state.pendingBrowserTranscript
+              ? `${state.pendingBrowserTranscript} ${latest.trim()}`
+              : latest.trim()
+          ).trim();
+        }
       };
       try { state.speechRec.start(); } catch (_) {}
     }
 
-    state.recorder.start();
+    state.recorder.start(250);
     btn.classList.add("btn-recording");
-    btn.textContent = "Stop";
+    btn.textContent = "Stop (0:00)";
+    state.recordingTimer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - state.recordingStart) / 1000);
+      btn.textContent = `Stop (${formatDuration(elapsed)})`;
+    }, 500);
   } catch (_) {
     toast("Microphone permission denied.");
   }
@@ -1675,7 +1923,7 @@ function buildAnalyticsQuery() {
   if (state.analyticsRangeMode === "custom" && state.analyticsStartDate && state.analyticsEndDate) {
     return `start_date=${encodeURIComponent(state.analyticsStartDate)}&end_date=${encodeURIComponent(state.analyticsEndDate)}`;
   }
-  return `days=${state.analyticsDays}`;
+  return `days=${state.analyticsDays}&end_date=${encodeURIComponent(localIsoDate())}`;
 }
 
 function syncFilterInputs(startDate, endDate) {
@@ -1991,25 +2239,55 @@ function renderBurnoutBanner(containerId, warning) {
     </article>`;
 }
 
+let analyticsReqSeq = 0;
+
+function applyPersonalAnalyticsPayload(data) {
+  state.analyticsData = data;
+  if (data.start_date && data.end_date) {
+    syncFilterInputs(data.start_date, data.end_date);
+  }
+  highlightActiveWindowButtons();
+  $("hero-streak-badge").textContent = `${data.kpis.current_streak}-day streak`;
+
+  const pBar = $("analytics-period-summary");
+  if (pBar && data.period_summary) {
+    const ps = data.period_summary;
+    const sentStr = ps.avg_sentiment != null ? ` ; Avg sentiment ${ps.avg_sentiment >= 0 ? "+" : ""}${ps.avg_sentiment}` : "";
+    pBar.classList.remove("hidden");
+    pBar.innerHTML = `
+      <div><strong>Period Insights (${escapeHtml(ps.start_date)} to ${escapeHtml(ps.end_date)}):</strong> ${escapeHtml(ps.headline || "")}</div>
+      <span class="art-chip">${ps.window_days}d window${escapeHtml(sentStr)}</span>`;
+  }
+
+  renderAnalyticsKpis(data.kpis);
+  renderBurnoutBanner("analytics-burnout-banner", data.burnout_warning);
+  renderAnalyticsBentoHub(data);
+  renderRadarSvg(data.pillar_radar);
+  renderDriftAlerts(data.drift_alerts);
+  renderTrendsSvg(data.trends);
+  renderCorrelations(data.correlations);
+  renderEntityMatrix(data.entity_matrix);
+}
+
 async function loadPersonalAnalytics() {
+  const path = `/api/analytics/personal?${buildAnalyticsQuery()}`;
+  const reqId = ++analyticsReqSeq;
+  state.selectedRadarIdx = 0;
+  state.selectedTrendIdx = null;
+  state.selectedEntityIdx = 0;
+
+  // 0ms instant paint from in-memory SWR cache when revisiting a date period
+  const fastCached = memCacheGet(path);
+  if (fastCached) {
+    applyPersonalAnalyticsPayload(fastCached);
+  }
+
   try {
-    const data = await api(`/api/analytics/personal?${buildAnalyticsQuery()}`);
-    state.analyticsData = data;
-    if (data.start_date && data.end_date) {
-      syncFilterInputs(data.start_date, data.end_date);
-    }
-    highlightActiveWindowButtons();
-    $("hero-streak-badge").textContent = `${data.kpis.current_streak}-day streak`;
-    renderAnalyticsKpis(data.kpis);
-    renderBurnoutBanner("analytics-burnout-banner", data.burnout_warning);
-    renderAnalyticsBentoHub(data);
-    renderRadarSvg(data.pillar_radar);
-    renderDriftAlerts(data.drift_alerts);
-    renderTrendsSvg(data.trends);
-    renderCorrelations(data.correlations);
-    renderEntityMatrix(data.entity_matrix);
+    const data = await api(path);
+    if (reqId !== analyticsReqSeq) return;
+    applyPersonalAnalyticsPayload(data);
   } catch (err) {
-    toast(err.message);
+    if (reqId === analyticsReqSeq && !fastCached) toast(err.message);
   }
 }
 
@@ -2713,9 +2991,9 @@ function renderBusinessTimeline() {
     .join("");
 }
 
-async function loadBusinessCockpit() {
-  try {
-    const data = await api(`/api/analytics/business?${buildAnalyticsQuery()}`);
+let businessReqSeq = 0;
+
+function applyBusinessCockpitPayload(data) {
     state.bizData = data;
     if (data.start_date && data.end_date) {
       syncFilterInputs(data.start_date, data.end_date);
@@ -2885,8 +3163,23 @@ async function loadBusinessCockpit() {
           )
           .join("")
       : '<p class="muted-label">Log strategic decisions above or write "decided to..." in any journal note.</p>';
+}
+
+async function loadBusinessCockpit() {
+  const path = `/api/analytics/business?${buildAnalyticsQuery()}`;
+  const reqId = ++businessReqSeq;
+
+  const fastCached = memCacheGet(path);
+  if (fastCached) {
+    applyBusinessCockpitPayload(fastCached);
+  }
+
+  try {
+    const data = await api(path);
+    if (reqId !== businessReqSeq) return;
+    applyBusinessCockpitPayload(data);
   } catch (err) {
-    toast(err.message);
+    if (reqId === businessReqSeq && !fastCached) toast(err.message);
   }
 }
 
@@ -3107,6 +3400,12 @@ function onAuthenticated(profile) {
   if (navigator.onLine) {
     syncOfflineQueue(false);
     startNeonRealtimeSync();
+    // Quietly prefetch Stream and Business into SWR cache for 0ms tab switching
+    setTimeout(() => {
+      if (!state.user) return;
+      api("/api/journal/stream/summary").catch(() => {});
+      api(`/api/analytics/business?${buildAnalyticsQuery()}`).catch(() => {});
+    }, 800);
   }
 }
 
@@ -3495,16 +3794,25 @@ function bindEvents() {
           message: "Remove this entry from your journal? Linked signals will also be removed.",
           confirmLabel: "Remove Entry",
           onConfirm: async () => {
+            // 0ms optimistic removal before awaiting DELETE
+            if (state.chapter && Array.isArray(state.chapter.captures)) {
+              state.chapter.captures = state.chapter.captures.filter((c) => c.id !== capId);
+              renderCaptures(state.chapter.captures);
+            }
+            if (Array.isArray(state.streamEntries)) {
+              state.streamEntries = state.streamEntries.filter((c) => c.id !== capId);
+              if (state.activeView === "stream" && state.streamStage === "reader") renderStreamReader();
+            }
             try {
               await api(`/api/journal/captures/${capId}`, { method: "DELETE" });
               toast("Entry removed.");
-              await loadChapter();
               if (state.activeView === "stream") {
-                if (state.streamStage === "reader") await loadStreamPage(true);
-                else await loadBookshelfSummary();
+                if (state.streamStage === "reader") loadStreamPage(true);
+                else loadBookshelfSummary();
               }
             } catch (err) {
               toast(err.message);
+              await loadChapter();
             }
           },
         });

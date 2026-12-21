@@ -42,17 +42,20 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     from app.config import get_settings
     from app.security import reset_login_rate_limiter, reset_vault_cache
+    from app.services.fast_cache import clear_all_fast_cache
     from app.services.neon_auth import reset_jwks_cache
     from app.services.storage import reset_storage_client_cache
 
     get_settings.cache_clear()
     reset_vault_cache()
     reset_login_rate_limiter()
+    clear_all_fast_cache()
     reset_jwks_cache()
     reset_storage_client_cache()
     yield db_path
     get_settings.cache_clear()
     reset_vault_cache()
     reset_login_rate_limiter()
+    clear_all_fast_cache()
     reset_jwks_cache()
     reset_storage_client_cache()

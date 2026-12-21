@@ -147,7 +147,7 @@ async def compute_personal_analytics(
             }
         )
 
-    # Streak calculation
+    # Streak calculation anchored to the selected window's end date (or today)
     all_dates_res = await db.execute(
         select(DailyChapter.entry_date)
         .where(DailyChapter.user_id == user.id)
@@ -155,10 +155,23 @@ async def compute_personal_analytics(
     )
     logged_dates = set(all_dates_res.scalars().all())
     streak = 0
-    cursor_day = date.today()
+    cursor_day = until
     while cursor_day in logged_dates:
         streak += 1
         cursor_day -= timedelta(days=1)
+
+    captures_count = int(
+        (
+            await db.execute(
+                select(func.count(Capture.id)).where(
+                    Capture.user_id == user.id,
+                    Capture.entry_date >= since,
+                    Capture.entry_date <= until,
+                )
+            )
+        ).scalar()
+        or 0
+    )
 
     # Peak-day correlations
     correlations: list[dict[str, Any]] = []
@@ -187,17 +200,33 @@ async def compute_personal_analytics(
         )
 
     if not correlations:
-        correlations.append(
-            {
-                "title": "Correlation Engine Ready",
-                "metric": f"{len(chapters)} days logged",
-                "detail": "Log sleep, deep work, and evening scores across 3 or more days to reveal personal drivers.",
-            }
-        )
+        if chapters:
+            avg_e = _avg([c.energy_am for c in chapters if c.energy_am is not None])
+            avg_s = _avg([c.sleep_hours for c in chapters if c.sleep_hours is not None])
+            correlations.append(
+                {
+                    "title": f"Period Snapshot ({since.isoformat()} to {until.isoformat()})",
+                    "metric": f"{len(chapters)} {'day' if len(chapters) == 1 else 'days'} ; {captures_count} {'entry' if captures_count == 1 else 'entries'}",
+                    "detail": (
+                        f"Avg sleep: {avg_s}h ; Avg energy: {avg_e}/5."
+                        if avg_s is not None or avg_e is not None
+                        else "Log sleep, deep work, and evening scores across 3 or more days in this period to reveal correlations."
+                    ),
+                }
+            )
+        else:
+            correlations.append(
+                {
+                    "title": "No Check-Ins in Selected Period",
+                    "metric": f"{since.isoformat()} to {until.isoformat()}",
+                    "detail": "Select a wider date range or log today's pulse and entries to populate personal drivers.",
+                }
+            )
 
-    # Summary KPIs
+    # Summary KPIs strictly scoped to [since, until]
     kpis = {
         "days_logged": len(chapters),
+        "captures_count": captures_count,
         "current_streak": streak,
         "total_signals": len(signals),
         "avg_energy": _avg([c.energy_am for c in chapters if c.energy_am is not None]),
@@ -221,22 +250,36 @@ async def compute_personal_analytics(
         for row in entity_rows
     ]
 
-    recent_14d_chapters = (
-        await db.execute(
-            select(DailyChapter)
-            .where(
-                DailyChapter.user_id == user.id,
-                DailyChapter.entry_date >= date.today() - timedelta(days=13),
-            )
-            .order_by(DailyChapter.entry_date.asc())
+    # Compute burnout readiness strictly scoped to the selected date period (up to trailing 14d within window)
+    burnout_warning = compute_burnout_early_warning(chapters[-14:])
+    top_pillar_item = max(pillar_radar, key=lambda x: x["count"], default=None)
+    top_theme_name = top_pillar_item["name"] if (top_pillar_item and top_pillar_item["count"] > 0) else None
+    avg_period_sent = _avg([s.sentiment for s in signals])
+    if captures_count == 0 and len(chapters) == 0:
+        period_headline = f"No entries or pulse check-ins recorded between {since.isoformat()} and {until.isoformat()}."
+    else:
+        theme_part = f" Top Life Theme: {top_theme_name}." if top_theme_name else ""
+        period_headline = (
+            f"{captures_count} {'entry' if captures_count == 1 else 'entries'} and {len(signals)} "
+            f"{'signal' if len(signals) == 1 else 'signals'} across {len(chapters)} logged "
+            f"{'day' if len(chapters) == 1 else 'days'}.{theme_part}"
         )
-    ).scalars().all()
-    burnout_warning = compute_burnout_early_warning(recent_14d_chapters)
 
     return {
         "window_days": span_days,
         "start_date": since.isoformat(),
         "end_date": until.isoformat(),
+        "period_summary": {
+            "start_date": since.isoformat(),
+            "end_date": until.isoformat(),
+            "window_days": span_days,
+            "days_logged": len(chapters),
+            "captures_count": captures_count,
+            "signals_count": len(signals),
+            "top_theme": top_theme_name,
+            "avg_sentiment": avg_period_sent,
+            "headline": period_headline,
+        },
         "kpis": kpis,
         "pillar_radar": pillar_radar,
         "drift_alerts": drift_alerts,
@@ -521,18 +564,8 @@ async def compute_business_cockpit(
     if blockers:
         digest_lines.append("Key Risks to Clear: " + "; ".join(b["title"] for b in blockers[:3]) + ".")
 
-    recent_14d_chapters = (
-        await db.execute(
-            select(DailyChapter)
-            .where(
-                DailyChapter.user_id == user.id,
-                DailyChapter.entry_date >= date.today() - timedelta(days=13),
-            )
-            .order_by(DailyChapter.entry_date.asc())
-        )
-    ).scalars().all()
-    burnout_warning = compute_burnout_early_warning(recent_14d_chapters)
-    decision_reminders = await compute_due_decision_reminders(db, user)
+    burnout_warning = compute_burnout_early_warning(list(reversed(chapters))[-14:])
+    decision_reminders = await compute_due_decision_reminders(db, user, as_of=until)
     recent_reviews = await list_weekly_reviews(db, user, limit=4)
 
     return {

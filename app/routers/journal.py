@@ -43,12 +43,16 @@ from app.services.extractor import (
     suggest_for_draft_ai,
     transcribe_voice_to_insight,
 )
+from app.services.fast_cache import cache_get, cache_set, invalidate_user_cache
 from app.services.memory import generate_living_theme_brief, upsert_capture_embedding
 from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
 
-ALLOWED_MEDIA_EXT = {".png", ".jpg", ".jpeg", ".webp", ".webm", ".ogg", ".mp3", ".wav", ".m4a"}
+ALLOWED_MEDIA_EXT = {
+    ".png", ".jpg", ".jpeg", ".webp",
+    ".webm", ".ogg", ".mp3", ".wav", ".m4a", ".mp4", ".aac", ".flac", ".opus",
+}
 
 
 def _serialize_signal(s: LifeSignal, vault: PIIVault | None = None) -> SignalOut:
@@ -138,6 +142,11 @@ async def get_daily_chapter(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> DailyChapterOut:
+    ckey = f"chapter:{entry_date.isoformat()}"
+    cached = cache_get(user.id, ckey)
+    if cached is not None:
+        return DailyChapterOut.model_validate(cached)
+
     res = await db.execute(
         select(DailyChapter)
         .options(selectinload(DailyChapter.captures).selectinload(Capture.signals))
@@ -145,8 +154,11 @@ async def get_daily_chapter(
     )
     chapter = res.scalar_one_or_none()
     if chapter is None:
-        return DailyChapterOut(id="", entry_date=entry_date, top_outcomes=[], captures=[])
-    return _serialize_chapter(chapter, vault=get_user_vault(user))
+        out = DailyChapterOut(id="", entry_date=entry_date, top_outcomes=[], captures=[])
+    else:
+        out = _serialize_chapter(chapter, vault=get_user_vault(user))
+    cache_set(user.id, ckey, out.model_dump(mode="json"))
+    return out
 
 
 @router.get("/ai-status")
@@ -235,6 +247,10 @@ async def journal_stream_summary(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return fast Life Theme Bookshelf summary with counts, latest snippets, top tags, and pinned gems."""
+    ckey = f"stream_summary:{domain or 'all'}"
+    cached = cache_get(user.id, ckey)
+    if cached is not None:
+        return cached
     vault = get_user_vault(user)
     stmt = (
         select(Capture)
@@ -341,12 +357,14 @@ async def journal_stream_summary(
             }
         )
 
-    return {
+    result = {
         "all_count": len(rows),
         "pinned_count": pinned_total,
         "pinned_preview": pinned_preview,
         "books": books,
     }
+    cache_set(user.id, ckey, result)
+    return result
 
 
 @router.get("/stream")
@@ -472,13 +490,16 @@ async def upsert_daily_chapter(
         chapter.headline_encrypted = vault.encrypt(payload.headline.strip())
 
     await db.commit()
+    invalidate_user_cache(user.id)
     res = await db.execute(
         select(DailyChapter)
         .execution_options(populate_existing=True)
         .options(selectinload(DailyChapter.captures).selectinload(Capture.signals))
         .where(DailyChapter.id == chapter.id)
     )
-    return _serialize_chapter(res.scalar_one(), vault=vault)
+    out = _serialize_chapter(res.scalar_one(), vault=vault)
+    cache_set(user.id, f"chapter:{payload.entry_date.isoformat()}", out.model_dump(mode="json"))
+    return out
 
 
 async def _enrich_capture_in_background(
@@ -566,6 +587,7 @@ async def _enrich_capture_in_background(
             )
             capture.enrichment_status = "done"
             await db.commit()
+            invalidate_user_cache(user.id)
     except Exception:
         try:
             factory = get_session_factory()
@@ -594,7 +616,22 @@ async def create_capture(
     target_date = payload.entry_date or date.today()
     chapter = await _get_or_create_chapter(db, user.id, target_date)
 
-    source_text = (payload.transcript or payload.raw_text).strip()
+    raw_cleaned = (payload.raw_text or "").strip()
+    transcript_cleaned = (payload.transcript or "").strip() or None
+    if not raw_cleaned and not transcript_cleaned:
+        if payload.media_url:
+            if payload.modality == "voice":
+                dur_label = f" ({payload.audio_duration_sec}s)" if payload.audio_duration_sec else ""
+                raw_cleaned = f"Voice note{dur_label}"
+            else:
+                raw_cleaned = "Photo memory"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Write a note, attach a photo, or record a voice note before saving.",
+            )
+
+    source_text = (transcript_cleaned or raw_cleaned).strip()
     allow_ai = is_external_ai_allowed(
         user.privacy_config,
         domain=payload.domain,
@@ -612,7 +649,7 @@ async def create_capture(
         requested_domain=payload.domain,
         pillar_hint=payload.pillar_hint,
         user_pillars=user.pillars_config or load_default_pillars(),
-        allow_external_ai=False if use_deferred else allow_ai,
+        allow_external_ai=False if payload.defer_enrichment else allow_ai,
     )
 
     capture = Capture(
@@ -620,8 +657,8 @@ async def create_capture(
         chapter_id=chapter.id,
         entry_date=target_date,
         modality=payload.modality,
-        raw_text_encrypted=vault.encrypt(payload.raw_text.strip()),
-        transcript_encrypted=vault.encrypt(payload.transcript.strip()) if payload.transcript else None,
+        raw_text_encrypted=vault.encrypt(raw_cleaned),
+        transcript_encrypted=vault.encrypt(transcript_cleaned) if transcript_cleaned else None,
         media_url=payload.media_url,
         audio_duration_sec=payload.audio_duration_sec,
         domain=payload.domain,
@@ -718,19 +755,21 @@ async def create_capture(
         chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
     chapter.dominant_pillar = extracted.dominant_pillar
 
-    await upsert_capture_embedding(
-        db,
-        user_id=user.id,
-        capture_id=capture.id,
-        entry_date=target_date,
-        domain=payload.domain,
-        raw_text=source_text,
-        allow_external_ai=False if use_deferred else allow_ai,
-    )
+    if not payload.defer_enrichment:
+        await upsert_capture_embedding(
+            db,
+            user_id=user.id,
+            capture_id=capture.id,
+            entry_date=target_date,
+            domain=payload.domain,
+            raw_text=source_text,
+            allow_external_ai=allow_ai,
+        )
 
     txid = await get_pg_txid(db)
     await db.commit()
-    if use_deferred:
+    invalidate_user_cache(user.id)
+    if payload.defer_enrichment:
         background_tasks.add_task(
             _enrich_capture_in_background,
             capture_id=capture.id,
@@ -837,6 +876,7 @@ async def update_capture(
 
     txid = await get_pg_txid(db)
     await db.commit()
+    invalidate_user_cache(user.id)
     if txid:
         response.headers["X-Neon-Txid"] = txid
     return _serialize_capture(capture, signals_override=refreshed_signals, vault=vault)
@@ -861,6 +901,7 @@ async def toggle_capture_pin(
     else:
         capture.is_pinned = not bool(getattr(capture, "is_pinned", False))
     await db.commit()
+    invalidate_user_cache(user.id)
     return {"id": capture.id, "is_pinned": capture.is_pinned}
 
 
@@ -876,6 +917,7 @@ async def delete_capture(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found.")
     await db.delete(capture)
     await db.commit()
+    invalidate_user_cache(user.id)
     return {"status": "deleted"}
 
 
@@ -904,16 +946,17 @@ async def upload_capture_media(
 async def voice_transcribe_to_insight(
     file: UploadFile = File(...),
     domain: str = Form(default="personal"),
+    browser_transcript: str = Form(default=""),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Store a private voice memo, transcribe via gemini-transcribe-1 (v1beta), and return AI suggestions."""
+    """Store a private voice memo, transcribe via 3-tier pipeline, and return AI suggestions."""
     settings = get_settings()
     suffix = Path(file.filename or "voice_pause.webm").suffix.lower()
     if suffix not in AUDIO_MIME_BY_EXT:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unsupported audio format. Use WEBM, WAV, MP3, OGG, or M4A.",
+            detail="Unsupported audio format. Use WEBM, MP4, WAV, MP3, OGG, M4A, or AAC.",
         )
     content = await file.read()
     if len(content) > settings.max_upload_mb * 1024 * 1024:
@@ -957,6 +1000,7 @@ async def voice_transcribe_to_insight(
         user_pillars=user.pillars_config or load_default_pillars(),
         user_id=user.id,
         allow_external_ai=allow_ai,
+        browser_transcript=browser_transcript,
     )
     return {
         "media_url": f"/api/media/{filename}",
@@ -1034,6 +1078,7 @@ async def update_signal_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Signal not found.")
     signal.status = payload.status
     await db.commit()
+    invalidate_user_cache(user.id)
     return _serialize_signal(signal, vault=get_user_vault(user))
 
 
@@ -1058,6 +1103,7 @@ async def create_decision(
     )
     db.add(row)
     await db.commit()
+    invalidate_user_cache(user.id)
     return {
         "id": row.id,
         "entry_date": row.entry_date.isoformat(),
@@ -1085,6 +1131,7 @@ async def review_decision(
     row.outcome_score = payload.outcome_score
     row.status = "reviewed"
     await db.commit()
+    invalidate_user_cache(user.id)
     return {
         "id": row.id,
         "status": row.status,

@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.18.1`  
+**Version:** `0.19.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -18,7 +18,7 @@ The platform separates private reflection from executive business signals, allow
 
 | Dimension | User and Business Value |
 | :--- | :--- |
-| **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), real-time `#tag`, `@mention`, and Life Theme draft suggestions, voice memo, photo, Life Theme colored stream grouping with inline editing, and 60-second pulse sliders. |
+| **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), real-time `#tag`, `@mention`, and Life Theme draft suggestions, voice recording with explicit Save Audio Only vs. 3-tier Transcribe choice, photo memories, Life Theme colored stream grouping with inline editing, and 60-second pulse sliders. |
 | **Journal Stream** | Apple-style Life Theme Bookshelf Bento Grid with Pinned Reference Gems, Focused Master-Detail Reader, pagination (`25` per page), search, domain filter, Open Day jump, and inline modification. |
 | **Personal Analytics** | Interactive Life Themes balance radar with live Theme Spotlight and Stream drilldown, multi-metric Rhythm Explorer (Energy, Focus, Mood, Stress, Sleep, Deep Work), 2D Energy vs. Sentiment Quadrant bubble plot, and peak-day correlations. |
 | **Business Cockpit** | Editorial Executive Briefing with live momentum score, clickable Signal Mix bar (Wins, Opportunities, Blockers), automated Weekly Executive Review (on-demand or Neon cron), Due Decision Review Reminders, Burnout Early Warning, interactive focus topics and stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, dual-bar Decision Calibration Ledger, and 1-click executive digest. |
@@ -69,7 +69,8 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `app/services/extractor.py` | AI-powered signal, entity, decision extraction (`gemini-4-carbon`, `thinking_level=high`), Voice-to-Insight transcription (`gemini-transcribe-1`, `v1beta`), 30-second evening closeout synthesis, AI card descriptions, and instant local NLP fallback. |
 | `app/services/memory.py` | Phase 2 semantic memory engine: `gemini-embedding-2` vectors with Neon `pgvector` cosine retrieval, grounded Ask My Year synthesis, and Living Theme Briefs. |
 | `app/services/automation.py` | Phase 3 executive automation engine: Burnout Early Warning, Due Decision Review Reminders, encrypted Weekly Executive Reviews, and Neon cron batch runner. |
-| `app/services/analytics.py` | Computes Life Themes balance, drift alerts, trends, correlations, burnout guard, business cockpit, executive digest, and Ask My Year search. |
+| `app/services/fast_cache.py` | Tenant-scoped in-memory read cache invalidated immediately on every write for sub-millisecond repeated view and filter loads. |
+| `app/services/analytics.py` | Computes date-scoped Life Themes balance, period summaries, drift alerts, trends, correlations, burnout guard, business cockpit, executive digest, and Ask My Year search. |
 | `app/services/compliance.py` | Redacted audit trail, GDPR Article 20 portable JSON export, and GDPR Article 17 account erasure. |
 | `app/services/demo_seed.py` | Production-safe, idempotent demo account and 7-day sample dataset seeder (`development` only). |
 | `config/themes.json` | File-backed artistic palettes, canvas patterns, textures, and banner artwork presets. |

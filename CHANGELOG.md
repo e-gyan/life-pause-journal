@@ -4,6 +4,20 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.19.0] - 2026-12-21
+
+### Added
+- **Voice Capture Choice (Save Audio Only vs. 3-Tier Transcribe, `static/js/app.js`, `app/services/extractor.py`, `app/routers/journal.py`):**
+  - Recording a voice note now displays an interactive preview bar with live timer, cross-browser audio format detection (`.webm`, `.mp4`, `.ogg`), playable `<audio controls>`, and explicit **`Save Audio Only`**, **`Transcribe`**, and **`Discard`** actions; saving audio-only works even with an empty text box.
+  - Upgraded transcription to a 3-tier pipeline (`gemini-transcribe-1` -> `gemini-4-carbon` multimodal audio fallback -> live browser SpeechRecognition dictation fallback) with Privacy Vault consent enforcement.
+- **Ultra-Swift 0ms Perceived UI and Backend Fast Read Cache (`app/services/fast_cache.py`, `app/database.py`, `static/js/app.js`):**
+  - Added tenant-scoped in-memory backend read caching (with immediate invalidation on every write), deferred background embedding writes on Quick Capture saves, larger Postgres connection pooling (`pool_size=10, max_overflow=15`), client-side in-memory Stale-While-Revalidate (SWR) caching, 0ms optimistic Pin and Delete updates, and idle prefetching of Stream and Business views.
+
+### Fixed
+- **Stats and Analytics Date Period Filtering (`app/services/analytics.py`, `static/js/app.js`, `templates/index.html`):**
+  - Preset date filters (`Today`, `3d`, `7d`, `30d`, `90d`, `Year`) now anchor to the user's exact local calendar date (`end_date=localIsoDate()`), fixing UTC timezone drift where `Today` could query tomorrow.
+  - Scoped `burnout_warning`, `captures_count`, `correlations`, `current_streak`, and a new live `period_summary` banner strictly to the active date window, guarded by monotonic request sequences so rapid filter clicks never display stale data.
+
 ## [0.18.1] - 2026-12-21
 
 ### Fixed

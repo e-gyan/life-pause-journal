@@ -85,7 +85,7 @@ class ChapterCheckinRequest(BaseModel):
 class CaptureCreateRequest(BaseModel):
     entry_date: Optional[date] = None
     modality: Literal["text", "voice", "photo", "checkin"] = "text"
-    raw_text: str = Field(min_length=1, max_length=8000)
+    raw_text: str = Field(default="", max_length=8000)
     transcript: Optional[str] = Field(default=None, max_length=8000)
     media_url: Optional[str] = Field(default=None, max_length=500)
     audio_duration_sec: Optional[int] = Field(default=None, ge=0, le=3600)
@@ -93,6 +93,12 @@ class CaptureCreateRequest(BaseModel):
     visibility: Literal["private", "business_workspace", "shareable"] = "private"
     pillar_hint: Optional[str] = Field(default=None, max_length=40)
     defer_enrichment: bool = False
+
+    @field_validator("raw_text")
+    @classmethod
+    def ensure_text_or_media(cls, v: str, info) -> str:
+        # Allow empty raw_text for audio-only voice notes or photo-only memories (validated cleanly in router)
+        return v
 
 
 class CaptureUpdateRequest(BaseModel):

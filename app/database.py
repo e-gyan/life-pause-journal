@@ -73,8 +73,8 @@ def build_engine(database_url: str | None = None) -> AsyncEngine:
     }
     if not url.startswith("sqlite"):
         engine_kwargs["pool_recycle"] = 300
-        engine_kwargs["pool_size"] = 5
-        engine_kwargs["max_overflow"] = 10
+        engine_kwargs["pool_size"] = 10
+        engine_kwargs["max_overflow"] = 15
 
     engine = create_async_engine(url, **engine_kwargs)
     if url.startswith("sqlite"):

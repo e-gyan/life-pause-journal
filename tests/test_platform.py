@@ -1664,6 +1664,188 @@ def test_instant_save_background_enrichment_and_production_secret_sources(
         assert "embed" in gemini_calls
 
 
+def test_voice_audio_only_vs_3tier_transcribe_date_scoped_stats_and_fast_cache(
+    isolated_env: Path,
+    monkeypatch,
+) -> None:
+    import json
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    import google.genai as genai
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-voice-tier-key")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    called_models: list[str] = []
+
+    class _FakeInteractions:
+        def create(self, **kwargs):
+            model = kwargs.get("model", "")
+            called_models.append(model)
+            # Simulate gemini-transcribe-1 failing so Tier 2 gemini-4-carbon multimodal fallback handles it
+            if "transcribe" in model:
+                raise RuntimeError("Simulated transcribe-1 unavailable")
+            if isinstance(kwargs.get("input"), list):
+                return SimpleNamespace(
+                    output_text="Finished Q3 architecture walkthrough with Elena; latency dropped dramatically."
+                )
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "tags": ["architecture", "latency"],
+                        "mentions": ["Elena"],
+                        "suggested_pillar": "work_business",
+                        "pillar_reason": "Technical engineering milestone.",
+                    }
+                )
+            )
+
+    class _FakeClient:
+        def __init__(self, api_key: str, http_options=None):
+            self.interactions = _FakeInteractions()
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+
+    app = create_app()
+    today = date.today()
+    today_str = today.isoformat()
+
+    with TestClient(app) as client:
+        user = _register_user(client, "voice@example.com", "Voice Tester")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+
+        # 1. Save Audio Only (Safari/iOS .mp4 upload + empty raw_text, no forced transcription)
+        media_res = client.post(
+            "/api/journal/media",
+            headers=headers,
+            files={"file": ("voice_pause.mp4", b"\x00\x00\x00\x18ftypmp42", "audio/mp4")},
+        )
+        assert media_res.status_code == 200
+        audio_url = media_res.json()["media_url"]
+        assert audio_url.endswith(".mp4")
+
+        audio_only_save = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "modality": "voice",
+                "raw_text": "",
+                "media_url": audio_url,
+                "audio_duration_sec": 14,
+                "domain": "personal",
+                "visibility": "private",
+                "defer_enrichment": True,
+            },
+        )
+        assert audio_only_save.status_code == 201
+        ao_data = audio_only_save.json()
+        assert ao_data["raw_text"] == "Voice note (14s)"
+        assert ao_data["transcript"] is None
+        assert ao_data["media_url"] == audio_url
+
+        # 2. Tier-2 Multimodal Voice Transcription Fallback (gemini-transcribe-1 -> gemini-4-carbon)
+        tr_res = client.post(
+            "/api/journal/voice-transcribe",
+            headers=headers,
+            files={"file": ("voice_pause.webm", b"RIFFfakewebm", "audio/webm")},
+            data={"domain": "business", "browser_transcript": "browser backup text"},
+        )
+        assert tr_res.status_code == 200
+        tr_data = tr_res.json()
+        assert tr_data["transcription_source"] == "gemini-4-carbon"
+        assert "Elena" in tr_data["transcript"]
+        assert any("transcribe" in m for m in called_models)
+        assert "gemini-4-carbon" in called_models
+
+        # 3. Tier-3 Browser Dictation Fallback when Local-Only AI Mode is enabled
+        assert client.patch("/api/auth/privacy", headers=headers, json={"ai_local_only": True}).status_code == 200
+        tr_local = client.post(
+            "/api/journal/voice-transcribe",
+            headers=headers,
+            files={"file": ("voice_pause.webm", b"RIFFfakewebm", "audio/webm")},
+            data={"domain": "personal", "browser_transcript": "Morning gratitude walk completed #calm"},
+        )
+        assert tr_local.status_code == 200
+        assert tr_local.json()["transcription_source"] == "browser-speech"
+        assert "Morning gratitude walk" in tr_local.json()["transcript"]
+
+        # 4. Date-Scoped Analytics Filtering: past stressed window vs today's calm window
+        for offset in (10, 9, 8):
+            d_past = (today - timedelta(days=offset)).isoformat()
+            assert client.put(
+                "/api/journal/chapter",
+                headers=headers,
+                json={
+                    "entry_date": d_past,
+                    "sleep_hours": 5.0,
+                    "energy_am": 2,
+                    "mood_pm": 2,
+                    "focus_pm": 2,
+                    "stress_pm": 5,
+                    "deep_work_hours": 5.5,
+                },
+            ).status_code == 200
+            assert client.post(
+                "/api/journal/captures",
+                headers=headers,
+                json={
+                    "entry_date": d_past,
+                    "raw_text": f"Heavy crunch day {offset} #stress",
+                    "domain": "business",
+                    "visibility": "business_workspace",
+                },
+            ).status_code == 201
+
+        assert client.put(
+            "/api/journal/chapter",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "sleep_hours": 8.0,
+                "energy_am": 5,
+                "mood_pm": 5,
+                "focus_pm": 5,
+                "stress_pm": 1,
+                "deep_work_hours": 3.0,
+            },
+        ).status_code == 200
+
+        # Query ONLY Today (1d) vs ONLY the past stressed range (today-10d to today-8d)
+        stats_today = client.get(f"/api/analytics/personal?days=1&end_date={today_str}").json()
+        assert stats_today["start_date"] == today_str
+        assert stats_today["end_date"] == today_str
+        assert stats_today["kpis"]["days_logged"] == 1
+        assert stats_today["kpis"]["captures_count"] == 1
+        assert stats_today["period_summary"]["captures_count"] == 1
+        assert stats_today["burnout_warning"]["level"] == "low"
+
+        past_start = (today - timedelta(days=10)).isoformat()
+        past_end = (today - timedelta(days=8)).isoformat()
+        stats_past = client.get(f"/api/analytics/personal?start_date={past_start}&end_date={past_end}").json()
+        assert stats_past["start_date"] == past_start
+        assert stats_past["end_date"] == past_end
+        assert stats_past["kpis"]["days_logged"] == 3
+        assert stats_past["kpis"]["captures_count"] == 3
+        assert stats_past["burnout_warning"]["level"] == "high"
+
+        # 5. Verify fast_cache hits cleanly and invalidates immediately after a new capture
+        assert client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={"entry_date": today_str, "raw_text": "Second entry today for cache invalidation check."},
+        ).status_code == 201
+        stats_today_after = client.get(f"/api/analytics/personal?days=1&end_date={today_str}").json()
+        assert stats_today_after["kpis"]["captures_count"] == 2
+
+
+
 
 
 

@@ -16,6 +16,7 @@ from app.routers.deps import get_current_user
 from app.schemas import StudioUpdateRequest
 from app.services.compliance import record_audit
 from app.services.defaults import default_user_studio_config, load_default_pillars, load_theme_catalog
+from app.services.fast_cache import invalidate_user_cache
 from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
@@ -95,6 +96,7 @@ async def update_studio_preferences(
 
     await record_audit(db, user_id=user.id, action="update", resource="studio", detail="Design studio updated.")
     await db.commit()
+    invalidate_user_cache(user.id)
     return {
         "studio_config": user.studio_config,
         "pillars_config": user.pillars_config,

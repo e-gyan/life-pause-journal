@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import AuditLog, Capture, DailyChapter, Decision, Entity, LifeSignal, User, WeeklyReview
 from app.security import generate_wrapped_dek, get_user_vault, get_vault, redact_pii
 from app.services.defaults import resolve_privacy_config
+from app.services.fast_cache import invalidate_user_cache
 from app.services.storage import delete_user_media
 
 
@@ -228,6 +229,7 @@ async def rotate_user_envelope_key(db: AsyncSession, user: User) -> dict[str, An
         detail=f"Rotated per-user envelope DEK to v{user.encryption_version} ({records_rotated} records).",
     )
     await db.commit()
+    invalidate_user_cache(user.id)
     return {
         "status": "rotated",
         "envelope_encryption": True,
@@ -245,3 +247,4 @@ async def erase_user_account(db: AsyncSession, user: User) -> None:
     await db.execute(delete(AuditLog).where(AuditLog.user_id == uid))
     await db.delete(user)
     await db.commit()
+    invalidate_user_cache(uid)

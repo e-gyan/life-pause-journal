@@ -1721,6 +1721,7 @@ AUDIO_MIME_BY_EXT: dict[str, str] = {
     ".mpeg": "audio/mpeg",
     ".ogg": "audio/ogg",
     ".m4a": "audio/m4a",
+    ".mp4": "audio/mp4",
     ".flac": "audio/flac",
     ".aac": "audio/aac",
     ".opus": "audio/opus",
@@ -1737,12 +1738,14 @@ async def transcribe_voice_to_insight(
     user_pillars: list[dict[str, Any]] | None = None,
     user_id: str = "",
     allow_external_ai: bool = True,
+    browser_transcript: str = "",
 ) -> dict[str, Any]:
-    """Transcribe a voice pause with gemini-transcribe-1 (v1beta smart mode) and generate AI suggestions."""
+    """Transcribe a voice pause using 3-tier fallback (gemini-transcribe-1 -> gemini-4-carbon -> browser dictation)."""
     settings = get_settings()
     pillars = _normalize_user_pillars(user_pillars)
     provider = settings.ai_provider.strip().lower()
     transcribe_model = settings.gemini_transcribe_model.strip() or "gemini-transcribe-1"
+    multimodal_model = settings.gemini_model.strip() or "gemini-4-carbon"
 
     transcript = ""
     transcription_source = "fallback"
@@ -1765,7 +1768,9 @@ async def transcribe_voice_to_insight(
             if topic:
                 vocab_candidates.append(topic)
         custom_vocab = list(dict.fromkeys(v.strip() for v in vocab_candidates if v and len(v.strip()) >= 2))[:100]
+        audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
 
+        # Tier 1: Dedicated gemini-transcribe-1 (v1beta smart mode with custom vocabulary)
         try:
             from google import genai
 
@@ -1773,7 +1778,6 @@ async def transcribe_voice_to_insight(
                 api_key=settings.resolved_gemini_api_key(),
                 http_options={"api_version": "v1beta"},
             )
-            audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
             t_config: dict[str, Any] = {"mode": "smart"}
             if custom_vocab:
                 t_config["custom_vocabulary"] = custom_vocab
@@ -1783,7 +1787,7 @@ async def transcribe_voice_to_insight(
                 model=transcribe_model,
                 input=[{"type": "audio", "data": audio_b64, "mime_type": mime_type}],
                 store=False,
-                timeout=45.0,
+                timeout=30.0,
                 generation_config={"transcription_config": t_config},
             )
             cleaned = (getattr(interaction, "output_text", None) or "").strip()
@@ -1792,7 +1796,48 @@ async def transcribe_voice_to_insight(
                 transcription_source = transcribe_model
         except Exception:
             transcript = ""
-            transcription_source = "fallback"
+
+        # Tier 2: Multimodal audio transcription fallback via gemini-4-carbon
+        if not transcript:
+            try:
+                from google import genai
+
+                client_mm = genai.Client(api_key=settings.resolved_gemini_api_key())
+                vocab_hint = (
+                    f" Domain vocabulary hints: {', '.join(custom_vocab[:25])}."
+                    if custom_vocab
+                    else ""
+                )
+                interaction_mm = await asyncio.to_thread(
+                    client_mm.interactions.create,
+                    model=multimodal_model,
+                    input=[
+                        {
+                            "type": "text",
+                            "text": (
+                                "Transcribe this personal journal voice recording accurately into clean, well-punctuated prose. "
+                                "Remove filler words like um or uh while preserving every real fact, name, number, and intent. "
+                                "Return only the transcript text with no preamble; omit '&' and em-dash."
+                                + vocab_hint
+                            ),
+                        },
+                        {"type": "audio", "data": audio_b64, "mime_type": mime_type},
+                    ],
+                    store=False,
+                    timeout=25.0,
+                    generation_config={"thinking_level": "low"},
+                )
+                cleaned_mm = (getattr(interaction_mm, "output_text", None) or "").strip()
+                if cleaned_mm:
+                    transcript = cleaned_mm
+                    transcription_source = multimodal_model
+            except Exception:
+                transcript = ""
+
+    # Tier 3: Preserve live browser SpeechRecognition transcript when offline or when cloud AI is disabled
+    if not transcript and browser_transcript.strip():
+        transcript = browser_transcript.strip()
+        transcription_source = "browser-speech"
 
     suggestions = (
         await suggest_for_draft_ai(
@@ -1802,6 +1847,7 @@ async def transcribe_voice_to_insight(
             known_topics=known_topics,
             user_pillars=pillars,
             user_id=user_id,
+            allow_external_ai=allow_external_ai,
         )
         if transcript
         else {

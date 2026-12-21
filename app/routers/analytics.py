@@ -19,6 +19,7 @@ from app.services.automation import (
     generate_weekly_executive_review,
     list_weekly_reviews,
 )
+from app.services.fast_cache import cache_get, cache_set, invalidate_user_cache
 from app.services.memory import semantic_ask_my_year
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
@@ -41,7 +42,13 @@ async def personal_analytics(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     _validate_range(start_date, end_date)
-    return await compute_personal_analytics(db, user, days=days, start_date=start_date, end_date=end_date)
+    ckey = f"analytics_personal:{days}:{start_date}:{end_date}"
+    cached = cache_get(user.id, ckey)
+    if cached is not None:
+        return cached
+    data = await compute_personal_analytics(db, user, days=days, start_date=start_date, end_date=end_date)
+    cache_set(user.id, ckey, data)
+    return data
 
 
 @router.get("/business")
@@ -53,7 +60,13 @@ async def business_analytics(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     _validate_range(start_date, end_date)
-    return await compute_business_cockpit(db, user, days=days, start_date=start_date, end_date=end_date)
+    ckey = f"analytics_business:{days}:{start_date}:{end_date}"
+    cached = cache_get(user.id, ckey)
+    if cached is not None:
+        return cached
+    data = await compute_business_cockpit(db, user, days=days, start_date=start_date, end_date=end_date)
+    cache_set(user.id, ckey, data)
+    return data
 
 
 @router.get("/search")
@@ -114,6 +127,7 @@ async def trigger_weekly_review(
 ) -> dict:
     """Generate or refresh the authenticated user's 7-day Weekly Executive Review."""
     latest = await generate_weekly_executive_review(db, user, trigger_source="manual")
+    invalidate_user_cache(user.id)
     history = await list_weekly_reviews(db, user, limit=8)
     reminders = await compute_due_decision_reminders(db, user)
     return {
