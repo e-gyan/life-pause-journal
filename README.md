@@ -79,7 +79,7 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `static/js/offline.js` | Tenant-scoped IndexedDB offline read cache and pending mutation sync queue (wiped on Sign Out or Account Erasure). |
 | `static/js/app.js` | Zero-dependency PWA client, MediaRecorder voice capture, SVG radar and trend charts, and live Design Studio. |
 | `static/sw.js` | Service Worker caching the application shell and artwork for full offline PWA booting. |
-| `Dockerfile` / `DEPLOYMENT.md` | Production non-root container image, `Procfile`, and step-by-step cloud deployment guide. |
+| `Dockerfile` / `Procfile` | Production non-root container image and cloud web process configuration. |
 | `neon.ts` / `functions/pulse.ts` | Neon infrastructure-as-code config and deployed Node 24 Neon Function for in-region Postgres pulse metrics and `@neon/realtime/server` query sealing. |
 | `app/services/neon_auth.py` / `storage.py` / `neon_services.py` | Neon Managed Better Auth JWKS verifier, tenant-isolated S3 Object Storage client, and signed Neon Function client. |
 | `src/realtime-client.ts` / `app/routers/neon.py` | Browser `@neon/realtime/client` bundle (`static/js/neon-realtime.bundle.js`) and `/api/neon/*` health, pulse, and query-sealing endpoints. |
@@ -136,7 +136,7 @@ When `APP_ENV=development` and `ENABLE_DEMO_SEED=true`, startup automatically cr
 ### Production Configuration Flexibility
 - **Database Scale:** Set `DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/life_pause_journal` and install `pip install ".[postgres]"`.
 - **AI Intelligence (`gemini-4-carbon`):** Set `GEMINI_API_KEY=<key>` in `.env` or `.env.local` (`AI_PROVIDER=auto`, `GEMINI_MODEL=gemini-4-carbon`, `GEMINI_THINKING_LEVEL=high`, `GEMINI_SUGGEST_THINKING_LEVEL=low`). Check readiness at `GET /api/journal/ai-status`. If omitted, the local NLP engine runs swiftly offline.
-- **Production Secrets:** Set `APP_ENV=production`, `SESSION_COOKIE_SECURE=true`, `ENCRYPTION_KEYS`, `SESSION_SECRET`, and `BLIND_INDEX_SECRET` in your deployed platform's environment variables or mounted secret files (`/etc/secrets`, `/run/secrets`, `SECRETS_DIR`, or `<VAR>_FILE`). When `APP_ENV=production`, local `.env` and `.env.local` files are ignored automatically; verify active loading at `GET /api/health` (`secrets_source`). See [DEPLOYMENT.md](DEPLOYMENT.md) for the complete step-by-step deployment guide.
+- **Production Secrets:** Set `APP_ENV=production`, `SESSION_COOKIE_SECURE=true`, `ENCRYPTION_KEYS`, `SESSION_SECRET`, and `BLIND_INDEX_SECRET` in your deployed platform's environment variables or mounted secret files (`/etc/secrets`, `/run/secrets`, `SECRETS_DIR`, or `<VAR>_FILE`). When `APP_ENV=production`, local `.env` and `.env.local` files are ignored automatically; verify active loading at `GET /api/health` (`secrets_source`).
 
 ---
 
