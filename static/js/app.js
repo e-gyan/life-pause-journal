@@ -1,12 +1,20 @@
 /* Life Pause Journal PWA Client: swift, zero-bloat, customizable UI engine. */
 
+function localIsoDate(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 const state = {
   user: null,
   csrfToken: "",
   catalog: null,
   demoInfo: null,
   activeView: "today",
-  activeDate: new Date().toISOString().slice(0, 10),
+  activeDate: localIsoDate(),
+  isSavingCapture: false,
   activeDomain: "personal",
   streamGrouping: "pillar",
   streamStage: "bookshelf",
@@ -311,6 +319,67 @@ async function updateSyncStatusPill() {
   }
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, Object.assign({}, options, { signal: controller.signal }));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function buildPendingCaptureCards(targetDate = null) {
+  if (!window.LPJOffline || !state.user) return [];
+  const items = await window.LPJOffline.queueList(state.user.id);
+  const pending = [];
+  for (const item of items) {
+    if (item.path !== "/api/journal/captures" || item.method !== "POST") continue;
+    let parsed = {};
+    try { parsed = item.body ? JSON.parse(item.body) : {}; } catch (_) {}
+    const entryDate = parsed.entry_date || state.activeDate;
+    if (targetDate && entryDate !== targetDate) continue;
+    const rawText = String(parsed.raw_text || parsed.transcript || "").trim();
+    if (!rawText) continue;
+    const pId = parsed.pillar_hint || (parsed.domain === "business" ? "work_business" : "mind");
+    pending.push({
+      id: `pending-${item.id}`,
+      _offlineQueued: true,
+      _pendingQueueId: item.id,
+      entry_date: entryDate,
+      captured_at: new Date(item.createdAt || Date.now()).toISOString(),
+      modality: parsed.modality || "text",
+      raw_text: rawText,
+      transcript: parsed.transcript || null,
+      media_url: parsed.media_url || null,
+      audio_duration_sec: parsed.audio_duration_sec || null,
+      domain: parsed.domain || "personal",
+      visibility: parsed.visibility || "private",
+      enrichment_status: "queued",
+      sentiment_score: 0,
+      is_pinned: false,
+      signals: [
+        {
+          id: `psig-${item.id}`,
+          capture_id: `pending-${item.id}`,
+          entry_date: entryDate,
+          pillar: pId,
+          domain: parsed.domain || "personal",
+          signal_type: "pending_sync",
+          title: rawText.slice(0, 80),
+          detail: rawText,
+          sentiment: 0,
+          energy_impact: 0,
+          business_value_score: 0,
+          status: "active",
+          tags: ["pending-sync"],
+        },
+      ],
+    });
+  }
+  return pending.reverse();
+}
+
 async function syncOfflineQueue(showToast = true) {
   if (!navigator.onLine || !window.LPJOffline || !state.user || state.isSyncing) {
     await updateSyncStatusPill();
@@ -326,32 +395,62 @@ async function syncOfflineQueue(showToast = true) {
   await updateSyncStatusPill();
 
   let synced = 0;
+  let droppedInvalid = 0;
+  let failureReason = "";
   try {
     // Refresh live CSRF token before replaying queued writes
-    const freshMe = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+    const freshMe = await fetchWithTimeout(
+      "/api/auth/me",
+      { credentials: "same-origin", cache: "no-store" },
+      10000
+    );
     if (freshMe.ok) {
       const profile = await freshMe.json();
       state.csrfToken = profile.csrf_token || state.csrfToken;
+    } else if (freshMe.status === 401) {
+      failureReason = "Session expired; please sign in again to sync pending entries.";
     }
 
-    for (const item of items) {
-      const headers = { "Content-Type": "application/json" };
-      if (state.csrfToken) headers["X-CSRF-Token"] = state.csrfToken;
-      const res = await fetch(item.path, {
-        method: item.method,
-        credentials: "same-origin",
-        headers,
-        body: item.body || undefined,
-      });
-      if (res.ok || res.status === 404 || res.status === 409) {
-        await window.LPJOffline.queueDelete(item.id);
-        if (res.ok) synced += 1;
-      } else {
-        break;
+    if (!failureReason) {
+      for (const item of items) {
+        const headers = { "Content-Type": "application/json" };
+        if (state.csrfToken) headers["X-CSRF-Token"] = state.csrfToken;
+        let bodyToSend = item.body || undefined;
+        if (item.path === "/api/journal/captures" && item.method === "POST" && bodyToSend) {
+          try {
+            const parsedBody = JSON.parse(bodyToSend);
+            parsedBody.defer_enrichment = true;
+            bodyToSend = JSON.stringify(parsedBody);
+          } catch (_) {}
+        }
+        const res = await fetchWithTimeout(
+          item.path,
+          {
+            method: item.method,
+            credentials: "same-origin",
+            headers,
+            body: bodyToSend,
+          },
+          18000
+        );
+        if (res.ok || res.status === 404 || res.status === 409) {
+          await window.LPJOffline.queueDelete(item.id);
+          if (res.ok) synced += 1;
+        } else if (res.status === 400 || res.status === 422) {
+          // Drop permanently malformed payloads so they do not jam later valid entries
+          await window.LPJOffline.queueDelete(item.id);
+          droppedInvalid += 1;
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          failureReason = errData.detail || `Server returned HTTP ${res.status}.`;
+          break;
+        }
       }
     }
-  } catch (_) {
-    // Connectivity dropped mid-sync; remaining items stay safely queued
+  } catch (err) {
+    failureReason = err && err.name === "AbortError"
+      ? "Sync timed out; tap Sync pending to retry."
+      : "Network unavailable; entries stay visible locally until online.";
   } finally {
     state.isSyncing = false;
     await updateSyncStatusPill();
@@ -368,6 +467,11 @@ async function syncOfflineQueue(showToast = true) {
     } else if (state.activeView === "business") {
       await loadBusinessCockpit();
     }
+  } else if (droppedInvalid > 0 && showToast) {
+    toast(`Cleared ${droppedInvalid} invalid queued ${droppedInvalid === 1 ? "item" : "items"}.`);
+    await loadChapter();
+  } else if (failureReason && showToast) {
+    toast(`Sync paused: ${failureReason}`);
   }
 }
 
@@ -411,6 +515,7 @@ async function applyOptimisticOfflineWrite(path, method, bodyStr) {
     };
     const offlineCap = {
       id: `offline-${Date.now()}`,
+      _offlineQueued: true,
       entry_date: targetDate,
       captured_at: new Date().toISOString(),
       modality: parsed.modality || "text",
@@ -475,10 +580,10 @@ async function api(path, options = {}) {
     if (!navigator.onLine) {
       throw new TypeError("Browser is offline.");
     }
-    const res = await fetch(
-      path,
-      Object.assign({ credentials: "same-origin", cache: "no-store" }, options, { headers })
-    );
+    const timeoutMs = options.timeoutMs || (method === "GET" ? 20000 : 25000);
+    const fetchOpts = Object.assign({ credentials: "same-origin", cache: "no-store" }, options, { headers });
+    delete fetchOpts.timeoutMs;
+    const res = await fetchWithTimeout(path, fetchOpts, timeoutMs);
     if (res.status === 204) return null;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -493,7 +598,7 @@ async function api(path, options = {}) {
     }
     return data;
   } catch (err) {
-    const isNetworkErr = !navigator.onLine || err instanceof TypeError;
+    const isNetworkErr = !navigator.onLine || err instanceof TypeError || (err && err.name === "AbortError");
     if (!isNetworkErr || !window.LPJOffline) {
       throw err;
     }
@@ -521,7 +626,7 @@ async function api(path, options = {}) {
     }
 
     if (isQueueableOfflineWrite(path, method, options.body) && state.user) {
-      await window.LPJOffline.queueAdd(state.user.id, {
+      const qId = await window.LPJOffline.queueAdd(state.user.id, {
         path,
         method,
         body: typeof options.body === "string" ? options.body : null,
@@ -531,8 +636,12 @@ async function api(path, options = {}) {
         method,
         typeof options.body === "string" ? options.body : null
       );
+      if (optimistic && typeof optimistic === "object") {
+        optimistic._offlineQueued = true;
+        optimistic._pendingQueueId = qId;
+      }
       await updateSyncStatusPill();
-      toast("Saved offline; will sync automatically when online.");
+      toast("Saved locally; will sync automatically when online.");
       return optimistic;
     }
 
@@ -629,7 +738,7 @@ function updateHeroDate() {
 function shiftDate(deltaDays) {
   const d = new Date(state.activeDate + "T12:00:00");
   d.setDate(d.getDate() + deltaDays);
-  state.activeDate = d.toISOString().slice(0, 10);
+  state.activeDate = localIsoDate(d);
   updateHeroDate();
   loadChapter();
 }
@@ -686,6 +795,14 @@ function switchView(viewName) {
 async function loadChapter() {
   try {
     const chapter = await api(`/api/journal/chapter/${state.activeDate}`);
+    const serverCaptures = Array.isArray(chapter.captures) ? chapter.captures : [];
+    const pendingForDay = await buildPendingCaptureCards(state.activeDate);
+    // Keep queued offline captures visible even when server returns empty or partial list
+    const existingKeys = new Set(serverCaptures.map((c) => `${c.entry_date}|${(c.raw_text || "").trim()}`));
+    const uniquePending = pendingForDay.filter(
+      (p) => !existingKeys.has(`${p.entry_date}|${(p.raw_text || "").trim()}`)
+    );
+    chapter.captures = uniquePending.concat(serverCaptures);
     state.chapter = chapter;
     renderChapter(chapter);
   } catch (err) {
@@ -882,19 +999,30 @@ function renderSingleCaptureCard(cap, options = {}) {
     }
   }
 
+  const isPendingSync = Boolean(cap._offlineQueued);
+  const isEnriching = cap.enrichment_status === "enriching";
+  const actionsHtml = isPendingSync
+    ? `
+      <span class="pending-sync-badge">Pending Sync</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-retry-pending="${escapeHtml(cap._pendingQueueId || "")}">Retry</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-discard-pending="${escapeHtml(cap._pendingQueueId || "")}">Discard</button>`
+    : `
+      <button type="button" class="btn btn-soft btn-sm ${cap.is_pinned ? "btn-pin-active" : ""}" data-pin-capture="${escapeHtml(cap.id)}" title="${cap.is_pinned ? "Unpin entry" : "Pin entry"}">${cap.is_pinned ? "★ Pinned" : "☆ Pin"}</button>
+      ${showDate ? `<button type="button" class="btn btn-ghost btn-sm" data-jump-date="${escapeHtml(cap.entry_date)}">Open Day</button>` : ""}
+      <button type="button" class="btn btn-soft btn-sm" data-edit-capture="${escapeHtml(cap.id)}">Edit</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-del-capture="${escapeHtml(cap.id)}">Remove</button>`;
+
   return `
-    <article class="capture-item" style="--card-pillar:${escapeHtml(cardColor)}" data-domain="${escapeHtml(cap.domain)}">
+    <article class="capture-item ${isPendingSync ? "capture-pending" : ""}" style="--card-pillar:${escapeHtml(cardColor)}" data-domain="${escapeHtml(cap.domain)}">
       <div class="capture-head">
         <div class="btn-group">
           <span class="capture-pillar-pill">${escapeHtml(primaryPillar.name)}</span>
           ${showDate ? `<span class="stream-date-pill">${escapeHtml(datePretty)}</span>` : ""}
           <span>${escapeHtml(timeStr)} ; ${escapeHtml(cap.modality)} ; ${escapeHtml(cap.domain)}</span>
+          ${isEnriching ? '<span class="art-chip">✦ Refining AI...</span>' : ""}
         </div>
         <div class="capture-actions">
-          <button type="button" class="btn btn-soft btn-sm ${cap.is_pinned ? "btn-pin-active" : ""}" data-pin-capture="${escapeHtml(cap.id)}" title="${cap.is_pinned ? "Unpin entry" : "Pin entry"}">${cap.is_pinned ? "★ Pinned" : "☆ Pin"}</button>
-          ${showDate ? `<button type="button" class="btn btn-ghost btn-sm" data-jump-date="${escapeHtml(cap.entry_date)}">Open Day</button>` : ""}
-          <button type="button" class="btn btn-soft btn-sm" data-edit-capture="${escapeHtml(cap.id)}">Edit</button>
-          <button type="button" class="btn btn-ghost btn-sm" data-del-capture="${escapeHtml(cap.id)}">Remove</button>
+          ${actionsHtml}
         </div>
       </div>
       <div class="capture-body formatted-body">${renderFormattedText(cap.raw_text || cap.transcript || "")}</div>
@@ -1362,10 +1490,18 @@ async function savePulse(customOutcomes = null) {
 }
 
 async function saveCapture() {
+  if (state.isSavingCapture) return;
   const text = $("capture-input").value.trim();
   if (!text) {
     toast("Write a note or record a voice thought first.");
     return;
+  }
+  const saveBtn = $("btn-save-capture");
+  const prevLabel = saveBtn ? saveBtn.textContent : "Save Entry";
+  state.isSavingCapture = true;
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
   }
   const payload = {
     entry_date: state.activeDate,
@@ -1377,10 +1513,12 @@ async function saveCapture() {
     domain: state.activeDomain,
     visibility: $("visibility-select").value,
     pillar_hint: $("pillar-hint").value || null,
+    defer_enrichment: true,
   };
   try {
-    await api("/api/journal/captures", { method: "POST", body: JSON.stringify(payload) });
+    const saved = await api("/api/journal/captures", { method: "POST", body: JSON.stringify(payload) });
     $("capture-input").value = "";
+    autoSizeTextarea($("capture-input"));
     $("capture-preview").classList.add("hidden");
     $("capture-input").classList.remove("hidden");
     $("btn-toggle-preview").classList.remove("active");
@@ -1391,11 +1529,49 @@ async function saveCapture() {
     }
     clearPendingMedia();
     softHaptic(14);
-    celebrateSpark($("btn-save-capture"));
-    toast("Entry saved and analyzed.");
-    await loadChapter();
+    celebrateSpark(saveBtn);
+
+    // Immediately render the newly saved (or locally queued) entry so it is visible at once
+    if (!state.chapter || state.chapter.entry_date !== state.activeDate) {
+      state.chapter = {
+        id: "",
+        entry_date: state.activeDate,
+        top_outcomes: [],
+        captures: [],
+      };
+    }
+    const existingCaps = Array.isArray(state.chapter.captures) ? state.chapter.captures : [];
+    if (saved && saved.id) {
+      state.chapter.captures = [saved].concat(existingCaps.filter((c) => c.id !== saved.id));
+      renderChapter(state.chapter);
+      if (window.LPJOffline && state.user) {
+        window.LPJOffline.cachePut(state.user.id, `/api/journal/chapter/${state.activeDate}`, state.chapter);
+      }
+    }
+
+    if (!saved || !saved._offlineQueued) {
+      toast(
+        saved && saved.enrichment_status === "enriching"
+          ? "Entry saved; refining AI signals in background."
+          : "Entry saved and analyzed."
+      );
+      if (saved && saved.enrichment_status === "enriching") {
+        const savedDate = saved.entry_date || state.activeDate;
+        setTimeout(() => {
+          if (state.user && state.activeView === "today" && state.activeDate === savedDate) {
+            loadChapter();
+          }
+        }, 4500);
+      }
+    }
   } catch (err) {
     toast(err.message);
+  } finally {
+    state.isSavingCapture = false;
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = prevLabel;
+    }
   }
 }
 
@@ -3237,6 +3413,24 @@ function bindEvents() {
     });
 
     containerEl.onclick = async (ev) => {
+      const retryPendingBtn = ev.target.closest("[data-retry-pending]");
+      if (retryPendingBtn) {
+        await syncOfflineQueue(true);
+        return;
+      }
+
+      const discardPendingBtn = ev.target.closest("[data-discard-pending]");
+      if (discardPendingBtn) {
+        const qId = parseInt(discardPendingBtn.dataset.discardPending, 10);
+        if (!Number.isNaN(qId) && window.LPJOffline) {
+          await window.LPJOffline.queueDelete(qId);
+          await updateSyncStatusPill();
+          toast("Pending offline entry discarded.");
+          await loadChapter();
+        }
+        return;
+      }
+
       const inspectBtn = ev.target.closest("[data-inspect-signal]");
       if (inspectBtn) {
         const capId = inspectBtn.dataset.inspectCapture;

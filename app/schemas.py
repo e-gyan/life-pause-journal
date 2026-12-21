@@ -92,6 +92,7 @@ class CaptureCreateRequest(BaseModel):
     domain: Literal["personal", "business", "both"] = "personal"
     visibility: Literal["private", "business_workspace", "shareable"] = "private"
     pillar_hint: Optional[str] = Field(default=None, max_length=40)
+    defer_enrichment: bool = False
 
 
 class CaptureUpdateRequest(BaseModel):
@@ -182,6 +183,7 @@ class CaptureOut(BaseModel):
     audio_duration_sec: Optional[int] = None
     domain: str
     visibility: str
+    enrichment_status: str = "done"
     sentiment_score: Optional[float] = None
     is_pinned: bool = False
     signals: list[SignalOut] = []

@@ -1087,7 +1087,7 @@ async def _extract_via_gemini(
             system_instruction=_build_extraction_system_instruction(),
             input=prompt,
             store=False,
-            timeout=45.0,
+            timeout=20.0,
             generation_config={"thinking_level": thinking_level},
             response_format={
                 "type": "text",
@@ -1110,6 +1110,9 @@ async def _extract_via_gemini(
         return None
 
 
+_NEON_GATEWAY_COOLDOWN_UNTIL: float = 0.0
+
+
 async def _extract_via_neon_ai_gateway(
     text: str,
     *,
@@ -1118,8 +1121,11 @@ async def _extract_via_neon_ai_gateway(
     user_pillars: list[dict[str, Any]] | None,
 ) -> ExtractionResult | None:
     """Call Neon AI Gateway OpenAI-compatible Chat Completions endpoint with PII redaction proxy."""
+    global _NEON_GATEWAY_COOLDOWN_UNTIL
     settings = get_settings()
     if not settings.is_neon_ai_gateway_enabled():
+        return None
+    if time.monotonic() < _NEON_GATEWAY_COOLDOWN_UNTIL:
         return None
 
     pillars = _normalize_user_pillars(user_pillars)
@@ -1135,7 +1141,7 @@ async def _extract_via_neon_ai_gateway(
     )
 
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
+        async with httpx.AsyncClient(timeout=3.5) as client:
             res = await client.post(
                 f"{base}/v1/chat/completions",
                 headers={
@@ -1158,6 +1164,9 @@ async def _extract_via_neon_ai_gateway(
                     "response_format": {"type": "json_object"},
                 },
             )
+            if res.status_code in {401, 402, 403}:
+                _NEON_GATEWAY_COOLDOWN_UNTIL = time.monotonic() + 300.0
+                return None
             if res.status_code != 200:
                 return None
             data = res.json()

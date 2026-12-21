@@ -181,14 +181,16 @@ async def upsert_capture_embedding(
     bind = db.get_bind()
     if bind is not None and bind.dialect.name == "postgresql" and len(vec) == 768:
         try:
-            await db.execute(
-                text(
-                    "UPDATE capture_embeddings "
-                    "SET embedding_vec = CAST(:vec AS vector) "
-                    "WHERE capture_id = :cid"
-                ),
-                {"vec": _vector_literal(vec), "cid": capture_id},
-            )
+            # Use a SAVEPOINT so any pgvector error never aborts the outer capture transaction
+            async with db.begin_nested():
+                await db.execute(
+                    text(
+                        "UPDATE capture_embeddings "
+                        "SET embedding_vec = CAST(:vec AS vector) "
+                        "WHERE capture_id = :cid"
+                    ),
+                    {"vec": _vector_literal(vec), "cid": capture_id},
+                )
         except Exception:
             pass
 

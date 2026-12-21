@@ -1552,6 +1552,119 @@ def test_phase4_enterprise_trust_ai_consent_rate_limit_session_revocation_and_en
         assert "retry-after" in {k.lower() for k in blocked.headers.keys()}
 
 
+def test_instant_save_background_enrichment_and_production_secret_sources(
+    isolated_env: Path,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from cryptography.fernet import Fernet
+    import google.genai as genai
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+
+    # 1. Production mode strictly reads platform env / mounted secret files and ignores local .env files
+    secrets_dir = tmp_path / "platform_secrets"
+    secrets_dir.mkdir(parents=True, exist_ok=True)
+    prod_fernet = Fernet.generate_key().decode("utf-8")
+    (secrets_dir / "ENCRYPTION_KEYS").write_text(f"  {prod_fernet}\n", encoding="utf-8")
+    (secrets_dir / "SESSION_SECRET").write_text("mounted-prod-session-secret-2027\n", encoding="utf-8")
+    (secrets_dir / "BLIND_INDEX_SECRET").write_text("mounted-prod-blind-secret-2027\n", encoding="utf-8")
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ENCRYPTION_KEYS", "")
+    monkeypatch.setenv("SESSION_SECRET", "")
+    monkeypatch.setenv("BLIND_INDEX_SECRET", "")
+    monkeypatch.setenv("SECRETS_DIR", str(secrets_dir))
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-instant-save-key")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    gemini_calls: list[str] = []
+
+    class _FakeModels:
+        def embed_content(self, **kwargs):
+            gemini_calls.append("embed")
+            return SimpleNamespace(embeddings=[SimpleNamespace(values=[0.04] * 768)])
+
+    class _FakeInteractions:
+        def create(self, **kwargs):
+            gemini_calls.append("interact")
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "overall_sentiment": 0.85,
+                        "dominant_pillar": "work_business",
+                        "signals": [
+                            {
+                                "pillar": "work_business",
+                                "domain": "business",
+                                "signal_type": "win",
+                                "title": "Shipped instant save reliability upgrade",
+                                "detail": "Users now see entries immediately while Gemini enriches asynchronously.",
+                                "sentiment": 0.9,
+                                "energy_impact": 2,
+                                "business_value_score": 5,
+                                "tags": ["shipping", "reliability"],
+                            }
+                        ],
+                        "decisions": [],
+                        "entities": [],
+                    }
+                )
+            )
+
+    class _FakeClient:
+        def __init__(self, api_key: str, http_options=None):
+            self.models = _FakeModels()
+            self.interactions = _FakeInteractions()
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+
+    app = create_app()
+    today_str = date.today().isoformat()
+    with TestClient(app) as client:
+        health = client.get("/api/health").json()
+        assert health["config_ok"] is True
+        assert health["secrets_source"] == "production_secret_files"
+        assert health["missing_secrets"] == []
+
+        user = _register_user(client, "instant@example.com", "Instant Writer")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+
+        # 2. Save entry with defer_enrichment=True: returns 201 immediately with local signals, then background task enriches
+        save_res = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "modality": "text",
+                "raw_text": "Shipped the instant save fix and confirmed entries stay visible immediately.",
+                "domain": "business",
+                "visibility": "business_workspace",
+                "defer_enrichment": True,
+            },
+        )
+        assert save_res.status_code == 201
+        saved = save_res.json()
+        assert saved["raw_text"] == "Shipped the instant save fix and confirmed entries stay visible immediately."
+        assert saved["enrichment_status"] == "enriching"
+
+        # Starlette TestClient completes BackgroundTasks right after returning; reload chapter to confirm upgraded signals
+        chap = client.get(f"/api/journal/chapter/{today_str}").json()
+        assert len(chap["captures"]) == 1
+        enriched = chap["captures"][0]
+        assert enriched["enrichment_status"] == "done"
+        assert enriched["signals"][0]["title"] == "Shipped instant save reliability upgrade"
+        assert "interact" in gemini_calls
+        assert "embed" in gemini_calls
+
+
+
 
 
 

@@ -95,6 +95,7 @@ Put **Caddy** in front of `127.0.0.1:8000` with your custom domain for automatic
 ---
 
 ## 4. Production Security and Operations Checklist
+- **Strict Production Secret Reading:** When `APP_ENV=production`, the application ignores local `.env` and `.env.local` files and reads secrets strictly from the deployed platform's environment variables or mounted secret files (`/etc/secrets/<NAME>` on Render, `/run/secrets/<NAME>` on Docker/Cloud Run, custom `SECRETS_DIR`, or `<VAR>_FILE` paths). Confirm via `GET /api/health` (`config_ok: true`, `secrets_source`).
 - **HTTPS Required:** PWA installation, Service Workers, voice recording, and `Secure` cookies require HTTPS.
 - **Zero-Downtime Key Rotation:** Generate a new Fernet key and set `ENCRYPTION_KEYS=NEW_KEY,OLD_KEY`. Existing records decrypt with `OLD_KEY` while all new writes encrypt with `NEW_KEY`.
 - **Database Backups:** Enable automated daily backups and point-in-time recovery on your managed PostgreSQL instance.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 from functools import lru_cache
 from pathlib import Path
@@ -12,6 +13,72 @@ from cryptography.fernet import Fernet
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app import ROOT_DIR
+
+PLATFORM_SECRET_FIELDS: dict[str, str] = {
+    "DATABASE_URL": "database_url",
+    "DATABASE_URL_UNPOOLED": "database_url_unpooled",
+    "ENCRYPTION_KEYS": "encryption_keys",
+    "SESSION_SECRET": "session_secret",
+    "BLIND_INDEX_SECRET": "blind_index_secret",
+    "GEMINI_API_KEY": "gemini_api_key",
+    "GOOGLE_API_KEY": "google_api_key",
+    "NEON_REALTIME_SECRET": "neon_realtime_secret",
+    "NEON_AI_GATEWAY_TOKEN": "neon_ai_gateway_token",
+    "AWS_ACCESS_KEY_ID": "aws_access_key_id",
+    "AWS_SECRET_ACCESS_KEY": "aws_secret_access_key",
+}
+
+
+def _clean_secret_value(raw: str) -> str:
+    return raw.strip().strip('"').strip("'").strip()
+
+
+def _read_secret_file(path: Path) -> str:
+    try:
+        if path.is_file():
+            return _clean_secret_value(path.read_text(encoding="utf-8"))
+    except OSError:
+        return ""
+    return ""
+
+
+def _load_platform_secret_files() -> tuple[dict[str, str], list[str]]:
+    """Read secrets from <VAR>_FILE pointers or platform secret mount dirs (/etc/secrets, /run/secrets)."""
+    overrides: dict[str, str] = {}
+    loaded_from_files: list[str] = []
+
+    mount_dirs: list[Path] = []
+    custom_dir = os.getenv("SECRETS_DIR", "").strip()
+    if custom_dir:
+        mount_dirs.append(Path(custom_dir))
+    mount_dirs.extend([Path("/etc/secrets"), Path("/run/secrets")])
+
+    for env_name, field_name in PLATFORM_SECRET_FIELDS.items():
+        # Explicit environment variables always take precedence over mounted files
+        if _clean_secret_value(os.getenv(env_name, "")):
+            continue
+
+        file_ptr = os.getenv(f"{env_name}_FILE", "").strip()
+        if file_ptr:
+            val = _read_secret_file(Path(file_ptr))
+            if val:
+                overrides[field_name] = val
+                loaded_from_files.append(env_name)
+                continue
+
+        for mdir in mount_dirs:
+            if not mdir.is_dir():
+                continue
+            for candidate in (mdir / env_name, mdir / env_name.lower()):
+                val = _read_secret_file(candidate)
+                if val:
+                    overrides[field_name] = val
+                    loaded_from_files.append(env_name)
+                    break
+            if field_name in overrides:
+                break
+
+    return overrides, loaded_from_files
 
 
 class Settings(BaseSettings):
@@ -104,7 +171,7 @@ class Settings(BaseSettings):
         return bool(self.neon_auth_base_url.strip() and self.neon_auth_jwks_url.strip())
 
     def resolved_gemini_api_key(self) -> str:
-        return self.gemini_api_key.strip() or self.google_api_key.strip()
+        return _clean_secret_value(self.gemini_api_key) or _clean_secret_value(self.google_api_key)
 
     def is_gemini_enabled(self) -> bool:
         return bool(self.resolved_gemini_api_key())
@@ -176,15 +243,36 @@ class Settings(BaseSettings):
         missing: List[str] = []
         if not [k.strip().strip('"').strip("'") for k in self.encryption_keys.split(",") if k.strip().strip('"').strip("'")]:
             missing.append("ENCRYPTION_KEYS")
-        if not self.session_secret.strip().strip('"').strip("'"):
+        if not _clean_secret_value(self.session_secret):
             missing.append("SESSION_SECRET")
-        if not self.blind_index_secret.strip().strip('"').strip("'"):
+        if not _clean_secret_value(self.blind_index_secret):
             missing.append("BLIND_INDEX_SECRET")
         return missing
+
+    def secrets_source_label(self) -> str:
+        """Describe where active secrets were loaded from without revealing values."""
+        if self.app_env.lower() != "production":
+            return "development_local"
+        if self.missing_production_secrets():
+            return "production_missing"
+        file_keys = getattr(self, "_secret_file_keys", [])
+        if file_keys:
+            required = {"ENCRYPTION_KEYS", "SESSION_SECRET", "BLIND_INDEX_SECRET"}
+            if required.issubset(set(file_keys)):
+                return "production_secret_files"
+            return "production_env_and_files"
+        return "production_env"
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    settings = Settings()
+    is_prod = os.getenv("APP_ENV", "").strip().lower() == "production"
+    file_overrides, loaded_from_files = _load_platform_secret_files()
+    if is_prod:
+        # Production strictly reads platform environment variables and mounted secret files; never local .env files
+        settings = Settings(_env_file=None, **file_overrides)
+    else:
+        settings = Settings(**file_overrides)
+    object.__setattr__(settings, "_secret_file_keys", loaded_from_files)
     settings.ensure_directories()
     return settings

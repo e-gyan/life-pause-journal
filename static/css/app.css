@@ -3378,6 +3378,22 @@ body[data-mode="dark"] .card {
   font-size: 0.82rem;
 }
 
+.capture-pending {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.pending-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 20%, var(--canvas));
+  color: var(--ink);
+}
+
 @media (max-width: 720px) {
   .biz-automation-grid {
     grid-template-columns: 1fr;

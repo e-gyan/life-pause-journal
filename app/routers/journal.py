@@ -8,13 +8,13 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
-from app.database import get_db, get_pg_txid
+from app.database import get_db, get_pg_txid, get_session_factory
 from app.models import Capture, DailyChapter, Decision, Entity, EntityMention, LifeSignal, User, utc_now
 from app.routers.deps import get_current_user
 from app.schemas import (
@@ -88,6 +88,7 @@ def _serialize_capture(
         audio_duration_sec=c.audio_duration_sec,
         domain=c.domain,
         visibility=c.visibility,
+        enrichment_status=getattr(c, "enrichment_status", "done") or "done",
         sentiment_score=c.sentiment_score,
         is_pinned=bool(getattr(c, "is_pinned", False)),
         signals=[_serialize_signal(s, vault=v) for s in sigs],
@@ -480,15 +481,116 @@ async def upsert_daily_chapter(
     return _serialize_chapter(res.scalar_one(), vault=vault)
 
 
+async def _enrich_capture_in_background(
+    *,
+    capture_id: str,
+    user_id: str,
+    source_text: str,
+    requested_domain: str,
+    pillar_hint: Optional[str],
+) -> None:
+    """Upgrade a saved capture's signals and semantic vector asynchronously after instant save."""
+    try:
+        factory = get_session_factory()
+        async with factory() as db:
+            user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+            capture = (
+                await db.execute(select(Capture).where(Capture.id == capture_id, Capture.user_id == user_id))
+            ).scalar_one_or_none()
+            if user is None or capture is None:
+                return
+
+            vault = get_user_vault(user)
+            allow_ai = is_external_ai_allowed(
+                user.privacy_config,
+                domain=capture.domain,
+                visibility=capture.visibility,
+            )
+            extracted = await extract_intelligence(
+                source_text,
+                requested_domain=requested_domain,
+                pillar_hint=pillar_hint,
+                user_pillars=user.pillars_config or load_default_pillars(),
+                allow_external_ai=allow_ai,
+            )
+
+            # Replace initial local signals only when an external provider enriched them
+            if extracted.provider != "local":
+                await db.execute(
+                    delete(LifeSignal).where(LifeSignal.capture_id == capture.id, LifeSignal.user_id == user.id)
+                )
+                for sig in extracted.signals:
+                    db.add(
+                        LifeSignal(
+                            user_id=user.id,
+                            capture_id=capture.id,
+                            entry_date=capture.entry_date,
+                            pillar=sig.pillar,
+                            domain=sig.domain,
+                            signal_type=sig.signal_type,
+                            title_encrypted=vault.encrypt(sig.title) or "",
+                            detail_encrypted=vault.encrypt(sig.detail),
+                            sentiment=sig.sentiment,
+                            energy_impact=sig.energy_impact,
+                            business_value_score=sig.business_value_score,
+                            tags=sig.tags,
+                        )
+                    )
+                capture.sentiment_score = extracted.overall_sentiment
+                chapter = (
+                    await db.execute(
+                        select(DailyChapter).where(
+                            DailyChapter.id == capture.chapter_id, DailyChapter.user_id == user.id
+                        )
+                    )
+                ).scalar_one_or_none()
+                if chapter is not None:
+                    sent_res = await db.execute(
+                        select(Capture.sentiment_score).where(
+                            Capture.chapter_id == chapter.id, Capture.sentiment_score.is_not(None)
+                        )
+                    )
+                    scores = [s for s in sent_res.scalars().all() if s is not None]
+                    if scores:
+                        chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
+                    chapter.dominant_pillar = extracted.dominant_pillar
+
+            await upsert_capture_embedding(
+                db,
+                user_id=user.id,
+                capture_id=capture.id,
+                entry_date=capture.entry_date,
+                domain=capture.domain,
+                raw_text=source_text,
+                allow_external_ai=allow_ai,
+            )
+            capture.enrichment_status = "done"
+            await db.commit()
+    except Exception:
+        try:
+            factory = get_session_factory()
+            async with factory() as db:
+                capture = (
+                    await db.execute(select(Capture).where(Capture.id == capture_id, Capture.user_id == user_id))
+                ).scalar_one_or_none()
+                if capture is not None:
+                    capture.enrichment_status = "done"
+                    await db.commit()
+        except Exception:
+            pass
+
+
 @router.post("/captures", response_model=CaptureOut, status_code=status.HTTP_201_CREATED)
 async def create_capture(
     payload: CaptureCreateRequest,
     response: Response,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> CaptureOut:
-    """Save an encrypted capture and extract analytics-ready signals, decisions, and entities."""
+    """Save an encrypted capture swiftly and extract signals, decisions, and entities."""
     vault = get_user_vault(user)
+    settings = get_settings()
     target_date = payload.entry_date or date.today()
     chapter = await _get_or_create_chapter(db, user.id, target_date)
 
@@ -498,12 +600,19 @@ async def create_capture(
         domain=payload.domain,
         visibility=payload.visibility,
     )
+    has_external_ai = (
+        allow_ai
+        and settings.ai_provider.strip().lower() != "local"
+        and (settings.is_gemini_enabled() or settings.is_neon_ai_gateway_enabled())
+    )
+    use_deferred = bool(payload.defer_enrichment and has_external_ai)
+
     extracted = await extract_intelligence(
         source_text,
         requested_domain=payload.domain,
         pillar_hint=payload.pillar_hint,
         user_pillars=user.pillars_config or load_default_pillars(),
-        allow_external_ai=allow_ai,
+        allow_external_ai=False if use_deferred else allow_ai,
     )
 
     capture = Capture(
@@ -517,7 +626,7 @@ async def create_capture(
         audio_duration_sec=payload.audio_duration_sec,
         domain=payload.domain,
         visibility=payload.visibility,
-        enrichment_status="done",
+        enrichment_status="enriching" if use_deferred else "done",
         sentiment_score=extracted.overall_sentiment,
     )
     db.add(capture)
@@ -616,11 +725,20 @@ async def create_capture(
         entry_date=target_date,
         domain=payload.domain,
         raw_text=source_text,
-        allow_external_ai=allow_ai,
+        allow_external_ai=False if use_deferred else allow_ai,
     )
 
     txid = await get_pg_txid(db)
     await db.commit()
+    if use_deferred:
+        background_tasks.add_task(
+            _enrich_capture_in_background,
+            capture_id=capture.id,
+            user_id=user.id,
+            source_text=source_text,
+            requested_domain=payload.domain,
+            pillar_hint=payload.pillar_hint,
+        )
     if txid:
         response.headers["X-Neon-Txid"] = txid
     return _serialize_capture(capture, signals_override=created_signals, vault=vault)

@@ -4,6 +4,18 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.18.1] - 2026-12-21
+
+### Fixed
+- **Instant Save Entry and Guaranteed Stream Visibility (`app/routers/journal.py`, `app/schemas.py`, `app/services/extractor.py`, `app/services/memory.py`, `static/js/app.js`, `static/css/app.css`):**
+  - Added `defer_enrichment=True` for Quick Capture saves so `POST /api/journal/captures` persists the encrypted entry, local signals, and local embedding immediately (`< 200ms`) and upgrades Gemini signals and `gemini-embedding-2` vectors asynchronously via FastAPI `BackgroundTasks`.
+  - Wrapped Postgres `embedding_vec` updates in an explicit `SAVEPOINT` (`db.begin_nested()`), tightened external AI timeouts, and added a 5-minute cooldown after HTTP `402` from Neon AI Gateway so slow or unfunded AI providers never stall entry saving.
+  - Updated `saveCapture()` to lock the Save button while submitting, immediately render newly saved entries without waiting on a second round-trip, and merge any pending IndexedDB `sync_queue` entries directly into Daily Stream with `Pending Sync`, `Retry`, and `Discard` actions so written entries can never disappear.
+  - Added fetch timeouts (`AbortController`) and explicit error reporting in `syncOfflineQueue()` plus local calendar date initialization (`localIsoDate()`) instead of UTC dates.
+- **Strict Production Platform Secret Loading (`app/config.py`, `app/main.py`):**
+  - When `APP_ENV=production`, `get_settings()` ignores local `.env` and `.env.local` files and reads secrets strictly from the deployed platform's environment variables or mounted secret files (`/etc/secrets`, `/run/secrets`, `SECRETS_DIR`, or `<VAR>_FILE`).
+  - Added non-sensitive `secrets_source` telemetry to `GET /api/health` so production secret loading can be verified directly after deployment.
+
 ## [0.18.0] - 2026-12-18
 
 ### Added

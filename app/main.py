@@ -117,6 +117,7 @@ def create_app() -> FastAPI:
             "env": live_settings.app_env,
             "database_backend": "postgresql" if live_settings.is_postgres() else "sqlite",
             "config_ok": len(missing) == 0,
+            "secrets_source": live_settings.secrets_source_label(),
             "missing_secrets": missing,
         }
 
