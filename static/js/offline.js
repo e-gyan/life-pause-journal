@@ -72,16 +72,69 @@
     }
   }
 
+  function coalesceKey(item) {
+    if (!item || !item.path || !item.method) return null;
+    if (item.path === "/api/journal/chapter" && item.method === "PUT") {
+      try {
+        const parsed = item.body ? JSON.parse(item.body) : {};
+        if (parsed.entry_date) return `chapter:${parsed.entry_date}`;
+      } catch (_) {}
+    }
+    if (item.path === "/api/studio/preferences" && item.method === "PATCH") {
+      return "studio:preferences";
+    }
+    return null;
+  }
+
   async function queueAdd(userId, item) {
+    const uid = userId || "anon";
+    const cKey = coalesceKey(item);
+    if (cKey) {
+      const existing = await queueList(uid);
+      const match = existing.find((rec) => coalesceKey(rec) === cKey);
+      if (match && match.id != null) {
+        await queueUpdate(match.id, {
+          body: item.body || null,
+          label: item.label || match.label || "",
+          updatedAt: Date.now(),
+          lastError: "",
+        });
+        return match.id;
+      }
+    }
     return withStore(QUEUE_STORE, "readwrite", (store) =>
       store.add({
-        userId: userId || "anon",
+        userId: uid,
         path: item.path,
         method: item.method,
         body: item.body || null,
+        label: item.label || "",
+        attempts: 0,
+        lastError: "",
+        lastAttemptAt: null,
         createdAt: Date.now(),
       })
     );
+  }
+
+  async function queueUpdate(id, patch) {
+    try {
+      const db = await openDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(QUEUE_STORE, "readwrite");
+        const store = tx.objectStore(QUEUE_STORE);
+        const getReq = store.get(id);
+        getReq.onsuccess = () => {
+          const rec = getReq.result;
+          if (!rec) return;
+          store.put(Object.assign({}, rec, patch || {}));
+        };
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (_) {
+      return false;
+    }
   }
 
   async function queueList(userId) {
@@ -143,6 +196,7 @@
     cachePut,
     cacheGet,
     queueAdd,
+    queueUpdate,
     queueList,
     queueDelete,
     clearUserOfflineData,

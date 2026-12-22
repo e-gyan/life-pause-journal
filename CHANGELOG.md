@@ -4,6 +4,14 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.21.0] - 2026-12-22
+
+### Added
+- **Intelligent Self-Healing Sync Engine and Sync Center Sheet (`static/js/offline.js`, `static/js/app.js`, `templates/index.html`, `static/css/app.css`):**
+  - Added a silent 1-retry guard (650ms) for transient cloud hiccups before falling back to the offline queue, automatic coalescing for duplicate offline Daily Pulse or Studio saves, and instant-mode replay (`extraction_mode="instant"`) for queued entries.
+  - Added smart exponential backoff auto-retry (`4s -> 10s -> 25s -> 60s`) with `online` and `visibilitychange` wake-up, non-blocking per-item error tracking (`queueUpdate`), live `Syncing X of Y...` progress, and a brief calm `✓ Synced` confirmation pill.
+  - Clicking the top sync status pill now opens the interactive **Sync Center** sheet (`#sync-modal`) listing every pending entry in plain English with last error details, **`Sync Now`**, **`Clear Failed`**, and per-item **`Retry`** or **`Discard`** actions.
+
 ## [0.20.0] - 2026-12-22
 
 ### Changed

@@ -2619,6 +2619,47 @@ body[data-mode="dark"] .card {
   background: color-mix(in srgb, var(--secondary) 16%, var(--surface));
 }
 
+.sync-pill.synced {
+  border-color: color-mix(in srgb, #169873 50%, var(--border));
+  background: color-mix(in srgb, #169873 14%, var(--surface));
+  color: #107356;
+}
+
+.sync-pill.attention {
+  border-color: color-mix(in srgb, #D95D39 55%, var(--border));
+  background: color-mix(in srgb, #D95D39 14%, var(--surface));
+}
+
+.sync-modal-card {
+  max-width: 520px;
+}
+
+.sync-status-banner {
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 0.84rem;
+  background: color-mix(in srgb, var(--accent) 16%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  color: var(--ink);
+}
+
+.sync-item-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+}
+
+.sync-item-error {
+  font-size: 0.78rem;
+  color: #A63618;
+  margin-top: 2px;
+}
+
 /* Interactive Visual Intelligence Suite (v0.14.0) */
 .composer-title-group {
   display: flex;

@@ -33,6 +33,14 @@ const state = {
   editingCaptureId: null,
   pendingConfirmAction: null,
   isSyncing: false,
+  syncProgress: null,
+  syncRetryCount: 0,
+  syncRetryTimer: null,
+  syncLastError: "",
+  syncNeedsAuth: false,
+  syncLastSuccessAt: null,
+  syncJustSynced: false,
+  syncJustSyncedTimer: null,
   reviewingDecisionId: null,
   reviewingDecisionScore: 4,
   bizData: null,
@@ -323,6 +331,66 @@ function memCacheInvalidateAll() {
   state.memCache.clear();
 }
 
+function describeQueuedItem(item) {
+  if (item && item.label) return item.label;
+  let parsed = {};
+  try { parsed = item && item.body ? JSON.parse(item.body) : {}; } catch (_) {}
+  const p = (item && item.path) || "";
+  const m = (item && item.method) || "";
+  if (p === "/api/journal/captures" && m === "POST") {
+    const snippet = String(parsed.raw_text || parsed.transcript || "Journal entry").split(/\r?\n/)[0].slice(0, 64);
+    return `Journal entry (${parsed.entry_date || "Today"}): ${snippet}`;
+  }
+  if (p === "/api/journal/chapter" && m === "PUT") {
+    return `Daily Pulse (${parsed.entry_date || "Today"})`;
+  }
+  if (p.startsWith("/api/journal/captures/") && m === "PATCH") {
+    return p.endsWith("/pin") ? "Pin toggle" : "Entry edit";
+  }
+  if (p.startsWith("/api/journal/captures/") && m === "DELETE") {
+    return "Entry removal";
+  }
+  if (p.startsWith("/api/journal/decisions")) {
+    return parsed.title ? `Decision: ${String(parsed.title).slice(0, 50)}` : "Decision update";
+  }
+  if (p.startsWith("/api/studio/preferences")) {
+    return "Design Studio preferences";
+  }
+  return "Pending journal update";
+}
+
+function clearSyncRetryTimer() {
+  if (state.syncRetryTimer) {
+    clearTimeout(state.syncRetryTimer);
+    state.syncRetryTimer = null;
+  }
+}
+
+function scheduleSmartSyncRetry() {
+  clearSyncRetryTimer();
+  if (!navigator.onLine || state.syncNeedsAuth || !state.user) return;
+  const delays = [4000, 10000, 25000, 60000];
+  const delay = delays[Math.min(state.syncRetryCount, delays.length - 1)];
+  state.syncRetryCount += 1;
+  state.syncRetryTimer = setTimeout(() => {
+    state.syncRetryTimer = null;
+    if (navigator.onLine && state.user && !state.isSyncing && !state.syncNeedsAuth) {
+      syncOfflineQueue(false);
+    }
+  }, delay);
+}
+
+function flashSyncedPill() {
+  state.syncJustSynced = true;
+  if (state.syncJustSyncedTimer) clearTimeout(state.syncJustSyncedTimer);
+  updateSyncStatusPill();
+  state.syncJustSyncedTimer = setTimeout(() => {
+    state.syncJustSynced = false;
+    state.syncJustSyncedTimer = null;
+    updateSyncStatusPill();
+  }, 2600);
+}
+
 async function updateSyncStatusPill() {
   const pill = $("btn-sync-status");
   if (!pill) return;
@@ -332,21 +400,125 @@ async function updateSyncStatusPill() {
     : [];
   const count = queued.length;
 
-  pill.classList.remove("offline", "syncing");
+  pill.classList.remove("offline", "syncing", "synced", "attention");
   if (state.isSyncing) {
-    pill.textContent = `Syncing (${count})...`;
+    const prog = state.syncProgress;
+    pill.textContent = prog && prog.total > 1
+      ? `Syncing ${prog.current} of ${prog.total}...`
+      : `Syncing (${Math.max(1, count)})...`;
     pill.classList.add("syncing");
     pill.classList.remove("hidden");
+  } else if (state.syncNeedsAuth && count > 0) {
+    pill.textContent = `Sign in to sync (${count})`;
+    pill.classList.add("attention");
+    pill.classList.remove("hidden");
   } else if (offline) {
-    pill.textContent = count ? `Offline ; ${count} queued` : "Offline Mode";
+    pill.textContent = count ? `Offline ; ${count} saved locally` : "Offline Mode";
     pill.classList.add("offline");
     pill.classList.remove("hidden");
   } else if (count > 0) {
-    pill.textContent = `Sync ${count} pending`;
+    pill.textContent = state.syncLastError
+      ? `Sync paused ; ${count} waiting`
+      : `Syncing soon (${count})`;
+    if (state.syncLastError) pill.classList.add("attention");
+    pill.classList.remove("hidden");
+  } else if (state.syncJustSynced) {
+    pill.textContent = "✓ Synced";
+    pill.classList.add("synced");
     pill.classList.remove("hidden");
   } else {
     pill.classList.add("hidden");
   }
+
+  const syncModal = $("sync-modal");
+  if (syncModal && !syncModal.classList.contains("hidden")) {
+    renderSyncModal(queued);
+  }
+}
+
+async function renderSyncModal(preloadedItems = null) {
+  const listEl = $("sync-queue-list");
+  const chip = $("sync-conn-chip");
+  const sub = $("sync-modal-subtitle");
+  const banner = $("sync-pause-banner");
+  const clearFailedBtn = $("btn-sync-clear-failed");
+  const syncNowBtn = $("btn-sync-now");
+  if (!listEl) return;
+
+  const items = preloadedItems != null
+    ? preloadedItems
+    : ((window.LPJOffline && state.user) ? await window.LPJOffline.queueList(state.user.id) : []);
+
+  const online = navigator.onLine;
+  if (chip) {
+    chip.textContent = state.isSyncing ? "Syncing..." : online ? "Online" : "Offline";
+  }
+  if (sub) {
+    const lastStr = state.syncLastSuccessAt
+      ? ` Last synced at ${new Date(state.syncLastSuccessAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`
+      : "";
+    sub.textContent = items.length
+      ? `${items.length} ${items.length === 1 ? "item is" : "items are"} safely stored on this device and visible in your stream.${lastStr}`
+      : `All entries are safely synced with the database.${lastStr}`;
+  }
+
+  if (banner) {
+    if (state.syncNeedsAuth) {
+      banner.textContent = "Your session expired; sign in again and your pending entries will sync automatically.";
+      banner.classList.remove("hidden");
+    } else if (!online) {
+      banner.textContent = "You are offline. Keep writing normally; changes sync automatically as soon as you reconnect.";
+      banner.classList.remove("hidden");
+    } else if (state.syncLastError) {
+      banner.textContent = `Sync paused: ${state.syncLastError}`;
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+  }
+
+  const hasFailed = items.some((it) => Boolean(it.lastError));
+  if (clearFailedBtn) clearFailedBtn.classList.toggle("hidden", !hasFailed);
+  if (syncNowBtn) {
+    syncNowBtn.disabled = state.isSyncing || !online || !items.length;
+    syncNowBtn.textContent = state.isSyncing ? "Syncing..." : "Sync Now";
+  }
+
+  if (!items.length) {
+    listEl.innerHTML = '<p class="muted-label">No pending items waiting to sync.</p>';
+    return;
+  }
+
+  listEl.innerHTML = items
+    .map((item) => {
+      const timeStr = new Date(item.createdAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const attemptsNote = item.attempts ? ` ; ${item.attempts} ${item.attempts === 1 ? "attempt" : "attempts"}` : "";
+      return `
+        <div class="sync-item-card">
+          <div>
+            <strong>${escapeHtml(describeQueuedItem(item))}</strong>
+            <div class="muted-label">Saved locally at ${escapeHtml(timeStr)}${escapeHtml(attemptsNote)}</div>
+            ${item.lastError ? `<div class="sync-item-error">${escapeHtml(item.lastError)}</div>` : ""}
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-sm" data-sync-item="${escapeHtml(item.id)}" ${!online || state.isSyncing ? "disabled" : ""}>Retry</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-drop-sync-item="${escapeHtml(item.id)}">Discard</button>
+          </div>
+        </div>`;
+    })
+    .join("");
+}
+
+async function openSyncModal() {
+  const modal = $("sync-modal");
+  if (!modal) return;
+  await renderSyncModal();
+  modal.classList.remove("hidden");
+}
+
+function closeSyncModal() {
+  const modal = $("sync-modal");
+  if (modal) modal.classList.add("hidden");
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 20000) {
@@ -410,23 +582,35 @@ async function buildPendingCaptureCards(targetDate = null) {
   return pending.reverse();
 }
 
-async function syncOfflineQueue(showToast = true) {
+async function syncOfflineQueue(showToast = true, options = {}) {
   if (!navigator.onLine || !window.LPJOffline || !state.user || state.isSyncing) {
     await updateSyncStatusPill();
     return;
   }
-  const items = await window.LPJOffline.queueList(state.user.id);
+  const allItems = await window.LPJOffline.queueList(state.user.id);
+  const items = options.onlyItemId != null
+    ? allItems.filter((it) => it.id === options.onlyItemId)
+    : allItems;
   if (!items.length) {
+    state.syncLastError = "";
+    state.syncNeedsAuth = false;
+    state.syncRetryCount = 0;
+    clearSyncRetryTimer();
     await updateSyncStatusPill();
     return;
   }
 
+  clearSyncRetryTimer();
   state.isSyncing = true;
+  state.syncNeedsAuth = false;
+  state.syncLastError = "";
+  state.syncProgress = { current: 1, total: items.length };
   await updateSyncStatusPill();
 
   let synced = 0;
   let droppedInvalid = 0;
   let failureReason = "";
+  let networkDropped = false;
   try {
     // Refresh live CSRF token before replaying queued writes
     const freshMe = await fetchWithTimeout(
@@ -438,56 +622,107 @@ async function syncOfflineQueue(showToast = true) {
       const profile = await freshMe.json();
       state.csrfToken = profile.csrf_token || state.csrfToken;
     } else if (freshMe.status === 401) {
-      failureReason = "Session expired; please sign in again to sync pending entries.";
+      state.syncNeedsAuth = true;
+      failureReason = "Session expired; sign in again to sync pending entries.";
     }
 
     if (!failureReason) {
-      for (const item of items) {
+      for (let idx = 0; idx < items.length; idx += 1) {
+        const item = items[idx];
+        state.syncProgress = { current: idx + 1, total: items.length };
+        await updateSyncStatusPill();
+
         const headers = { "Content-Type": "application/json" };
         if (state.csrfToken) headers["X-CSRF-Token"] = state.csrfToken;
         let bodyToSend = item.body || undefined;
         if (item.path === "/api/journal/captures" && item.method === "POST" && bodyToSend) {
           try {
             const parsedBody = JSON.parse(bodyToSend);
-            parsedBody.defer_enrichment = true;
+            parsedBody.extraction_mode = "instant";
+            parsedBody.defer_enrichment = false;
             bodyToSend = JSON.stringify(parsedBody);
           } catch (_) {}
         }
-        const res = await fetchWithTimeout(
-          item.path,
-          {
-            method: item.method,
-            credentials: "same-origin",
-            headers,
-            body: bodyToSend,
-          },
-          18000
-        );
-        if (res.ok || res.status === 404 || res.status === 409) {
-          await window.LPJOffline.queueDelete(item.id);
-          if (res.ok) synced += 1;
-        } else if (res.status === 400 || res.status === 422) {
-          // Drop permanently malformed payloads so they do not jam later valid entries
-          await window.LPJOffline.queueDelete(item.id);
-          droppedInvalid += 1;
-        } else {
-          const errData = await res.json().catch(() => ({}));
-          failureReason = errData.detail || `Server returned HTTP ${res.status}.`;
+
+        try {
+          const res = await fetchWithTimeout(
+            item.path,
+            {
+              method: item.method,
+              credentials: "same-origin",
+              headers,
+              body: bodyToSend,
+            },
+            15000
+          );
+          if (res.ok || res.status === 404 || res.status === 409) {
+            await window.LPJOffline.queueDelete(item.id);
+            if (res.ok) synced += 1;
+          } else if (res.status === 400 || res.status === 422) {
+            await window.LPJOffline.queueDelete(item.id);
+            droppedInvalid += 1;
+          } else if (res.status === 401 || res.status === 403) {
+            state.syncNeedsAuth = true;
+            failureReason = "Session expired; sign in again to sync pending entries.";
+            await window.LPJOffline.queueUpdate(item.id, {
+              attempts: (item.attempts || 0) + 1,
+              lastAttemptAt: Date.now(),
+              lastError: failureReason,
+            });
+            break;
+          } else {
+            const errData = await res.json().catch(() => ({}));
+            const msg = errData.detail || `Server returned HTTP ${res.status}.`;
+            failureReason = msg;
+            await window.LPJOffline.queueUpdate(item.id, {
+              attempts: (item.attempts || 0) + 1,
+              lastAttemptAt: Date.now(),
+              lastError: msg,
+            });
+            // Continue attempting other independent items instead of jamming the whole queue
+          }
+        } catch (itemErr) {
+          const msg = itemErr && itemErr.name === "AbortError"
+            ? "Request timed out; will retry automatically."
+            : "Connection interrupted; entries stay safe on this device.";
+          failureReason = msg;
+          networkDropped = true;
+          await window.LPJOffline.queueUpdate(item.id, {
+            attempts: (item.attempts || 0) + 1,
+            lastAttemptAt: Date.now(),
+            lastError: msg,
+          });
           break;
         }
       }
     }
   } catch (err) {
+    networkDropped = true;
     failureReason = err && err.name === "AbortError"
-      ? "Sync timed out; tap Sync pending to retry."
-      : "Network unavailable; entries stay visible locally until online.";
+      ? "Sync timed out; retrying automatically."
+      : "Connection interrupted; entries stay safe locally until online.";
   } finally {
     state.isSyncing = false;
+    state.syncProgress = null;
+    state.syncLastError = failureReason;
+    if (synced > 0) {
+      state.syncLastSuccessAt = Date.now();
+    }
+    const remaining = await window.LPJOffline.queueList(state.user.id);
+    if (remaining.length === 0) {
+      state.syncLastError = "";
+      state.syncNeedsAuth = false;
+      state.syncRetryCount = 0;
+      clearSyncRetryTimer();
+      if (synced > 0) flashSyncedPill();
+    } else if (!state.syncNeedsAuth && navigator.onLine) {
+      scheduleSmartSyncRetry();
+    }
     await updateSyncStatusPill();
   }
 
   if (synced > 0) {
-    if (showToast) toast(`Synced ${synced} offline ${synced === 1 ? "change" : "changes"}.`);
+    if (showToast) toast(`Synced ${synced} ${synced === 1 ? "entry" : "entries"} cleanly.`);
     await loadChapter();
     if (state.activeView === "stream") {
       if (state.streamStage === "reader") await loadStreamPage(true);
@@ -500,7 +735,7 @@ async function syncOfflineQueue(showToast = true) {
   } else if (droppedInvalid > 0 && showToast) {
     toast(`Cleared ${droppedInvalid} invalid queued ${droppedInvalid === 1 ? "item" : "items"}.`);
     await loadChapter();
-  } else if (failureReason && showToast) {
+  } else if (failureReason && showToast && !networkDropped) {
     toast(`Sync paused: ${failureReason}`);
   }
 }
@@ -610,10 +845,22 @@ async function api(path, options = {}) {
     if (!navigator.onLine) {
       throw new TypeError("Browser is offline.");
     }
-    const timeoutMs = options.timeoutMs || (method === "GET" ? 20000 : 25000);
+    const timeoutMs = options.timeoutMs || (method === "GET" ? 20000 : 22000);
     const fetchOpts = Object.assign({ credentials: "same-origin", cache: "no-store" }, options, { headers });
     delete fetchOpts.timeoutMs;
-    const res = await fetchWithTimeout(path, fetchOpts, timeoutMs);
+    let res;
+    try {
+      res = await fetchWithTimeout(path, fetchOpts, timeoutMs);
+    } catch (firstErr) {
+      // Quietly retry once after 650ms for transient cloud hiccups before falling back to offline queue
+      const transient = navigator.onLine && (firstErr instanceof TypeError || (firstErr && firstErr.name === "AbortError"));
+      if (transient && isQueueableOfflineWrite(path, method, options.body)) {
+        await new Promise((r) => setTimeout(r, 650));
+        res = await fetchWithTimeout(path, fetchOpts, timeoutMs);
+      } else {
+        throw firstErr;
+      }
+    }
     if (res.status === 204) return null;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -661,22 +908,28 @@ async function api(path, options = {}) {
     }
 
     if (isQueueableOfflineWrite(path, method, options.body) && state.user) {
+      const bodyStr = typeof options.body === "string" ? options.body : null;
       const qId = await window.LPJOffline.queueAdd(state.user.id, {
         path,
         method,
-        body: typeof options.body === "string" ? options.body : null,
+        body: bodyStr,
+        label: describeQueuedItem({ path, method, body: bodyStr }),
       });
-      const optimistic = await applyOptimisticOfflineWrite(
-        path,
-        method,
-        typeof options.body === "string" ? options.body : null
-      );
+      const optimistic = await applyOptimisticOfflineWrite(path, method, bodyStr);
       if (optimistic && typeof optimistic === "object") {
         optimistic._offlineQueued = true;
         optimistic._pendingQueueId = qId;
       }
+      state.syncRetryCount = 0;
+      if (navigator.onLine) {
+        scheduleSmartSyncRetry();
+      }
       await updateSyncStatusPill();
-      toast("Saved locally; will sync automatically when online.");
+      toast(
+        navigator.onLine
+          ? "Saved on device; retrying sync automatically."
+          : "Saved locally; will sync automatically when online."
+      );
       return optimistic;
     }
 
@@ -3489,21 +3742,71 @@ function bindEvents() {
 
   if ($("btn-sync-status")) {
     $("btn-sync-status").onclick = () => {
-      if (!navigator.onLine) {
-        toast("Currently offline; queued changes sync automatically once connected.");
-      } else {
-        syncOfflineQueue(true);
+      openSyncModal();
+    };
+  }
+
+  if ($("btn-sync-close")) $("btn-sync-close").onclick = closeSyncModal;
+  if ($("sync-modal")) {
+    $("sync-modal").onclick = (ev) => {
+      if (ev.target === $("sync-modal")) closeSyncModal();
+    };
+  }
+  if ($("btn-sync-now")) {
+    $("btn-sync-now").onclick = () => {
+      state.syncRetryCount = 0;
+      syncOfflineQueue(true);
+    };
+  }
+  if ($("btn-sync-clear-failed")) {
+    $("btn-sync-clear-failed").onclick = async () => {
+      if (!window.LPJOffline || !state.user) return;
+      const items = await window.LPJOffline.queueList(state.user.id);
+      const failed = items.filter((it) => Boolean(it.lastError));
+      for (const it of failed) {
+        await window.LPJOffline.queueDelete(it.id);
+      }
+      state.syncLastError = "";
+      await updateSyncStatusPill();
+      await loadChapter();
+      toast(`Cleared ${failed.length} failed ${failed.length === 1 ? "item" : "items"}.`);
+    };
+  }
+  if ($("sync-queue-list")) {
+    $("sync-queue-list").onclick = async (ev) => {
+      const retryBtn = ev.target.closest("[data-sync-item]");
+      if (retryBtn) {
+        const id = parseInt(retryBtn.dataset.syncItem, 10);
+        if (!Number.isNaN(id)) await syncOfflineQueue(true, { onlyItemId: id });
+        return;
+      }
+      const dropBtn = ev.target.closest("[data-drop-sync-item]");
+      if (dropBtn && window.LPJOffline) {
+        const id = parseInt(dropBtn.dataset.dropSyncItem, 10);
+        if (!Number.isNaN(id)) {
+          await window.LPJOffline.queueDelete(id);
+          await updateSyncStatusPill();
+          await loadChapter();
+          toast("Pending item discarded.");
+        }
       }
     };
   }
 
   window.addEventListener("online", () => {
-    toast("Back online; syncing offline changes.");
+    state.syncRetryCount = 0;
+    state.syncLastError = "";
     syncOfflineQueue(true);
   });
   window.addEventListener("offline", () => {
+    clearSyncRetryTimer();
     updateSyncStatusPill();
-    toast("Offline mode active; entries save locally and sync later.");
+    toast("Offline mode active; entries stay visible locally and sync later.");
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && navigator.onLine && state.user && !state.isSyncing && !state.syncNeedsAuth) {
+      syncOfflineQueue(false);
+    }
   });
 
   document.querySelectorAll(".nav-pill, .dock-btn").forEach((btn) => {

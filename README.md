@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.20.0`  
+**Version:** `0.21.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -77,7 +77,7 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `config/pillars.json` | File-backed starter Life Themes with colors, labels, and target weights; users may add unlimited custom Life Themes. |
 | `templates/index.html` | Semantic responsive Web and Mobile PWA shell. |
 | `static/css/app.css` | SwiftUI-inspired liquid-glass colorful theme system with spring motion, 12 artistic surface patterns, iOS bottom sheets, and floating mobile dock. |
-| `static/js/offline.js` | Tenant-scoped IndexedDB offline read cache and pending mutation sync queue (wiped on Sign Out or Account Erasure). |
+| `static/js/offline.js` | Tenant-scoped IndexedDB offline read cache and coalescing write sync queue with per-item attempt and error metadata (wiped on Sign Out or Account Erasure). |
 | `static/js/app.js` | Zero-dependency PWA client, MediaRecorder voice capture, SVG radar and trend charts, and live Design Studio. |
 | `static/sw.js` | Service Worker caching the application shell and artwork for full offline PWA booting. |
 | `Dockerfile` / `Procfile` | Production non-root container image and cloud web process configuration. |
