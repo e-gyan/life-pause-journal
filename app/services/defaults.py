@@ -26,6 +26,7 @@ def default_privacy_config() -> dict[str, bool]:
         "ai_exclude_private": False,
         "pii_redaction_proxy": True,
         "weekly_auto_review": True,
+        "auto_extract_business": False,
     }
 
 

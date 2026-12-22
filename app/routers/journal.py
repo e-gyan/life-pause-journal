@@ -502,6 +502,32 @@ async def upsert_daily_chapter(
     return out
 
 
+async def _index_capture_local_embedding(
+    *,
+    capture_id: str,
+    user_id: str,
+    entry_date: date,
+    domain: str,
+    source_text: str,
+) -> None:
+    """Compute and store a fast local semantic vector in the background after pure instant save."""
+    try:
+        factory = get_session_factory()
+        async with factory() as db:
+            await upsert_capture_embedding(
+                db,
+                user_id=user_id,
+                capture_id=capture_id,
+                entry_date=entry_date,
+                domain=domain,
+                raw_text=source_text,
+                allow_external_ai=False,
+            )
+            await db.commit()
+    except Exception:
+        pass
+
+
 async def _enrich_capture_in_background(
     *,
     capture_id: str,
@@ -632,8 +658,9 @@ async def create_capture(
             )
 
     source_text = (transcript_cleaned or raw_cleaned).strip()
+    privacy = resolve_privacy_config(getattr(user, "privacy_config", None))
     allow_ai = is_external_ai_allowed(
-        user.privacy_config,
+        privacy,
         domain=payload.domain,
         visibility=payload.visibility,
     )
@@ -642,14 +669,30 @@ async def create_capture(
         and settings.ai_provider.strip().lower() != "local"
         and (settings.is_gemini_enabled() or settings.is_neon_ai_gateway_enabled())
     )
-    use_deferred = bool(payload.defer_enrichment and has_external_ai)
+
+    # Option 4 (Hybrid Executive Default): "instant" mode skips automatic external AI unless user opted in for Business
+    is_instant_mode = payload.extraction_mode == "instant"
+    auto_biz_opt_in = bool(
+        is_instant_mode
+        and privacy.get("auto_extract_business", False)
+        and payload.domain in {"business", "both"}
+        and has_external_ai
+    )
+    use_deferred = bool((payload.defer_enrichment and not is_instant_mode and has_external_ai) or auto_biz_opt_in)
+    run_local_now = bool(is_instant_mode or payload.defer_enrichment)
 
     extracted = await extract_intelligence(
         source_text,
         requested_domain=payload.domain,
         pillar_hint=payload.pillar_hint,
         user_pillars=user.pillars_config or load_default_pillars(),
-        allow_external_ai=False if payload.defer_enrichment else allow_ai,
+        allow_external_ai=False if run_local_now else allow_ai,
+    )
+
+    initial_status = (
+        "enriching"
+        if use_deferred
+        else ("ai_enriched" if extracted.provider != "local" else ("local" if is_instant_mode else "done"))
     )
 
     capture = Capture(
@@ -663,7 +706,7 @@ async def create_capture(
         audio_duration_sec=payload.audio_duration_sec,
         domain=payload.domain,
         visibility=payload.visibility,
-        enrichment_status="enriching" if use_deferred else "done",
+        enrichment_status=initial_status,
         sentiment_score=extracted.overall_sentiment,
     )
     db.add(capture)
@@ -755,7 +798,7 @@ async def create_capture(
         chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
     chapter.dominant_pillar = extracted.dominant_pillar
 
-    if not payload.defer_enrichment:
+    if not run_local_now:
         await upsert_capture_embedding(
             db,
             user_id=user.id,
@@ -769,7 +812,7 @@ async def create_capture(
     txid = await get_pg_txid(db)
     await db.commit()
     invalidate_user_cache(user.id)
-    if payload.defer_enrichment:
+    if use_deferred or (payload.defer_enrichment and not is_instant_mode):
         background_tasks.add_task(
             _enrich_capture_in_background,
             capture_id=capture.id,
@@ -778,9 +821,129 @@ async def create_capture(
             requested_domain=payload.domain,
             pillar_hint=payload.pillar_hint,
         )
+    elif is_instant_mode:
+        background_tasks.add_task(
+            _index_capture_local_embedding,
+            capture_id=capture.id,
+            user_id=user.id,
+            entry_date=target_date,
+            domain=payload.domain,
+            source_text=source_text,
+        )
     if txid:
         response.headers["X-Neon-Txid"] = txid
     return _serialize_capture(capture, signals_override=created_signals, vault=vault)
+
+
+@router.post("/captures/{capture_id}/extract")
+async def extract_capture_signals_on_demand(
+    capture_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Run intentional AI signal extraction and vector indexing on demand for a single saved entry."""
+    vault = get_user_vault(user)
+    settings = get_settings()
+    res = await db.execute(
+        select(Capture)
+        .options(selectinload(Capture.signals))
+        .where(Capture.id == capture_id, Capture.user_id == user.id)
+    )
+    capture = res.scalar_one_or_none()
+    if capture is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found.")
+
+    source_text = (
+        vault.decrypt(capture.transcript_encrypted)
+        or vault.decrypt(capture.raw_text_encrypted)
+        or ""
+    ).strip()
+    if not source_text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Entry has no text to analyze.")
+
+    privacy = resolve_privacy_config(getattr(user, "privacy_config", None))
+    allow_ai = is_external_ai_allowed(privacy, domain=capture.domain, visibility=capture.visibility)
+    existing_pillar = capture.signals[0].pillar if capture.signals else None
+
+    extracted = await extract_intelligence(
+        source_text,
+        requested_domain=capture.domain,
+        pillar_hint=existing_pillar,
+        user_pillars=user.pillars_config or load_default_pillars(),
+        allow_external_ai=allow_ai,
+    )
+
+    await db.execute(
+        delete(LifeSignal).where(LifeSignal.capture_id == capture.id, LifeSignal.user_id == user.id)
+    )
+    refreshed_signals: list[LifeSignal] = []
+    for sig in extracted.signals:
+        row = LifeSignal(
+            user_id=user.id,
+            capture_id=capture.id,
+            entry_date=capture.entry_date,
+            pillar=sig.pillar,
+            domain=sig.domain,
+            signal_type=sig.signal_type,
+            title_encrypted=vault.encrypt(sig.title) or "",
+            detail_encrypted=vault.encrypt(sig.detail),
+            sentiment=sig.sentiment,
+            energy_impact=sig.energy_impact,
+            business_value_score=sig.business_value_score,
+            tags=sig.tags,
+        )
+        db.add(row)
+        refreshed_signals.append(row)
+
+    capture.sentiment_score = extracted.overall_sentiment
+    capture.enrichment_status = "ai_enriched" if extracted.provider != "local" else "local"
+
+    chapter = (
+        await db.execute(
+            select(DailyChapter).where(DailyChapter.id == capture.chapter_id, DailyChapter.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if chapter is not None:
+        sent_res = await db.execute(
+            select(Capture.sentiment_score).where(
+                Capture.chapter_id == chapter.id, Capture.sentiment_score.is_not(None)
+            )
+        )
+        scores = [s for s in sent_res.scalars().all() if s is not None]
+        if scores:
+            chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
+        chapter.dominant_pillar = extracted.dominant_pillar
+
+    await upsert_capture_embedding(
+        db,
+        user_id=user.id,
+        capture_id=capture.id,
+        entry_date=capture.entry_date,
+        domain=capture.domain,
+        raw_text=source_text,
+        allow_external_ai=allow_ai,
+    )
+    await db.commit()
+    invalidate_user_cache(user.id)
+
+    ai_applied = extracted.provider != "local"
+    if ai_applied:
+        reason = f"Signals extracted via {extracted.provider}."
+    elif privacy["ai_local_only"]:
+        reason = "Refreshed locally; Local-Only AI Mode is enabled in Privacy Vault."
+    elif privacy["ai_exclude_private"] and capture.domain == "personal" and capture.visibility == "private":
+        reason = "Refreshed locally; private entries are excluded from external AI in Privacy Vault."
+    elif not settings.is_gemini_enabled() and not settings.is_neon_ai_gateway_enabled():
+        reason = "Refreshed with local NLP; configure GEMINI_API_KEY for cloud AI extraction."
+    else:
+        reason = "Refreshed with local NLP fallback."
+
+    return {
+        "capture": _serialize_capture(capture, signals_override=refreshed_signals, vault=vault).model_dump(mode="json"),
+        "provider": extracted.provider,
+        "ai_applied": ai_applied,
+        "reason": reason,
+    }
 
 
 @router.patch("/captures/{capture_id}", response_model=CaptureOut)
@@ -818,8 +981,12 @@ async def update_capture(
         requested_domain=capture.domain,
         pillar_hint=payload.pillar_hint,
         user_pillars=user.pillars_config or load_default_pillars(),
-        allow_external_ai=allow_ai,
+        allow_external_ai=False if payload.extraction_mode == "instant" else allow_ai,
     )
+    if payload.extraction_mode == "instant":
+        capture.enrichment_status = "local"
+    elif extracted.provider != "local":
+        capture.enrichment_status = "ai_enriched"
 
     capture.raw_text_encrypted = vault.encrypt(cleaned_text)
     if capture.modality == "voice":

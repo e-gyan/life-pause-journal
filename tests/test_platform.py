@@ -1845,6 +1845,144 @@ def test_voice_audio_only_vs_3tier_transcribe_date_scoped_stats_and_fast_cache(
         assert stats_today_after["kpis"]["captures_count"] == 2
 
 
+def test_option4_hybrid_instant_save_on_demand_extract_and_auto_business_toggle(
+    isolated_env: Path,
+    monkeypatch,
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    import google.genai as genai
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
+
+    monkeypatch.setenv("AI_PROVIDER", "auto")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-option4-key")
+    get_settings.cache_clear()
+    reset_vault_cache()
+
+    ai_calls: list[str] = []
+
+    class _FakeModels:
+        def embed_content(self, **kwargs):
+            ai_calls.append("embed")
+            return SimpleNamespace(embeddings=[SimpleNamespace(values=[0.06] * 768)])
+
+    class _FakeInteractions:
+        def create(self, **kwargs):
+            ai_calls.append("interact")
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "overall_sentiment": 0.8,
+                        "dominant_pillar": "work_business",
+                        "signals": [
+                            {
+                                "pillar": "work_business",
+                                "domain": "business",
+                                "signal_type": "win",
+                                "title": "On-demand AI extracted Q4 partnership win",
+                                "detail": "Signed strategic distribution agreement.",
+                                "sentiment": 0.85,
+                                "energy_impact": 2,
+                                "business_value_score": 5,
+                                "tags": ["partnership", "q4"],
+                            }
+                        ],
+                        "decisions": [],
+                        "entities": [],
+                    }
+                )
+            )
+
+    class _FakeClient:
+        def __init__(self, api_key: str, http_options=None):
+            self.models = _FakeModels()
+            self.interactions = _FakeInteractions()
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+
+    app = create_app()
+    today_str = date.today().isoformat()
+    with TestClient(app) as client:
+        user = _register_user(client, "hybrid@example.com", "Hybrid User")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+        assert user["privacy_config"]["auto_extract_business"] is False
+
+        # 1. Pure Instant Save (Option 4 default): ZERO outbound Gemini calls on save, zero flicker
+        ai_calls.clear()
+        save_res = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "raw_text": "Signed strategic distribution partnership for Q4 expansion #partnership",
+                "domain": "business",
+                "visibility": "business_workspace",
+                "pillar_hint": "work_business",
+                "extraction_mode": "instant",
+            },
+        )
+        assert save_res.status_code == 201
+        saved = save_res.json()
+        assert saved["enrichment_status"] == "local"
+        assert len(ai_calls) == 0
+
+        # 2. Explicit 1-click On-Demand Extract Signals
+        ext_res = client.post(f"/api/journal/captures/{saved['id']}/extract", headers=headers)
+        assert ext_res.status_code == 200
+        ext_data = ext_res.json()
+        assert ext_data["ai_applied"] is True
+        assert "gemini" in ext_data["provider"]
+        assert ext_data["capture"]["enrichment_status"] == "ai_enriched"
+        assert ext_data["capture"]["signals"][0]["title"] == "On-demand AI extracted Q4 partnership win"
+        assert "interact" in ai_calls and "embed" in ai_calls
+
+        # 3. Opt-in Auto-Extract Business toggle in Privacy Vault
+        ai_calls.clear()
+        tog = client.patch(
+            "/api/auth/privacy",
+            headers=headers,
+            json={"auto_extract_business": True},
+        )
+        assert tog.status_code == 200
+        assert tog.json()["privacy_config"]["auto_extract_business"] is True
+
+        # Personal entry still stays pure instant with zero AI calls
+        p_res = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "raw_text": "Quiet evening walk and tea.",
+                "domain": "personal",
+                "visibility": "private",
+                "extraction_mode": "instant",
+            },
+        )
+        assert p_res.status_code == 201
+        assert p_res.json()["enrichment_status"] == "local"
+        assert len(ai_calls) == 0
+
+        # Business entry now auto-enriches in background when opted in
+        b_res = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": today_str,
+                "raw_text": "Closed enterprise renewal milestone.",
+                "domain": "business",
+                "visibility": "business_workspace",
+                "extraction_mode": "instant",
+            },
+        )
+        assert b_res.status_code == 201
+        assert b_res.json()["enrichment_status"] == "enriching"
+        assert "interact" in ai_calls
+
+
+
 
 
 

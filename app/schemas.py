@@ -54,6 +54,7 @@ class PrivacyConfigUpdateRequest(BaseModel):
     ai_local_only: Optional[bool] = None
     ai_exclude_private: Optional[bool] = None
     weekly_auto_review: Optional[bool] = None
+    auto_extract_business: Optional[bool] = None
 
 
 class RevokeSessionsRequest(BaseModel):
@@ -93,6 +94,7 @@ class CaptureCreateRequest(BaseModel):
     visibility: Literal["private", "business_workspace", "shareable"] = "private"
     pillar_hint: Optional[str] = Field(default=None, max_length=40)
     defer_enrichment: bool = False
+    extraction_mode: Literal["instant", "auto"] = "auto"
 
     @field_validator("raw_text")
     @classmethod
@@ -107,6 +109,7 @@ class CaptureUpdateRequest(BaseModel):
     visibility: Optional[Literal["private", "business_workspace", "shareable"]] = None
     pillar_hint: Optional[str] = Field(default=None, max_length=40)
     is_pinned: Optional[bool] = None
+    extraction_mode: Literal["instant", "auto"] = "auto"
 
 
 class CapturePinRequest(BaseModel):

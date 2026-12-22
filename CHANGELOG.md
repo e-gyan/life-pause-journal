@@ -4,6 +4,15 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.20.0] - 2026-12-22
+
+### Changed
+- **Option 4: Hybrid Executive Default for Saving and AI Signals (`app/routers/journal.py`, `app/schemas.py`, `app/services/defaults.py`, `templates/index.html`, `static/js/app.js`):**
+  - **Pure Instant Save (`extraction_mode="instant"`):** Clicking **Save Entry** (or saving an edited entry) now performs a single fast encrypted write using your chosen Life Theme and `#tags`/`@mentions` with zero automatic external AI calls and zero chip-overwrite flicker, while keeping local semantic indexing updated in the background.
+  - **On-Demand `✦ Extract` (`POST /api/journal/captures/{id}/extract`):** Every entry card in Daily Stream and Journal Stream now includes a 1-click **`✦ Extract`** (or **`✦ Re-analyze`**) button that runs intentional Gemini signal extraction and vector indexing on demand with transparent status feedback.
+  - **On-Demand `✦ Suggest`:** Replaced automatic keystroke API calls to `/api/journal/suggest` with an explicit **`✦ Suggest`** button in Quick Capture for calm, distraction-free writing.
+  - **Optional Auto-Extract Business Toggle:** Added `auto_extract_business` (default `false`) in Design Studio -> Privacy Vault for users who prefer automatic background Gemini extraction on Business and Both saves.
+
 ## [0.19.0] - 2026-12-21
 
 ### Added

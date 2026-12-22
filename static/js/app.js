@@ -1056,12 +1056,15 @@ function renderSingleCaptureCard(cap, options = {}) {
 
   const isPendingSync = Boolean(cap._offlineQueued);
   const isEnriching = cap.enrichment_status === "enriching";
+  const isAiEnriched = cap.enrichment_status === "ai_enriched";
+  const extractLabel = isAiEnriched ? "✦ Re-analyze" : "✦ Extract";
   const actionsHtml = isPendingSync
     ? `
       <span class="pending-sync-badge">Pending Sync</span>
       <button type="button" class="btn btn-secondary btn-sm" data-retry-pending="${escapeHtml(cap._pendingQueueId || "")}">Retry</button>
       <button type="button" class="btn btn-ghost btn-sm" data-discard-pending="${escapeHtml(cap._pendingQueueId || "")}">Discard</button>`
     : `
+      <button type="button" class="btn btn-soft btn-sm" data-extract-capture="${escapeHtml(cap.id)}" title="Run intentional AI signal extraction on this entry">${extractLabel}</button>
       <button type="button" class="btn btn-soft btn-sm ${cap.is_pinned ? "btn-pin-active" : ""}" data-pin-capture="${escapeHtml(cap.id)}" title="${cap.is_pinned ? "Unpin entry" : "Pin entry"}">${cap.is_pinned ? "★ Pinned" : "☆ Pin"}</button>
       ${showDate ? `<button type="button" class="btn btn-ghost btn-sm" data-jump-date="${escapeHtml(cap.entry_date)}">Open Day</button>` : ""}
       <button type="button" class="btn btn-soft btn-sm" data-edit-capture="${escapeHtml(cap.id)}">Edit</button>
@@ -1074,7 +1077,7 @@ function renderSingleCaptureCard(cap, options = {}) {
           <span class="capture-pillar-pill">${escapeHtml(primaryPillar.name)}</span>
           ${showDate ? `<span class="stream-date-pill">${escapeHtml(datePretty)}</span>` : ""}
           <span>${escapeHtml(timeStr)} ; ${escapeHtml(cap.modality)} ; ${escapeHtml(cap.domain)}</span>
-          ${isEnriching ? '<span class="art-chip">✦ Refining AI...</span>' : ""}
+          ${isEnriching ? '<span class="art-chip">✦ Refining AI...</span>' : isAiEnriched ? '<span class="art-chip">✦ AI Signals</span>' : ""}
         </div>
         <div class="capture-actions">
           ${actionsHtml}
@@ -1614,7 +1617,8 @@ async function saveCapture() {
       domain: state.activeDomain,
       visibility: $("visibility-select").value,
       pillar_hint: $("pillar-hint").value || null,
-      defer_enrichment: true,
+      extraction_mode: "instant",
+      defer_enrichment: false,
     };
 
     const saved = await api("/api/journal/captures", { method: "POST", body: JSON.stringify(payload) });
@@ -1654,10 +1658,10 @@ async function saveCapture() {
     if (!saved || !saved._offlineQueued) {
       toast(
         saved && saved.enrichment_status === "enriching"
-          ? "Entry saved; refining AI signals in background."
+          ? "Entry saved; refining business AI signals in background."
           : isVoice && !wasTranscribed
             ? "Voice note saved."
-            : "Entry saved and analyzed."
+            : "Entry saved. Tap ✦ Extract anytime for AI signals."
       );
       if (saved && saved.enrichment_status === "enriching") {
         const savedDate = saved.entry_date || state.activeDate;
@@ -2906,6 +2910,7 @@ function renderPrivacyVault(data) {
   if ($("priv-ai-local-only")) $("priv-ai-local-only").checked = Boolean(cfg.ai_local_only);
   if ($("priv-ai-exclude-private")) $("priv-ai-exclude-private").checked = Boolean(cfg.ai_exclude_private);
   if ($("priv-weekly-auto-review")) $("priv-weekly-auto-review").checked = cfg.weekly_auto_review !== false;
+  if ($("priv-auto-extract-business")) $("priv-auto-extract-business").checked = Boolean(cfg.auto_extract_business);
 
   if (state.user) {
     state.user.privacy_config = cfg;
@@ -3519,12 +3524,29 @@ function bindEvents() {
     btn.onclick = () => {
       state.activeDomain = btn.dataset.domain;
       document.querySelectorAll("#domain-selector .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      scheduleDraftSuggestions();
     };
   });
 
   $("btn-save-capture").onclick = saveCapture;
   $("btn-voice").onclick = toggleVoiceCapture;
+  if ($("btn-suggest-draft")) {
+    $("btn-suggest-draft").onclick = async () => {
+      const text = $("capture-input").value.trim();
+      if (text.length < 4) {
+        toast("Write a few words first, then tap ✦ Suggest.");
+        return;
+      }
+      const btn = $("btn-suggest-draft");
+      btn.disabled = true;
+      btn.textContent = "Suggesting...";
+      try {
+        await fetchDraftSuggestions();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "✦ Suggest";
+      }
+    };
+  }
 
   /* Quick Capture Formatting Toolbar and Preview */
   $("capture-format-bar").onclick = (ev) => {
@@ -3539,7 +3561,6 @@ function bindEvents() {
     if (!$("capture-preview").classList.contains("hidden")) {
       $("capture-preview").innerHTML = renderFormattedText($("capture-input").value);
     }
-    scheduleDraftSuggestions();
   });
 
   $("capture-suggestions").onclick = (ev) => {
@@ -3552,7 +3573,7 @@ function bindEvents() {
       const cur = ta.value.trimEnd();
       ta.value = cur ? `${cur} #${tag}` : `#${tag}`;
       ta.focus();
-      scheduleDraftSuggestions();
+      toast(`Added #${tag}`);
     } else if (mention) {
       const re = new RegExp(`(?<!@)\\b${mention.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
       if (re.test(ta.value)) {
@@ -3562,11 +3583,10 @@ function bindEvents() {
         ta.value = cur ? `${cur} @${mention}` : `@${mention}`;
       }
       ta.focus();
-      scheduleDraftSuggestions();
+      toast(`Tagged @${mention}`);
     } else if (themeId) {
       $("pillar-hint").value = themeId;
       toast("Life Theme selected.");
-      scheduleDraftSuggestions();
     }
   };
 
@@ -3771,6 +3791,34 @@ function bindEvents() {
         return;
       }
 
+      const extractBtn = ev.target.closest("[data-extract-capture]");
+      if (extractBtn) {
+        const capId = extractBtn.dataset.extractCapture;
+        const prevTxt = extractBtn.textContent;
+        extractBtn.disabled = true;
+        extractBtn.textContent = "Extracting...";
+        try {
+          const res = await api(`/api/journal/captures/${capId}/extract`, { method: "POST", timeoutMs: 30000 });
+          const updated = res && res.capture;
+          if (updated) {
+            if (state.chapter && Array.isArray(state.chapter.captures)) {
+              state.chapter.captures = state.chapter.captures.map((c) => (c.id === capId ? updated : c));
+            }
+            if (Array.isArray(state.streamEntries)) {
+              state.streamEntries = state.streamEntries.map((c) => (c.id === capId ? updated : c));
+            }
+            rerenderFn();
+          }
+          softHaptic(12);
+          toast((res && res.reason) || "Signals refreshed.");
+        } catch (err) {
+          toast(err.message);
+          extractBtn.disabled = false;
+          extractBtn.textContent = prevTxt;
+        }
+        return;
+      }
+
       const pinBtn = ev.target.closest("[data-pin-capture]");
       if (pinBtn) {
         await togglePinCapture(pinBtn.dataset.pinCapture, pinBtn);
@@ -3863,6 +3911,7 @@ function bindEvents() {
               pillar_hint: pillarHint || null,
               domain,
               visibility,
+              extraction_mode: "instant",
             }),
           });
           state.editingCaptureId = null;
@@ -4583,6 +4632,7 @@ function bindEvents() {
         ai_local_only: Boolean($("priv-ai-local-only") && $("priv-ai-local-only").checked),
         ai_exclude_private: Boolean($("priv-ai-exclude-private") && $("priv-ai-exclude-private").checked),
         weekly_auto_review: Boolean($("priv-weekly-auto-review") && $("priv-weekly-auto-review").checked),
+        auto_extract_business: Boolean($("priv-auto-extract-business") && $("priv-auto-extract-business").checked),
       };
       await api("/api/auth/privacy", { method: "PATCH", body: JSON.stringify(payload) });
       toast("Privacy Vault preferences saved.");
@@ -4595,6 +4645,7 @@ function bindEvents() {
   if ($("priv-ai-local-only")) $("priv-ai-local-only").onchange = savePrivacyToggles;
   if ($("priv-ai-exclude-private")) $("priv-ai-exclude-private").onchange = savePrivacyToggles;
   if ($("priv-weekly-auto-review")) $("priv-weekly-auto-review").onchange = savePrivacyToggles;
+  if ($("priv-auto-extract-business")) $("priv-auto-extract-business").onchange = savePrivacyToggles;
 
   if ($("btn-rotate-dek")) {
     $("btn-rotate-dek").onclick = async () => {

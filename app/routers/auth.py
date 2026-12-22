@@ -331,6 +331,8 @@ async def update_privacy_settings(
         merged["ai_exclude_private"] = bool(payload.ai_exclude_private)
     if payload.weekly_auto_review is not None:
         merged["weekly_auto_review"] = bool(payload.weekly_auto_review)
+    if payload.auto_extract_business is not None:
+        merged["auto_extract_business"] = bool(payload.auto_extract_business)
 
     user.privacy_config = merged
     await record_audit(

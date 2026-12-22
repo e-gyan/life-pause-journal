@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.19.0`  
+**Version:** `0.20.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -18,7 +18,7 @@ The platform separates private reflection from executive business signals, allow
 
 | Dimension | User and Business Value |
 | :--- | :--- |
-| **Daily Capture** | Fast formatted text (numbering, bullets, checklists, bold, italic, quotes), real-time `#tag`, `@mention`, and Life Theme draft suggestions, voice recording with explicit Save Audio Only vs. 3-tier Transcribe choice, photo memories, Life Theme colored stream grouping with inline editing, and 60-second pulse sliders. |
+| **Daily Capture** | Hybrid Executive Default: pure instant encrypted save (zero AI blocking or chip flicker), on-demand `✦ Suggest` for `#tags`/`@mentions`/Life Themes, 1-click `✦ Extract` on any entry for intentional Gemini signals, voice recording with Save Audio Only vs. 3-tier Transcribe choice, photo memories, and 60-second pulse sliders with full-day AI 30s Evening Closeout. |
 | **Journal Stream** | Apple-style Life Theme Bookshelf Bento Grid with Pinned Reference Gems, Focused Master-Detail Reader, pagination (`25` per page), search, domain filter, Open Day jump, and inline modification. |
 | **Personal Analytics** | Interactive Life Themes balance radar with live Theme Spotlight and Stream drilldown, multi-metric Rhythm Explorer (Energy, Focus, Mood, Stress, Sleep, Deep Work), 2D Energy vs. Sentiment Quadrant bubble plot, and peak-day correlations. |
 | **Business Cockpit** | Editorial Executive Briefing with live momentum score, clickable Signal Mix bar (Wins, Opportunities, Blockers), automated Weekly Executive Review (on-demand or Neon cron), Due Decision Review Reminders, Burnout Early Warning, interactive focus topics and stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, dual-bar Decision Calibration Ledger, and 1-click executive digest. |
@@ -156,7 +156,7 @@ Users can tailor the visual experience without editing source code:
 | **Health** | `GET /api/health` |
 | **Auth and Compliance** | `GET /api/auth/demo-status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/profile`, `GET /api/auth/privacy-status`, `PATCH /api/auth/privacy`, `POST /api/auth/sessions/revoke-all`, `POST /api/auth/vault/rotate-key`, `GET /api/auth/export`, `DELETE /api/auth/account` |
 | **Design Studio** | `GET /api/studio/catalog`, `PATCH /api/studio/preferences`, `POST /api/studio/banner-upload` |
-| **Daily Journal** | `GET /api/journal/ai-status`, `POST /api/journal/card-descriptions`, `POST /api/journal/voice-transcribe`, `POST /api/journal/chapter/{entry_date}/closeout-draft`, `POST /api/journal/stream/theme-brief`, `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `GET /api/journal/stream/summary`, `GET /api/journal/stream`, `PUT /api/journal/chapter`, `POST /api/journal/suggest`, `POST /api/journal/captures`, `PATCH /api/journal/captures/{id}`, `PATCH /api/journal/captures/{id}/pin`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
+| **Daily Journal** | `GET /api/journal/ai-status`, `POST /api/journal/card-descriptions`, `POST /api/journal/voice-transcribe`, `POST /api/journal/chapter/{entry_date}/closeout-draft`, `POST /api/journal/stream/theme-brief`, `GET /api/journal/chapter/{entry_date}`, `GET /api/journal/chapters`, `GET /api/journal/stream/summary`, `GET /api/journal/stream`, `PUT /api/journal/chapter`, `POST /api/journal/suggest`, `POST /api/journal/captures`, `POST /api/journal/captures/{id}/extract`, `PATCH /api/journal/captures/{id}`, `PATCH /api/journal/captures/{id}/pin`, `DELETE /api/journal/captures/{id}`, `POST /api/journal/media`, `PATCH /api/journal/signals/{id}`, `POST /api/journal/decisions`, `PATCH /api/journal/decisions/{id}/review` |
 | **Analytics** | `GET /api/analytics/personal` (`days`, `start_date`, `end_date`), `GET /api/analytics/business` (`days`, `start_date`, `end_date`), `GET /api/analytics/search`, `POST /api/analytics/ask`, `GET /api/analytics/weekly-reviews`, `POST /api/analytics/weekly-reviews/generate` |
 | **Neon Services** | `GET /api/neon/status`, `GET /api/neon/pulse`, `POST /api/neon/realtime/seal`, `POST /api/neon/cron/weekly-review` |
 | **Private Media** | `GET /api/media/{filename}` (strictly authenticated owner only; backed by Neon Object Storage or local disk) |
