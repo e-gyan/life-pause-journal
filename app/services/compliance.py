@@ -369,23 +369,23 @@ async def import_user_data(
         await db.flush()
 
         # Populate fast local signals so restored entries immediately enrich Stream, Analytics, and Business Cockpit
-        extracted = extract_local(raw_text, domain=domain, pillars_config=pillars_cfg)
-        for sig in extracted.get("signals", []):
+        extracted = extract_local(raw_text, requested_domain=domain, user_pillars=pillars_cfg)
+        for sig in extracted.signals:
             db.add(
                 LifeSignal(
                     user_id=user.id,
                     capture_id=cap_row.id,
                     entry_date=ed,
-                    pillar=sig["pillar"],
-                    domain=sig["domain"],
-                    signal_type=sig["signal_type"],
-                    title_encrypted=vault.encrypt(sig["title"]) or "",
-                    detail_encrypted=vault.encrypt(sig.get("detail")),
-                    sentiment=float(sig.get("sentiment", 0.0)),
-                    energy_impact=int(sig.get("energy_impact", 0)),
-                    business_value_score=int(sig.get("business_value_score", 0)),
+                    pillar=sig.pillar,
+                    domain=sig.domain,
+                    signal_type=sig.signal_type,
+                    title_encrypted=vault.encrypt(sig.title) or "",
+                    detail_encrypted=vault.encrypt(sig.detail),
+                    sentiment=float(sig.sentiment),
+                    energy_impact=int(sig.energy_impact),
+                    business_value_score=int(sig.business_value_score),
                     status="active",
-                    tags=sig.get("tags", []),
+                    tags=list(sig.tags or []),
                 )
             )
         captures_restored += 1
