@@ -4,6 +4,13 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.22.0] - 2026-12-24
+
+### Added
+- **Christian Festive Seasons Engine and Design Studio Settings (`app/services/seasons.py`, `config/themes.json`, `app/routers/studio.py`, `templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Implemented exact Gregorian Computus calendar resolution for all 9 Christian seasons of the year (`Advent`, `Christmas`, `Epiphany`, `Lent`, `Holy Week and Good Friday`, `Eastertide`, `Pentecost`, `Harvest and Thanksgiving`, and `Ordinary Time`) across 2026, 2027, and future years.
+  - Added a dedicated **Festive Seasons** settings panel in Design Studio supporting **`Auto (Calendar)`**, **`Manual`**, and **`Off`** modes, plus independent toggles for **Apply Season Colors**, **Show Artistic Decorations** (bespoke ambient SVG motifs per season respecting `prefers-reduced-motion`), and **Show Seasonal Reflection Prompt**.
+
 ## [0.21.0] - 2026-12-22
 
 ### Added

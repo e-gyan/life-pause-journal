@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.21.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.22.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -130,15 +130,18 @@
     <main class="workspace">
       <!-- Artistic Hero Banner -->
       <section id="hero-banner" class="hero-banner">
+        <div id="hero-season-decor" class="hero-season-decor hidden" aria-hidden="true"></div>
         <div class="hero-scrim">
           <div class="hero-meta">
             <span id="hero-day-badge" class="hero-badge">Day 1 of 365</span>
             <span id="hero-streak-badge" class="hero-badge secondary">0-day streak</span>
+            <button type="button" id="hero-season-badge" class="hero-badge season-badge hidden" title="Customize Christian Festive Season in Design Studio"></button>
           </div>
           <div class="hero-bottom">
             <div>
               <h2 id="hero-date-label">Today</h2>
               <p id="hero-tagline">Capture life as it unfolds; turn daily moments into clear insight.</p>
+              <p id="hero-season-prompt" class="hero-season-prompt hidden"></p>
             </div>
             <div id="hero-date-controls" class="hero-date-controls">
               <button type="button" id="btn-prev-day" class="icon-btn" title="Previous day">←</button>
@@ -596,6 +599,7 @@
             <div class="segmented hub-switcher" id="studio-sub-tabs">
               <button type="button" class="seg-btn" data-studio-panel="colors">Colors and Fonts</button>
               <button type="button" class="seg-btn" data-studio-panel="surfaces">Textures and Art</button>
+              <button type="button" class="seg-btn" data-studio-panel="seasons">Festive Seasons</button>
               <button type="button" class="seg-btn" data-studio-panel="themes">Life Themes</button>
               <button type="button" class="seg-btn" data-studio-panel="privacy">Privacy Vault</button>
             </div>
@@ -640,6 +644,51 @@
               Upload Custom Cover Art
               <input type="file" id="studio-banner-upload" accept="image/png,image/jpeg,image/webp" hidden>
             </label>
+          </article>
+
+          <article class="card stack-md hub-panel hidden" data-studio-view="seasons">
+            <div class="card-header">
+              <div>
+                <h3>Christian Festive Seasons</h3>
+                <p id="season-calendar-summary" class="muted-label">Automatically celebrate every Christian season of the year with authentic colors and decorations, or choose any season manually.</p>
+              </div>
+              <span id="season-active-pill" class="art-chip">Auto Calendar</span>
+            </div>
+
+            <div class="season-controls-bar">
+              <div class="segmented" id="season-mode-selector">
+                <button type="button" class="seg-btn active" data-season-mode="auto">Auto (Calendar)</button>
+                <button type="button" class="seg-btn" data-season-mode="manual">Manual</button>
+                <button type="button" class="seg-btn" data-season-mode="off">Off</button>
+              </div>
+            </div>
+
+            <div class="privacy-toggle-list">
+              <label class="privacy-toggle-row">
+                <div>
+                  <strong>Apply Season Colors</strong>
+                  <div class="muted-label">Blend the active season's liturgical colors onto accents, highlights, and hero glow.</div>
+                </div>
+                <input type="checkbox" id="season-apply-colors" checked>
+              </label>
+              <label class="privacy-toggle-row">
+                <div>
+                  <strong>Show Artistic Decorations</strong>
+                  <div class="muted-label">Display tasteful seasonal SVG artwork and ambient accents across the banner and chrome.</div>
+                </div>
+                <input type="checkbox" id="season-show-decorations" checked>
+              </label>
+              <label class="privacy-toggle-row">
+                <div>
+                  <strong>Show Seasonal Reflection Prompt</strong>
+                  <div class="muted-label">Display a calm one-line seasonal reflection cue in the hero header.</div>
+                </div>
+                <input type="checkbox" id="season-show-prompt" checked>
+              </label>
+            </div>
+
+            <h4>Seasons of the Year (2026 and 2027 Calendar)</h4>
+            <div id="season-presets-grid" class="preset-grid"></div>
           </article>
 
           <article class="card stack-md hub-panel hidden" data-studio-view="themes">
@@ -910,8 +959,8 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.21.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.21.0" defer></script>
-  <script src="/static/js/app.js?v=0.21.0" defer></script>
+  <script src="/static/js/offline.js?v=0.22.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.22.0" defer></script>
+  <script src="/static/js/app.js?v=0.22.0" defer></script>
 </body>
 </html>

@@ -277,5 +277,133 @@
       "font_display": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif",
       "font_body": "-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif"
     }
+  ],
+  "festive_seasons": [
+    {
+      "id": "advent",
+      "name": "Advent",
+      "short_label": "Season of Advent",
+      "motif": "advent-candles",
+      "description": "Expectant stillness, candlelight, and preparation in royal violet and gold.",
+      "reflection_prompt": "Advent pause; document one area of quiet preparation and hope today.",
+      "colors": {
+        "primary": "#5B3A8C",
+        "secondary": "#C96D88",
+        "accent": "#D9A441",
+        "tint": "rgba(91, 58, 140, 0.14)"
+      }
+    },
+    {
+      "id": "christmas",
+      "name": "Christmas",
+      "short_label": "Christmas Season",
+      "motif": "christmas-star",
+      "description": "Pine evergreen, crimson warmth, and Star of Bethlehem gold for the 12 Days of Christmas.",
+      "reflection_prompt": "Christmas peace; record the gratitude, generosity, and light you witnessed today.",
+      "colors": {
+        "primary": "#1D6B4F",
+        "secondary": "#B83232",
+        "accent": "#D8A33B",
+        "tint": "rgba(29, 107, 79, 0.14)"
+      }
+    },
+    {
+      "id": "epiphany",
+      "name": "Epiphany",
+      "short_label": "Season of Epiphany",
+      "motif": "epiphany-rays",
+      "description": "Radiant guiding starlight in midnight sapphire and warm gold.",
+      "reflection_prompt": "Epiphany clarity; note one fresh revelation or direction shaping your year.",
+      "colors": {
+        "primary": "#224B85",
+        "secondary": "#C89228",
+        "accent": "#E6C56E",
+        "tint": "rgba(34, 75, 133, 0.14)"
+      }
+    },
+    {
+      "id": "lent",
+      "name": "Lent",
+      "short_label": "Season of Lent",
+      "motif": "lent-olive",
+      "description": "Reflective discipline and simplicity in deep violet, ash slate, and quiet gold.",
+      "reflection_prompt": "Lenten focus; write what you are simplifying, releasing, or strengthening today.",
+      "colors": {
+        "primary": "#5A367A",
+        "secondary": "#6E657A",
+        "accent": "#B5945B",
+        "tint": "rgba(90, 54, 122, 0.13)"
+      }
+    },
+    {
+      "id": "holy_week",
+      "name": "Holy Week and Good Friday",
+      "short_label": "Holy Week",
+      "motif": "holy-palms",
+      "description": "Reverent palm branches and solemn deep crimson with burnished bronze.",
+      "reflection_prompt": "Holy Week stillness; reflect on devotion, courage, and what truly matters.",
+      "colors": {
+        "primary": "#8C2434",
+        "secondary": "#4A2552",
+        "accent": "#B88346",
+        "tint": "rgba(140, 36, 52, 0.14)"
+      }
+    },
+    {
+      "id": "easter",
+      "name": "Eastertide",
+      "short_label": "Easter Season",
+      "motif": "easter-sunrise",
+      "description": "Joyful renewal in radiant gold, spring lily emerald, and dawn coral.",
+      "reflection_prompt": "Easter renewal; capture a fresh beginning, victory, or answered prayer today.",
+      "colors": {
+        "primary": "#C9931E",
+        "secondary": "#2F855A",
+        "accent": "#E07A5F",
+        "tint": "rgba(214, 160, 46, 0.15)"
+      }
+    },
+    {
+      "id": "pentecost",
+      "name": "Pentecost",
+      "short_label": "Pentecost Season",
+      "motif": "pentecost-flame",
+      "description": "Vibrant inspiration and bold mission in flame scarlet, ember amber, and dove gold.",
+      "reflection_prompt": "Pentecost energy; capture bold ideas, inspiration, and service in action today.",
+      "colors": {
+        "primary": "#C83E2B",
+        "secondary": "#E68A2E",
+        "accent": "#F2C14E",
+        "tint": "rgba(200, 62, 43, 0.14)"
+      }
+    },
+    {
+      "id": "harvest_thanksgiving",
+      "name": "Harvest and Thanksgiving",
+      "short_label": "Harvest Season",
+      "motif": "harvest-wheat",
+      "description": "Abundant gratitude in autumn amber, olive harvest green, and wheat gold.",
+      "reflection_prompt": "Harvest gratitude; count three fruits, lessons, or people you are thankful for today.",
+      "colors": {
+        "primary": "#C96A22",
+        "secondary": "#4E7A48",
+        "accent": "#DEA23C",
+        "tint": "rgba(201, 106, 34, 0.14)"
+      }
+    },
+    {
+      "id": "ordinary_grace",
+      "name": "Ordinary Time (Growth)",
+      "short_label": "Season of Growth",
+      "motif": "ordinary-vine",
+      "description": "Steady daily faithfulness in living emerald, meadow sage, and sunlit gold.",
+      "reflection_prompt": "Daily faithfulness; note one quiet habit compounding your growth today.",
+      "colors": {
+        "primary": "#2B7A5B",
+        "secondary": "#539472",
+        "accent": "#D9A53E",
+        "tint": "rgba(43, 122, 91, 0.12)"
+      }
+    }
   ]
 }

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 import secrets
+from datetime import date
 from pathlib import Path
+from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -17,6 +19,7 @@ from app.schemas import StudioUpdateRequest
 from app.services.compliance import record_audit
 from app.services.defaults import default_user_studio_config, load_default_pillars, load_theme_catalog
 from app.services.fast_cache import invalidate_user_cache
+from app.services.seasons import enrich_festive_seasons_catalog
 from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
@@ -72,11 +75,14 @@ def _normalize_pillars(raw_pillars: list[dict]) -> list[dict]:
 
 
 @router.get("/catalog")
-async def studio_catalog() -> dict:
-    """Return all file-backed artistic palettes, patterns, banners, and default pillars."""
+async def studio_catalog(on_date: Optional[date] = Query(default=None)) -> dict:
+    """Return all file-backed artistic palettes, patterns, banners, festive seasons, and default pillars."""
+    theme_catalog = load_theme_catalog()
+    festive = enrich_festive_seasons_catalog(theme_catalog.get("festive_seasons", []), as_of=on_date)
     return {
-        "themes": load_theme_catalog(),
+        "themes": theme_catalog,
         "default_pillars": load_default_pillars(),
+        "festive_calendar": festive,
     }
 
 

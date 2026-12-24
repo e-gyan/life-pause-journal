@@ -1982,6 +1982,60 @@ def test_option4_hybrid_instant_save_on_demand_extract_and_auto_business_toggle(
         assert "interact" in ai_calls
 
 
+def test_christian_festive_seasons_computus_auto_and_manual_settings(isolated_env: Path) -> None:
+    from app.services.seasons import advent_start, gregorian_easter, resolve_active_season_id
+
+    # 1. Verify exact Gregorian liturgical calendar Computus dates for 2027
+    assert gregorian_easter(2027) == date(2027, 3, 28)
+    assert advent_start(2027) == date(2027, 11, 28)
+
+    assert resolve_active_season_id(date(2026, 12, 24))[0] == "christmas"
+    assert resolve_active_season_id(date(2027, 1, 3))[0] == "christmas"
+    assert resolve_active_season_id(date(2027, 1, 6))[0] == "epiphany"
+    assert resolve_active_season_id(date(2027, 2, 10))[0] == "lent"
+    assert resolve_active_season_id(date(2027, 3, 26))[0] == "holy_week"
+    assert resolve_active_season_id(date(2027, 3, 28))[0] == "easter"
+    assert resolve_active_season_id(date(2027, 5, 16))[0] == "pentecost"
+    assert resolve_active_season_id(date(2027, 10, 15))[0] == "harvest_thanksgiving"
+    assert resolve_active_season_id(date(2027, 12, 5))[0] == "advent"
+    assert resolve_active_season_id(date(2027, 7, 15))[0] == "ordinary_grace"
+
+    app = create_app()
+    with TestClient(app) as client:
+        # 2. Catalog resolves active Christian season for requested date and returns all 9 seasons
+        cat_xmas = client.get("/api/studio/catalog?on_date=2026-12-24").json()
+        assert cat_xmas["festive_calendar"]["active_season_id"] == "christmas"
+        assert len(cat_xmas["festive_calendar"]["seasons"]) == 9
+
+        cat_easter = client.get("/api/studio/catalog?on_date=2027-03-28").json()
+        assert cat_easter["festive_calendar"]["active_season_id"] == "easter"
+
+        # 3. Default new account enables Auto festive seasons; user can switch Manual / Off and persist
+        user = _register_user(client, "seasons@example.com", "Festive Member")
+        assert user["studio_config"]["festive_season"]["mode"] == "auto"
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+
+        updated_cfg = dict(user["studio_config"])
+        updated_cfg["festive_season"] = {
+            "mode": "manual",
+            "manual_season_id": "pentecost",
+            "apply_colors": True,
+            "show_decorations": True,
+            "show_prompt": False,
+        }
+        save_res = client.patch(
+            "/api/studio/preferences",
+            headers=headers,
+            json={"studio_config": updated_cfg},
+        )
+        assert save_res.status_code == 200
+        persisted = client.get("/api/auth/me").json()["studio_config"]["festive_season"]
+        assert persisted["mode"] == "manual"
+        assert persisted["manual_season_id"] == "pentecost"
+        assert persisted["show_prompt"] is False
+
+
+
 
 
 

@@ -869,7 +869,7 @@ async function api(path, options = {}) {
     if (method === "GET") {
       memCacheSet(path, data);
       if (window.LPJOffline) {
-        const uid = path === "/api/studio/catalog" ? "global" : activeOfflineUserId();
+        const uid = path.startsWith("/api/studio/catalog") ? "global" : activeOfflineUserId();
         window.LPJOffline.cachePut(uid, path, data);
         if (path === "/api/auth/me" && data && data.id) {
           window.LPJOffline.cachePut("global", "__last_profile__", data);
@@ -886,7 +886,7 @@ async function api(path, options = {}) {
     }
 
     if (method === "GET") {
-      const uid = path === "/api/studio/catalog" ? "global" : activeOfflineUserId();
+      const uid = path.startsWith("/api/studio/catalog") ? "global" : activeOfflineUserId();
       const cached = await window.LPJOffline.cacheGet(uid, path);
       if (cached !== null) {
         updateSyncStatusPill();
@@ -934,6 +934,219 @@ async function api(path, options = {}) {
     }
 
     throw new Error("Offline; connect to the internet to complete this action.");
+  }
+}
+
+function defaultFestiveSeasonPrefs() {
+  return {
+    mode: "auto",
+    manual_season_id: "christmas",
+    apply_colors: true,
+    show_decorations: true,
+    show_prompt: true,
+  };
+}
+
+function getFestiveSeasonPrefs(studioConfig) {
+  const base = defaultFestiveSeasonPrefs();
+  const raw = (studioConfig && studioConfig.festive_season) || {};
+  return {
+    mode: ["off", "auto", "manual"].includes(raw.mode) ? raw.mode : base.mode,
+    manual_season_id: raw.manual_season_id || base.manual_season_id,
+    apply_colors: raw.apply_colors !== false,
+    show_decorations: raw.show_decorations !== false,
+    show_prompt: raw.show_prompt !== false,
+  };
+}
+
+function resolveActiveFestiveSeason(studioConfig) {
+  const prefs = getFestiveSeasonPrefs(studioConfig);
+  const cal = (state.catalog && state.catalog.festive_calendar) || null;
+  const seasons = (cal && cal.seasons) || (state.catalog && state.catalog.themes && state.catalog.themes.festive_seasons) || [];
+  if (prefs.mode === "off" || !seasons.length) {
+    return { prefs, season: null, autoSeasonId: (cal && cal.active_season_id) || "christmas" };
+  }
+  const autoId = (cal && cal.active_season_id) || "christmas";
+  const targetId = prefs.mode === "manual" ? prefs.manual_season_id : autoId;
+  const season = seasons.find((s) => s.id === targetId) || seasons[0] || null;
+  return { prefs, season, autoSeasonId: autoId };
+}
+
+function buildSeasonDecorationSvg(season) {
+  if (!season) return "";
+  const p = (season.colors && season.colors.primary) || "#D9A441";
+  const s = (season.colors && season.colors.secondary) || "#2E7D6B";
+  const a = (season.colors && season.colors.accent) || "#F2C14E";
+  const motif = season.motif || "christmas-star";
+
+  if (motif === "christmas-star") {
+    return `
+      <svg class="hero-season-svg" viewBox="0 0 320 180" fill="none">
+        <defs>
+          <radialGradient id="xmasGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="${a}" stop-opacity="0.55"/>
+            <stop offset="100%" stop-color="${a}" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <circle cx="235" cy="54" r="54" fill="url(#xmasGlow)"/>
+        <path d="M235 14 L242 47 L275 54 L242 61 L235 94 L228 61 L195 54 L228 47 Z" fill="${a}" fill-opacity="0.92"/>
+        <path d="M235 28 L239 50 L261 54 L239 58 L235 80 L231 58 L209 54 L231 50 Z" fill="#FFFDF5" fill-opacity="0.9"/>
+        <path d="M125 162 Q210 120 308 142" stroke="${p}" stroke-width="4" stroke-linecap="round" opacity="0.65"/>
+        <circle cx="176" cy="142" r="5" fill="${s}" opacity="0.9"/>
+        <circle cx="187" cy="137" r="4.2" fill="${s}" opacity="0.85"/>
+        <circle cx="268" cy="133" r="4.8" fill="${s}" opacity="0.9"/>
+        <circle cx="115" cy="40" r="2.6" fill="#FFFFFF" opacity="0.72"/>
+        <circle cx="164" cy="26" r="2" fill="#FFFFFF" opacity="0.65"/>
+        <circle cx="290" cy="36" r="2.8" fill="${a}" opacity="0.82"/>
+        <circle cx="145" cy="86" r="2.2" fill="#FFFFFF" opacity="0.58"/>
+        <circle cx="288" cy="96" r="2.4" fill="#FFFFFF" opacity="0.7"/>
+      </svg>`;
+  }
+
+  if (motif === "advent-candles") {
+    return `
+      <svg class="hero-season-svg" viewBox="0 0 320 180" fill="none">
+        <g opacity="0.9">
+          <rect x="160" y="92" width="18" height="62" rx="4" fill="${p}" stroke="rgba(255,255,255,0.4)"/>
+          <path d="M169 72 Q175 82 169 89 Q163 82 169 72 Z" fill="${a}"/>
+          <rect x="192" y="84" width="18" height="70" rx="4" fill="${p}" stroke="rgba(255,255,255,0.4)"/>
+          <path d="M201 64 Q207 74 201 81 Q195 74 201 64 Z" fill="${a}"/>
+          <rect x="224" y="76" width="18" height="78" rx="4" fill="${s}" stroke="rgba(255,255,255,0.45)"/>
+          <path d="M233 56 Q239 66 233 73 Q227 66 233 56 Z" fill="#FFF7D6"/>
+          <rect x="256" y="88" width="18" height="66" rx="4" fill="${p}" stroke="rgba(255,255,255,0.4)"/>
+          <path d="M265 68 Q271 78 265 85 Q259 78 265 68 Z" fill="${a}"/>
+          <circle cx="132" cy="42" r="2.4" fill="${a}" opacity="0.8"/>
+          <circle cx="286" cy="40" r="2.6" fill="#FFFFFF" opacity="0.75"/>
+          <circle cx="182" cy="34" r="2" fill="#FFFFFF" opacity="0.7"/>
+        </g>
+      </svg>`;
+  }
+
+  if (motif === "epiphany-rays") {
+    return `
+      <svg class="hero-season-svg" viewBox="0 0 320 180" fill="none">
+        <g stroke="${a}" stroke-linecap="round" opacity="0.78">
+          <line x1="238" y1="54" x2="112" y2="118" stroke-width="2"/>
+          <line x1="238" y1="54" x2="146" y2="152" stroke-width="1.6"/>
+          <line x1="238" y1="54" x2="205" y2="164" stroke-width="1.6"/>
+          <line x1="238" y1="54" x2="296" y2="132" stroke-width="1.5"/>
+        </g>
+        <path d="M238 18 L244 48 L274 54 L244 60 L238 90 L232 60 L202 54 L232 48 Z" fill="${a}"/>
+        <circle cx="238" cy="54" r="8" fill="#FFFDF5"/>
+      </svg>`;
+  }
+
+  if (motif === "easter-sunrise") {
+    return `
+      <svg class="hero-season-svg" viewBox="0 0 320 180" fill="none">
+        <circle cx="236" cy="138" r="68" fill="${a}" fill-opacity="0.22"/>
+        <circle cx="236" cy="138" r="44" fill="${a}" fill-opacity="0.34"/>
+        <circle cx="236" cy="138" r="24" fill="#FFFDF5" fill-opacity="0.75"/>
+        <path d="M168 152 Q204 114 236 136 Q268 114 304 152" stroke="${s}" stroke-width="3" fill="none" opacity="0.78"/>
+        <circle cx="186" cy="52" r="2.6" fill="#FFFDF5" opacity="0.8"/>
+        <circle cx="274" cy="44" r="3" fill="${a}" opacity="0.85"/>
+      </svg>`;
+  }
+
+  if (motif === "pentecost-flame") {
+    return `
+      <svg class="hero-season-svg" viewBox="0 0 320 180" fill="none">
+        <path d="M232 24 C264 62 276 96 252 134 C242 150 222 154 212 136 C198 110 212 68 232 24 Z" fill="${p}" fill-opacity="0.42"/>
+        <path d="M232 54 C252 80 256 106 242 128 C236 138 224 138 220 126 C212 108 220 82 232 54 Z" fill="${a}" fill-opacity="0.8"/>
+        <path d="M150 112 Q196 86 230 98 Q266 78 302 102" stroke="#FFFDF5" stroke-width="2.4" stroke-linecap="round" opacity="0.72"/>
+        <circle cx="184" cy="58" r="3" fill="${a}" opacity="0.85"/>
+        <circle cx="278" cy="52" r="2.5" fill="${s}" opacity="0.85"/>
+      </svg>`;
+  }
+
+  if (motif === "holy-palms") {
+    return `
+      <svg class="hero-season-svg" viewBox="0 0 320 180" fill="none">
+        <path d="M160 156 Q216 102 284 44" stroke="${a}" stroke-width="3" stroke-linecap="round" opacity="0.82"/>
+        <path d="M280 156 Q226 102 164 46" stroke="${p}" stroke-width="3" stroke-linecap="round" opacity="0.78"/>
+        <path d="M206 112 L222 86 M226 94 L244 72 M244 76 L264 58 M206 112 L236 114 M228 92 L258 96" stroke="${a}" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
+      </svg>`;
+  }
+
+  if (motif === "harvest-wheat") {
+    return `
+      <svg class="hero-season-svg" viewBox="0 0 320 180" fill="none">
+        <path d="M196 164 Q212 102 244 36" stroke="${a}" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M236 164 Q252 110 278 52" stroke="${p}" stroke-width="2.4" stroke-linecap="round"/>
+        <ellipse cx="226" cy="76" rx="6" ry="12" transform="rotate(-24 226 76)" fill="${a}" fill-opacity="0.85"/>
+        <ellipse cx="242" cy="64" rx="6" ry="12" transform="rotate(24 242 64)" fill="${a}" fill-opacity="0.85"/>
+        <ellipse cx="216" cy="100" rx="6" ry="12" transform="rotate(-24 216 100)" fill="${a}" fill-opacity="0.8"/>
+        <ellipse cx="264" cy="86" rx="5.5" ry="11" transform="rotate(20 264 86)" fill="${s}" fill-opacity="0.85"/>
+      </svg>`;
+  }
+
+  // Lent olive or Ordinary Time graceful vine
+  return `
+    <svg class="hero-season-svg" viewBox="0 0 320 180" fill="none">
+      <path d="M138 156 Q204 108 296 58" stroke="${a}" stroke-width="2.4" stroke-linecap="round" opacity="0.75"/>
+      <ellipse cx="188" cy="122" rx="14" ry="7" transform="rotate(-28 188 122)" fill="${s}" fill-opacity="0.72"/>
+      <ellipse cx="222" cy="102" rx="14" ry="7" transform="rotate(18 222 102)" fill="${p}" fill-opacity="0.72"/>
+      <ellipse cx="256" cy="80" rx="13" ry="6.5" transform="rotate(-25 256 80)" fill="${a}" fill-opacity="0.75"/>
+      <circle cx="282" cy="48" r="3" fill="#FFFDF5" opacity="0.75"/>
+    </svg>`;
+}
+
+function applyFestiveSeasonOverlay(studioConfig) {
+  const root = document.documentElement;
+  const { prefs, season } = resolveActiveFestiveSeason(studioConfig);
+  const decorEl = $("hero-season-decor");
+  const badgeEl = $("hero-season-badge");
+  const promptEl = $("hero-season-prompt");
+
+  if (!season || prefs.mode === "off") {
+    document.body.dataset.seasonActive = "false";
+    document.body.dataset.seasonId = "";
+    root.style.removeProperty("--season-tint");
+    if (decorEl) {
+      decorEl.innerHTML = "";
+      decorEl.classList.add("hidden");
+    }
+    if (badgeEl) badgeEl.classList.add("hidden");
+    if (promptEl) promptEl.classList.add("hidden");
+    return;
+  }
+
+  document.body.dataset.seasonActive = "true";
+  document.body.dataset.seasonId = season.id;
+
+  if (prefs.apply_colors && season.colors) {
+    if (season.colors.primary) root.style.setProperty("--primary", season.colors.primary);
+    if (season.colors.secondary) root.style.setProperty("--secondary", season.colors.secondary);
+    if (season.colors.accent) root.style.setProperty("--accent", season.colors.accent);
+    if (season.colors.tint) root.style.setProperty("--season-tint", season.colors.tint);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme && season.colors.primary) metaTheme.setAttribute("content", season.colors.primary);
+  } else {
+    root.style.removeProperty("--season-tint");
+  }
+
+  if (decorEl) {
+    if (prefs.show_decorations) {
+      decorEl.innerHTML = buildSeasonDecorationSvg(season);
+      decorEl.classList.remove("hidden");
+    } else {
+      decorEl.innerHTML = "";
+      decorEl.classList.add("hidden");
+    }
+  }
+
+  if (badgeEl) {
+    badgeEl.textContent = `✦ ${season.short_label || season.name}`;
+    badgeEl.classList.remove("hidden");
+  }
+
+  if (promptEl) {
+    if (prefs.show_prompt && season.reflection_prompt) {
+      promptEl.textContent = season.reflection_prompt;
+      promptEl.classList.remove("hidden");
+    } else {
+      promptEl.classList.add("hidden");
+    }
   }
 }
 
@@ -993,6 +1206,8 @@ function applyStudioTheme(studioConfig) {
   }
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme && colors.primary) metaTheme.setAttribute("content", colors.primary);
+
+  applyFestiveSeasonOverlay(studioConfig);
 }
 
 function populatePillarSelect() {
@@ -2443,6 +2658,30 @@ function renderStudioBentoHub() {
       <div class="book-card-foot"><span>Custom cover upload</span><span>Open →</span></div>
     </button>
 
+    ${(() => {
+      const { prefs, season } = resolveActiveFestiveSeason(studio);
+      const badge = prefs.mode === "off"
+        ? "Off"
+        : prefs.mode === "manual"
+          ? `Manual ; ${(season && season.name) || "Season"}`
+          : `Auto ; ${(season && season.name) || "Calendar"}`;
+      const sColors = (season && season.colors) || { primary: "#1D6B4F", secondary: "#B83232", accent: "#D8A33B" };
+      return `
+      <button type="button" class="theme-book-card" style="--book-color:${escapeHtml(sColors.primary)}" data-open-studio="seasons">
+        <div class="book-card-top">
+          <div class="book-card-title">Festive Seasons</div>
+          <span class="book-count-pill">${escapeHtml(badge)}</span>
+        </div>
+        <div class="swatch-row">
+          <span class="swatch-dot" style="background:${escapeHtml(sColors.primary)}"></span>
+          <span class="swatch-dot" style="background:${escapeHtml(sColors.secondary)}"></span>
+          <span class="swatch-dot" style="background:${escapeHtml(sColors.accent)}"></span>
+        </div>
+        <div class="book-snippet">Experience every Christian season of the year (Advent, Christmas, Lent, Easter, Pentecost, Harvest) automatically or manually.</div>
+        <div class="book-card-foot"><span>9 liturgical seasons</span><span>Open →</span></div>
+      </button>`;
+    })()}
+
     <button type="button" class="theme-book-card" style="--book-color:var(--accent)" data-open-studio="themes">
       <div class="book-card-top">
         <div class="book-card-title">Life Themes</div>
@@ -3171,6 +3410,7 @@ function renderPrivacyVault(data) {
     state.user.encryption_version = data.encryption_version || 1;
     state.user.token_version = data.token_version || 1;
     renderStudioBentoHub();
+  renderFestiveSeasonSettings();
   }
 
   if ($("vault-encryption-pill")) {
@@ -3442,6 +3682,61 @@ async function loadBusinessCockpit() {
 }
 
 /* Zero-Code Design Studio */
+function renderFestiveSeasonSettings() {
+  if (!state.catalog || !state.user) return;
+  const studio = state.user.studio_config || {};
+  const { prefs, season, autoSeasonId } = resolveActiveFestiveSeason(studio);
+  const cal = state.catalog.festive_calendar || {};
+  const seasons = cal.seasons || (state.catalog.themes && state.catalog.themes.festive_seasons) || [];
+
+  document.querySelectorAll("#season-mode-selector .seg-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.seasonMode === prefs.mode);
+  });
+  if ($("season-apply-colors")) $("season-apply-colors").checked = prefs.apply_colors;
+  if ($("season-show-decorations")) $("season-show-decorations").checked = prefs.show_decorations;
+  if ($("season-show-prompt")) $("season-show-prompt").checked = prefs.show_prompt;
+
+  if ($("season-active-pill")) {
+    $("season-active-pill").textContent =
+      prefs.mode === "off"
+        ? "Seasons Off"
+        : prefs.mode === "manual"
+          ? `Manual: ${(season && season.name) || "Selected"}`
+          : `Auto Today: ${(season && season.name) || autoSeasonId}`;
+  }
+
+  const grid = $("season-presets-grid");
+  if (!grid) return;
+  const fmtWin = (w) => {
+    if (!w || !w.start || !w.end) return "";
+    const f = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return `${f(w.start)} to ${f(w.end)}`;
+  };
+
+  grid.innerHTML = seasons
+    .map((s) => {
+      const isSelected = prefs.mode !== "off" && season && season.id === s.id;
+      const isToday = s.id === autoSeasonId;
+      const c = s.colors || {};
+      const win27 = s.window_2027 ? `2027: ${fmtWin(s.window_2027)}` : "";
+      return `
+        <button type="button" class="preset-card season-card ${isSelected ? "active" : ""}" data-season-pick="${escapeHtml(s.id)}">
+          <div class="season-card-head">
+            <div class="swatch-row">
+              <span class="swatch-dot" style="background:${escapeHtml(c.primary || "#1D6B4F")}"></span>
+              <span class="swatch-dot" style="background:${escapeHtml(c.secondary || "#B83232")}"></span>
+              <span class="swatch-dot" style="background:${escapeHtml(c.accent || "#D8A33B")}"></span>
+            </div>
+            ${isToday ? '<span class="art-chip">Active Today</span>' : ""}
+          </div>
+          <strong>${escapeHtml(s.name)}</strong>
+          <div class="muted-label">${escapeHtml(s.description || "")}</div>
+          ${win27 ? `<div class="season-dates-note">${escapeHtml(win27)}</div>` : ""}
+        </button>`;
+    })
+    .join("");
+}
+
 function renderDesignStudio() {
   if (!state.catalog || !state.user) return;
   const studio = state.user.studio_config;
@@ -3452,6 +3747,7 @@ function renderDesignStudio() {
   const activeFontId = studio.font_id || "modern-atelier";
 
   renderStudioBentoHub();
+  renderFestiveSeasonSettings();
 
   $("theme-presets-grid").innerHTML = themes
     .map(
@@ -3468,6 +3764,64 @@ function renderDesignStudio() {
       </button>`
     )
     .join("");
+
+  if ($("hero-season-badge")) {
+    $("hero-season-badge").onclick = () => {
+      switchView("studio");
+      setHubPanel("studio", "seasons");
+    };
+  }
+
+  const updateFestiveSeasonPrefs = async (patch, toastMsg) => {
+    if (!state.user) return;
+    const cur = getFestiveSeasonPrefs(state.user.studio_config);
+    const next = Object.assign({}, cur, patch);
+    state.user.studio_config = Object.assign({}, state.user.studio_config, { festive_season: next });
+    applyStudioTheme(state.user.studio_config);
+    renderFestiveSeasonSettings();
+    renderStudioBentoHub();
+    try {
+      await api("/api/studio/preferences", {
+        method: "PATCH",
+        body: JSON.stringify({ studio_config: state.user.studio_config }),
+      });
+      if (toastMsg) toast(toastMsg);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
+  if ($("season-mode-selector")) {
+    $("season-mode-selector").onclick = (ev) => {
+      const btn = ev.target.closest("[data-season-mode]");
+      if (!btn) return;
+      const mode = btn.dataset.seasonMode;
+      const label = mode === "auto" ? "Auto calendar seasons enabled." : mode === "manual" ? "Manual season mode active." : "Festive seasons turned off.";
+      updateFestiveSeasonPrefs({ mode }, label);
+    };
+  }
+
+  if ($("season-apply-colors")) {
+    $("season-apply-colors").onchange = () =>
+      updateFestiveSeasonPrefs({ apply_colors: $("season-apply-colors").checked }, "Season color preference saved.");
+  }
+  if ($("season-show-decorations")) {
+    $("season-show-decorations").onchange = () =>
+      updateFestiveSeasonPrefs({ show_decorations: $("season-show-decorations").checked }, "Season decoration preference saved.");
+  }
+  if ($("season-show-prompt")) {
+    $("season-show-prompt").onchange = () =>
+      updateFestiveSeasonPrefs({ show_prompt: $("season-show-prompt").checked }, "Seasonal prompt preference saved.");
+  }
+
+  if ($("season-presets-grid")) {
+    $("season-presets-grid").onclick = (ev) => {
+      const card = ev.target.closest("[data-season-pick]");
+      if (!card) return;
+      const sid = card.dataset.seasonPick;
+      updateFestiveSeasonPrefs({ mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
+    };
+  }
 
   if ($("font-presets-grid")) {
     $("font-presets-grid").innerHTML = fonts
@@ -3545,7 +3899,7 @@ function renderDesignStudio() {
 /* Auth and Boot */
 async function bootApp() {
   try {
-    state.catalog = await api("/api/studio/catalog");
+    state.catalog = await api(`/api/studio/catalog?on_date=${encodeURIComponent(localIsoDate())}`);
   } catch (_) {}
 
   try {
@@ -4741,6 +5095,64 @@ function bindEvents() {
   document.querySelectorAll("[data-hub-back]").forEach((btn) => {
     btn.onclick = () => setHubPanel(btn.dataset.hubBack, null);
   });
+
+  if ($("hero-season-badge")) {
+    $("hero-season-badge").onclick = () => {
+      switchView("studio");
+      setHubPanel("studio", "seasons");
+    };
+  }
+
+  const updateFestiveSeasonPrefs = async (patch, toastMsg) => {
+    if (!state.user) return;
+    const cur = getFestiveSeasonPrefs(state.user.studio_config);
+    const next = Object.assign({}, cur, patch);
+    state.user.studio_config = Object.assign({}, state.user.studio_config, { festive_season: next });
+    applyStudioTheme(state.user.studio_config);
+    renderFestiveSeasonSettings();
+    renderStudioBentoHub();
+    try {
+      await api("/api/studio/preferences", {
+        method: "PATCH",
+        body: JSON.stringify({ studio_config: state.user.studio_config }),
+      });
+      if (toastMsg) toast(toastMsg);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
+  if ($("season-mode-selector")) {
+    $("season-mode-selector").onclick = (ev) => {
+      const btn = ev.target.closest("[data-season-mode]");
+      if (!btn) return;
+      const mode = btn.dataset.seasonMode;
+      const label = mode === "auto" ? "Auto calendar seasons enabled." : mode === "manual" ? "Manual season mode active." : "Festive seasons turned off.";
+      updateFestiveSeasonPrefs({ mode }, label);
+    };
+  }
+
+  if ($("season-apply-colors")) {
+    $("season-apply-colors").onchange = () =>
+      updateFestiveSeasonPrefs({ apply_colors: $("season-apply-colors").checked }, "Season color preference saved.");
+  }
+  if ($("season-show-decorations")) {
+    $("season-show-decorations").onchange = () =>
+      updateFestiveSeasonPrefs({ show_decorations: $("season-show-decorations").checked }, "Season decoration preference saved.");
+  }
+  if ($("season-show-prompt")) {
+    $("season-show-prompt").onchange = () =>
+      updateFestiveSeasonPrefs({ show_prompt: $("season-show-prompt").checked }, "Seasonal prompt preference saved.");
+  }
+
+  if ($("season-presets-grid")) {
+    $("season-presets-grid").onclick = (ev) => {
+      const card = ev.target.closest("[data-season-pick]");
+      if (!card) return;
+      const sid = card.dataset.seasonPick;
+      updateFestiveSeasonPrefs({ mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
+    };
+  }
 
   if ($("font-presets-grid")) {
     $("font-presets-grid").onclick = (ev) => {

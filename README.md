@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.21.0`  
+**Version:** `0.22.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -22,7 +22,7 @@ The platform separates private reflection from executive business signals, allow
 | **Journal Stream** | Apple-style Life Theme Bookshelf Bento Grid with Pinned Reference Gems, Focused Master-Detail Reader, pagination (`25` per page), search, domain filter, Open Day jump, and inline modification. |
 | **Personal Analytics** | Interactive Life Themes balance radar with live Theme Spotlight and Stream drilldown, multi-metric Rhythm Explorer (Energy, Focus, Mood, Stress, Sleep, Deep Work), 2D Energy vs. Sentiment Quadrant bubble plot, and peak-day correlations. |
 | **Business Cockpit** | Editorial Executive Briefing with live momentum score, clickable Signal Mix bar (Wins, Opportunities, Blockers), automated Weekly Executive Review (on-demand or Neon cron), Due Decision Review Reminders, Burnout Early Warning, interactive focus topics and stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, dual-bar Decision Calibration Ledger, and 1-click executive digest. |
-| **Zero-Code Design Studio** | Users modify colorful palettes, typography pairings, artistic textures, background patterns, cover artwork, and Life Themes directly in the UI or JSON config. |
+| **Zero-Code Design Studio** | Users modify colorful palettes, typography pairings, artistic textures, background patterns, cover artwork, Christian Festive Seasons (Auto liturgical calendar, Manual selection, or Off), and Life Themes directly in the UI or JSON config. |
 | **Enterprise PII Security** | Per-user envelope encryption (DEK wrapped by KEK) with on-demand key rotation and cryptographic tenant shredding, keyed blind-index lookup, memory-hard scrypt hashing, login brute-force rate limiting (`429`), global session revocation, Privacy Vault AI consent toggles, CSRF protection, and GDPR export or erasure. |
 | **Flexible Deployment** | Runs immediately on local SQLite in WAL mode for swift performance; scales seamlessly on Neon with Lakebase Postgres, Neon Auth, Object Storage, AI Gateway, Functions, and Realtime. |
 
@@ -69,6 +69,7 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `app/services/extractor.py` | AI-powered signal, entity, decision extraction (`gemini-4-carbon`, `thinking_level=high`), Voice-to-Insight transcription (`gemini-transcribe-1`, `v1beta`), 30-second evening closeout synthesis, AI card descriptions, and instant local NLP fallback. |
 | `app/services/memory.py` | Phase 2 semantic memory engine: `gemini-embedding-2` vectors with Neon `pgvector` cosine retrieval, grounded Ask My Year synthesis, and Living Theme Briefs. |
 | `app/services/automation.py` | Phase 3 executive automation engine: Burnout Early Warning, Due Decision Review Reminders, encrypted Weekly Executive Reviews, and Neon cron batch runner. |
+| `app/services/seasons.py` | Gregorian Computus liturgical calendar service computing exact annual Christian festive season windows (`Advent`, `Christmas`, `Epiphany`, `Lent`, `Holy Week`, `Eastertide`, `Pentecost`, `Harvest`, `Ordinary Time`). |
 | `app/services/fast_cache.py` | Tenant-scoped in-memory read cache invalidated immediately on every write for sub-millisecond repeated view and filter loads. |
 | `app/services/analytics.py` | Computes date-scoped Life Themes balance, period summaries, drift alerts, trends, correlations, burnout guard, business cockpit, executive digest, and Ask My Year search. |
 | `app/services/compliance.py` | Redacted audit trail, GDPR Article 20 portable JSON export, and GDPR Article 17 account erasure. |

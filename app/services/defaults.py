@@ -71,4 +71,11 @@ def default_user_studio_config() -> dict[str, Any]:
         "density": "comfortable",
         "journal_title": "Life Pause 2027",
         "journal_subtitle": "Daily clarity with business precision.",
+        "festive_season": {
+            "mode": "auto",
+            "manual_season_id": "christmas",
+            "apply_colors": True,
+            "show_decorations": True,
+            "show_prompt": True,
+        },
     }
