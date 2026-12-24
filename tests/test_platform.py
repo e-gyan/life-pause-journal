@@ -1982,15 +1982,23 @@ def test_option4_hybrid_instant_save_on_demand_extract_and_auto_business_toggle(
         assert "interact" in ai_calls
 
 
-def test_christian_festive_seasons_computus_auto_and_manual_settings(isolated_env: Path) -> None:
+def test_christian_festive_seasons_computus_auto_and_manual_settings(isolated_env: Path, monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    import google.genai as genai
+
+    from app.config import get_settings
+    from app.security import reset_vault_cache
     from app.services.seasons import advent_start, gregorian_easter, resolve_active_season_id
 
-    # 1. Verify exact Gregorian liturgical calendar Computus dates for 2027
+    # 1. Verify exact Gregorian liturgical calendar Computus dates for 2027 (including New Year, Easter, Pentecost)
     assert gregorian_easter(2027) == date(2027, 3, 28)
     assert advent_start(2027) == date(2027, 11, 28)
 
     assert resolve_active_season_id(date(2026, 12, 24))[0] == "christmas"
-    assert resolve_active_season_id(date(2027, 1, 3))[0] == "christmas"
+    assert resolve_active_season_id(date(2026, 12, 31))[0] == "new_year"
+    assert resolve_active_season_id(date(2027, 1, 3))[0] == "new_year"
     assert resolve_active_season_id(date(2027, 1, 6))[0] == "epiphany"
     assert resolve_active_season_id(date(2027, 2, 10))[0] == "lent"
     assert resolve_active_season_id(date(2027, 3, 26))[0] == "holy_week"
@@ -2002,26 +2010,130 @@ def test_christian_festive_seasons_computus_auto_and_manual_settings(isolated_en
 
     app = create_app()
     with TestClient(app) as client:
-        # 2. Catalog resolves active Christian season for requested date and returns all 9 seasons
+        # 2. Catalog resolves active Christian season for requested dates and returns all 10 built-in seasons
         cat_xmas = client.get("/api/studio/catalog?on_date=2026-12-24").json()
         assert cat_xmas["festive_calendar"]["active_season_id"] == "christmas"
-        assert len(cat_xmas["festive_calendar"]["seasons"]) == 9
+        seasons = cat_xmas["festive_calendar"]["seasons"]
+        assert len(seasons) == 10
+        ids = {s["id"]: s for s in seasons}
+        assert "new_year" in ids
+        assert "easter" in ids and "Easter" in ids["easter"]["name"]
+        assert "pentecost" in ids and "Pentecost" in ids["pentecost"]["name"]
+        assert ids["new_year"]["celebration_guide"]
+        assert ids["easter"]["color_meaning"]
+
+        cat_ny = client.get("/api/studio/catalog?on_date=2027-01-01").json()
+        assert cat_ny["festive_calendar"]["active_season_id"] == "new_year"
 
         cat_easter = client.get("/api/studio/catalog?on_date=2027-03-28").json()
         assert cat_easter["festive_calendar"]["active_season_id"] == "easter"
 
-        # 3. Default new account enables Auto festive seasons; user can switch Manual / Off and persist
+        # 3. Default new account enables Auto festive seasons; test local knowledge guide for custom seasons
         user = _register_user(client, "seasons@example.com", "Festive Member")
         assert user["studio_config"]["festive_season"]["mode"] == "auto"
         headers = {"X-CSRF-Token": user["csrf_token"]}
 
+        guide_local = client.post(
+            "/api/studio/seasons/guide",
+            headers=headers,
+            json={"name": "Ascension Day", "notes": "Celebrating calling and heavenly perspective"},
+        )
+        assert guide_local.status_code == 200
+        g_data = guide_local.json()
+        assert g_data["source"] == "knowledge-guide"
+        assert g_data["colors"]["primary"].startswith("#")
+        assert g_data["color_meaning"]
+        assert g_data["celebration_guide"]
+        assert g_data["suggested_start_mmdd"] == "05-06"
+
+        # 4. Test AI Season Guide via Gemini when configured and Privacy Vault allows external AI
+        monkeypatch.setenv("AI_PROVIDER", "auto")
+        monkeypatch.setenv("GEMINI_API_KEY", "test-season-guide-key")
+        monkeypatch.setenv("GEMINI_MODEL", "gemini-4-carbon")
+        get_settings.cache_clear()
+        reset_vault_cache()
+
+        gemini_called = []
+
+        class _FakeInteractions:
+            def create(self, **kwargs):
+                gemini_called.append(kwargs)
+                return SimpleNamespace(
+                    output_text=json.dumps(
+                        {
+                            "short_label": "Watchnight Covenant",
+                            "description": "Joyful prayer vigil welcoming a new year of faith.",
+                            "color_meaning": "Royal navy honors midnight prayer; gold marks new-year hope; emerald celebrates fresh life.",
+                            "celebration_guide": "Review answered prayers, share gratitude with family, and dedicate the year ahead.",
+                            "reflection_prompt": "Watchnight grace; write one covenant vow for the new year.",
+                            "primary": "#18335E",
+                            "secondary": "#1F7A63",
+                            "accent": "#E6B442",
+                            "motif": "newyear-fireworks",
+                            "suggested_start_mmdd": "12-31",
+                            "suggested_end_mmdd": "01-03",
+                        }
+                    )
+                )
+
+        class _FakeClient:
+            def __init__(self, api_key: str, http_options=None):
+                self.interactions = _FakeInteractions()
+
+        monkeypatch.setattr(genai, "Client", _FakeClient)
+
+        guide_ai = client.post(
+            "/api/studio/seasons/guide",
+            headers=headers,
+            json={"name": "Watchnight Covenant Service", "notes": "New Year eve thanksgiving"},
+        )
+        assert guide_ai.status_code == 200
+        g_ai = guide_ai.json()
+        assert g_ai["source"].startswith("gemini:")
+        assert g_ai["colors"]["primary"] == "#18335E"
+        assert g_ai["motif"] == "newyear-fireworks"
+        assert len(gemini_called) == 1
+
+        # Respect Privacy Vault ai_local_only toggle (zero external calls when local-only)
+        client.patch("/api/auth/privacy", headers=headers, json={"ai_local_only": True})
+        guide_priv = client.post(
+            "/api/studio/seasons/guide",
+            headers=headers,
+            json={"name": "All Saints Day"},
+        )
+        assert guide_priv.status_code == 200
+        assert guide_priv.json()["source"] == "knowledge-guide"
+        assert len(gemini_called) == 1
+
+        # 5. User can modify an existing built-in season AND add a custom festive season and persist both
         updated_cfg = dict(user["studio_config"])
         updated_cfg["festive_season"] = {
             "mode": "manual",
-            "manual_season_id": "pentecost",
+            "manual_season_id": "custom_ascension",
             "apply_colors": True,
             "show_decorations": True,
             "show_prompt": False,
+            "season_overrides": {
+                "easter": {
+                    "id": "easter",
+                    "name": "Easter Resurrection Celebration",
+                    "colors": {"primary": "#D49B1A", "secondary": "#287D56", "accent": "#E87A5D"},
+                    "celebration_guide": "Gather with family and document moments of renewal.",
+                }
+            },
+            "custom_seasons": [
+                {
+                    "id": "custom_ascension",
+                    "name": "Ascension Day",
+                    "short_label": "Ascension Joy",
+                    "motif": "epiphany-rays",
+                    "colors": g_data["colors"],
+                    "start_mmdd": "05-06",
+                    "end_mmdd": "05-15",
+                    "celebration_guide": g_data["celebration_guide"],
+                    "is_builtin": False,
+                }
+            ],
         }
         save_res = client.patch(
             "/api/studio/preferences",
@@ -2031,8 +2143,11 @@ def test_christian_festive_seasons_computus_auto_and_manual_settings(isolated_en
         assert save_res.status_code == 200
         persisted = client.get("/api/auth/me").json()["studio_config"]["festive_season"]
         assert persisted["mode"] == "manual"
-        assert persisted["manual_season_id"] == "pentecost"
+        assert persisted["manual_season_id"] == "custom_ascension"
         assert persisted["show_prompt"] is False
+        assert persisted["season_overrides"]["easter"]["name"] == "Easter Resurrection Celebration"
+        assert len(persisted["custom_seasons"]) == 1
+        assert persisted["custom_seasons"][0]["id"] == "custom_ascension"
 
 
 

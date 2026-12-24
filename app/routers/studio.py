@@ -15,11 +15,16 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import User
 from app.routers.deps import get_current_user
-from app.schemas import StudioUpdateRequest
+from app.schemas import FestiveSeasonGuideRequest, StudioUpdateRequest
 from app.services.compliance import record_audit
-from app.services.defaults import default_user_studio_config, load_default_pillars, load_theme_catalog
+from app.services.defaults import (
+    default_user_studio_config,
+    load_default_pillars,
+    load_theme_catalog,
+    resolve_privacy_config,
+)
 from app.services.fast_cache import invalidate_user_cache
-from app.services.seasons import enrich_festive_seasons_catalog
+from app.services.seasons import enrich_festive_seasons_catalog, guide_festive_season_ai
 from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
@@ -84,6 +89,20 @@ async def studio_catalog(on_date: Optional[date] = Query(default=None)) -> dict:
         "default_pillars": load_default_pillars(),
         "festive_calendar": festive,
     }
+
+
+@router.post("/seasons/guide")
+async def guide_festive_season(
+    payload: FestiveSeasonGuideRequest,
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Guide authentic colors, celebration ideas, motif, and reflection prompt for a festive season."""
+    privacy = resolve_privacy_config(getattr(user, "privacy_config", None))
+    return await guide_festive_season_ai(
+        payload.name,
+        notes=payload.notes,
+        allow_external_ai=not privacy["ai_local_only"],
+    )
 
 
 @router.patch("/preferences")

@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.22.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.23.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -650,9 +650,12 @@
             <div class="card-header">
               <div>
                 <h3>Christian Festive Seasons</h3>
-                <p id="season-calendar-summary" class="muted-label">Automatically celebrate every Christian season of the year with authentic colors and decorations, or choose any season manually.</p>
+                <p id="season-calendar-summary" class="muted-label">Celebrate New Year, Epiphany, Lent, Holy Week, Easter, Pentecost, Harvest, Advent, Christmas, and your own custom seasons automatically or manually.</p>
               </div>
-              <span id="season-active-pill" class="art-chip">Auto Calendar</span>
+              <div class="btn-group">
+                <span id="season-active-pill" class="art-chip">Auto Calendar</span>
+                <button type="button" id="btn-add-season" class="btn btn-primary btn-sm">+ Add Festive Season</button>
+              </div>
             </div>
 
             <div class="season-controls-bar">
@@ -687,7 +690,102 @@
               </label>
             </div>
 
-            <h4>Seasons of the Year (2026 and 2027 Calendar)</h4>
+            <!-- Add / Edit Festive Season Workbench with AI Color and Celebration Guide -->
+            <div id="season-editor-card" class="season-editor-card stack-sm hidden">
+              <div class="card-header">
+                <div>
+                  <h4 id="se-editor-title">Add Custom Festive Season</h4>
+                  <p id="se-editor-subtitle" class="muted-label">Name any festive season and click Guide to fill authentic colors, symbolism, and celebration ideas.</p>
+                </div>
+                <span id="se-editor-badge" class="art-chip">Custom Season</span>
+              </div>
+
+              <div class="metric-grid">
+                <label class="field">
+                  <span>Season Name</span>
+                  <input type="text" id="se-name" maxlength="60" placeholder="e.g. Ascension Day, Watchnight, Family Jubilee">
+                </label>
+                <label class="field">
+                  <span>Short Hero Badge</span>
+                  <input type="text" id="se-short-label" maxlength="32" placeholder="e.g. Ascension Joy">
+                </label>
+              </div>
+
+              <div class="season-guide-row">
+                <label class="field" style="flex:1">
+                  <span>Optional Tradition or Notes (helps guide colors and celebration)</span>
+                  <input type="text" id="se-notes" maxlength="180" placeholder="e.g. Watchnight prayer and covenant renewal with family">
+                </label>
+                <button type="button" id="btn-season-guide" class="btn btn-secondary btn-sm">✦ Guide Colors and Celebration</button>
+              </div>
+
+              <div id="se-color-meaning-box" class="season-guide-note hidden">
+                <strong>Color Symbolism:</strong> <span id="se-color-meaning-text"></span>
+              </div>
+
+              <div class="color-picker-row">
+                <label class="color-chip"><span>Primary</span><input type="color" id="se-primary" value="#1E3A6D"></label>
+                <label class="color-chip"><span>Secondary</span><input type="color" id="se-secondary" value="#2A9D8F"></label>
+                <label class="color-chip"><span>Accent</span><input type="color" id="se-accent" value="#E0B44C"></label>
+              </div>
+
+              <div class="metric-grid">
+                <label class="field">
+                  <span>Decoration Artwork Motif</span>
+                  <select id="se-motif">
+                    <option value="newyear-fireworks">New Year Starburst and Fireworks</option>
+                    <option value="christmas-star">Star of Bethlehem and Evergreen</option>
+                    <option value="easter-sunrise">Easter Sunrise and Lilies</option>
+                    <option value="pentecost-flame">Pentecost Flame and Wind</option>
+                    <option value="advent-candles">Advent Candlelight</option>
+                    <option value="epiphany-rays">Epiphany Starlight Rays</option>
+                    <option value="holy-palms">Palm Branches and Devotion</option>
+                    <option value="harvest-wheat">Harvest Wheat and Abundance</option>
+                    <option value="lent-olive">Lent Olive Branch</option>
+                    <option value="ordinary-vine">Graceful Vine</option>
+                  </select>
+                </label>
+                <div class="metric-grid">
+                  <label class="field">
+                    <span>Auto Start (MM-DD)</span>
+                    <input type="text" id="se-start-mmdd" maxlength="5" placeholder="12-31">
+                  </label>
+                  <label class="field">
+                    <span>Auto End (MM-DD)</span>
+                    <input type="text" id="se-end-mmdd" maxlength="5" placeholder="01-05">
+                  </label>
+                </div>
+              </div>
+
+              <label class="field">
+                <span>Season Meaning</span>
+                <textarea id="se-description" rows="2" class="auto-wrap-field" maxlength="220" placeholder="Brief meaning of this festive season"></textarea>
+              </label>
+
+              <label class="field">
+                <span>How to Celebrate (Celebration Guide)</span>
+                <textarea id="se-celebration-guide" rows="2" class="auto-wrap-field" maxlength="280" placeholder="Practical ways to celebrate, bless others, and reflect during this season"></textarea>
+              </label>
+
+              <label class="field">
+                <span>Hero Reflection Prompt</span>
+                <textarea id="se-prompt" rows="1" class="auto-wrap-field" maxlength="200" placeholder="One-line seasonal reflection prompt displayed in the hero header"></textarea>
+              </label>
+
+              <div class="modal-actions">
+                <button type="button" id="btn-season-reset" class="btn btn-soft btn-sm hidden">Reset to Default</button>
+                <button type="button" id="btn-season-delete" class="btn btn-danger btn-sm hidden">Remove Season</button>
+                <button type="button" id="btn-season-cancel" class="btn btn-soft btn-sm">Cancel</button>
+                <button type="button" id="btn-season-save" class="btn btn-primary btn-sm">Save Season</button>
+              </div>
+            </div>
+
+            <div class="card-header">
+              <div>
+                <h4>Seasons of the Year (Built-in and Custom)</h4>
+                <p class="muted-label">Click Apply to celebrate a season now; click Edit on any season to customize colors, dates, or celebration guide.</p>
+              </div>
+            </div>
             <div id="season-presets-grid" class="preset-grid"></div>
           </article>
 
@@ -959,8 +1057,8 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.22.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.22.0" defer></script>
-  <script src="/static/js/app.js?v=0.22.0" defer></script>
+  <script src="/static/js/offline.js?v=0.23.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.23.0" defer></script>
+  <script src="/static/js/app.js?v=0.23.0" defer></script>
 </body>
 </html>

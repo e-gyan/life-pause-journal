@@ -944,6 +944,8 @@ function defaultFestiveSeasonPrefs() {
     apply_colors: true,
     show_decorations: true,
     show_prompt: true,
+    custom_seasons: [],
+    season_overrides: {},
   };
 }
 
@@ -956,17 +958,87 @@ function getFestiveSeasonPrefs(studioConfig) {
     apply_colors: raw.apply_colors !== false,
     show_decorations: raw.show_decorations !== false,
     show_prompt: raw.show_prompt !== false,
+    custom_seasons: Array.isArray(raw.custom_seasons) ? raw.custom_seasons : [],
+    season_overrides: raw.season_overrides && typeof raw.season_overrides === "object" ? raw.season_overrides : {},
   };
+}
+
+function hexToSeasonTint(hex, alpha = 0.14) {
+  const clean = String(hex || "").replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return `rgba(29, 107, 79, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function mmddMatchesDate(startMmdd, endMmdd, isoDateStr) {
+  const re = /^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
+  if (!re.test(String(startMmdd || "")) || !re.test(String(endMmdd || ""))) return false;
+  const mmdd = String(isoDateStr || localIsoDate()).slice(5, 10);
+  if (startMmdd <= endMmdd) {
+    return mmdd >= startMmdd && mmdd <= endMmdd;
+  }
+  // Year-wrap window such as 12-31 to 01-05
+  return mmdd >= startMmdd || mmdd <= endMmdd;
+}
+
+function getMergedFestiveSeasons(studioConfig) {
+  const prefs = getFestiveSeasonPrefs(studioConfig);
+  const cal = (state.catalog && state.catalog.festive_calendar) || null;
+  const builtins = (cal && cal.seasons) || (state.catalog && state.catalog.themes && state.catalog.themes.festive_seasons) || [];
+  const overrides = prefs.season_overrides || {};
+
+  const mergedBuiltins = builtins.map((b) => {
+    const ov = overrides[b.id];
+    if (!ov) return Object.assign({ is_builtin: true, is_modified: false }, b);
+    const nextColors = Object.assign({}, b.colors || {}, ov.colors || {});
+    if (nextColors.primary && !ov.colors?.tint) {
+      nextColors.tint = hexToSeasonTint(nextColors.primary);
+    }
+    return Object.assign({}, b, ov, {
+      id: b.id,
+      colors: nextColors,
+      is_builtin: true,
+      is_modified: true,
+    });
+  });
+
+  const customList = (prefs.custom_seasons || []).map((c) => {
+    const nextColors = Object.assign({ primary: "#265999", secondary: "#2B7A5B", accent: "#D9A441" }, c.colors || {});
+    if (!nextColors.tint) nextColors.tint = hexToSeasonTint(nextColors.primary);
+    return Object.assign({}, c, {
+      colors: nextColors,
+      is_builtin: false,
+      is_modified: false,
+    });
+  });
+
+  return mergedBuiltins.concat(customList);
 }
 
 function resolveActiveFestiveSeason(studioConfig) {
   const prefs = getFestiveSeasonPrefs(studioConfig);
   const cal = (state.catalog && state.catalog.festive_calendar) || null;
-  const seasons = (cal && cal.seasons) || (state.catalog && state.catalog.themes && state.catalog.themes.festive_seasons) || [];
+  const seasons = getMergedFestiveSeasons(studioConfig);
+  const todayIso = localIsoDate();
+  let autoId = (cal && cal.active_season_id) || "christmas";
+
+  // Custom seasons or user-edited date windows take precedence on matching dates in Auto mode
+  const customMatch = seasons.find(
+    (s) => !s.is_builtin && s.start_mmdd && s.end_mmdd && mmddMatchesDate(s.start_mmdd, s.end_mmdd, todayIso)
+  );
+  const overrideDateMatch = !customMatch
+    ? seasons.find(
+        (s) => s.is_builtin && s.is_modified && s.start_mmdd && s.end_mmdd && mmddMatchesDate(s.start_mmdd, s.end_mmdd, todayIso)
+      )
+    : null;
+  if (customMatch) autoId = customMatch.id;
+  else if (overrideDateMatch) autoId = overrideDateMatch.id;
+
   if (prefs.mode === "off" || !seasons.length) {
-    return { prefs, season: null, autoSeasonId: (cal && cal.active_season_id) || "christmas" };
+    return { prefs, season: null, autoSeasonId: autoId };
   }
-  const autoId = (cal && cal.active_season_id) || "christmas";
   const targetId = prefs.mode === "manual" ? prefs.manual_season_id : autoId;
   const season = seasons.find((s) => s.id === targetId) || seasons[0] || null;
   return { prefs, season, autoSeasonId: autoId };
@@ -978,6 +1050,45 @@ function buildSeasonDecorationSvg(season) {
   const s = (season.colors && season.colors.secondary) || "#2E7D6B";
   const a = (season.colors && season.colors.accent) || "#F2C14E";
   const motif = season.motif || "christmas-star";
+
+  if (motif === "newyear-fireworks") {
+    return `
+      <svg class="hero-season-svg" viewBox="0 0 320 180" fill="none">
+        <defs>
+          <radialGradient id="nyGlow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="${a}" stop-opacity="0.55"/>
+            <stop offset="100%" stop-color="${a}" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <circle cx="236" cy="64" r="56" fill="url(#nyGlow)"/>
+        <g stroke="${a}" stroke-width="2.2" stroke-linecap="round" opacity="0.92">
+          <line x1="236" y1="22" x2="236" y2="46"/>
+          <line x1="236" y1="82" x2="236" y2="106"/>
+          <line x1="194" y1="64" x2="218" y2="64"/>
+          <line x1="254" y1="64" x2="278" y2="64"/>
+          <line x1="206" y1="34" x2="222" y2="50"/>
+          <line x1="250" y1="78" x2="266" y2="94"/>
+          <line x1="266" y1="34" x2="250" y2="50"/>
+          <line x1="222" y1="78" x2="206" y2="94"/>
+        </g>
+        <g stroke="${s}" stroke-width="1.8" stroke-linecap="round" opacity="0.85">
+          <line x1="158" y1="86" x2="158" y2="104"/>
+          <line x1="158" y1="120" x2="158" y2="138"/>
+          <line x1="132" y1="112" x2="150" y2="112"/>
+          <line x1="166" y1="112" x2="184" y2="112"/>
+          <line x1="140" y1="94" x2="151" y2="105"/>
+          <line x1="165" y1="119" x2="176" y2="130"/>
+          <line x1="176" y1="94" x2="165" y2="105"/>
+          <line x1="151" y1="119" x2="140" y2="130"/>
+        </g>
+        <circle cx="236" cy="64" r="6" fill="#FFFDF5"/>
+        <circle cx="158" cy="112" r="4" fill="${a}"/>
+        <circle cx="122" cy="48" r="2.8" fill="#FFFFFF" opacity="0.82"/>
+        <circle cx="292" cy="46" r="3" fill="${a}" opacity="0.85"/>
+        <circle cx="282" cy="126" r="2.4" fill="#FFFDF5" opacity="0.78"/>
+        <circle cx="192" cy="146" r="2.2" fill="${s}" opacity="0.82"/>
+      </svg>`;
+  }
 
   if (motif === "christmas-star") {
     return `
@@ -2660,6 +2771,7 @@ function renderStudioBentoHub() {
 
     ${(() => {
       const { prefs, season } = resolveActiveFestiveSeason(studio);
+      const allSeasons = getMergedFestiveSeasons(studio);
       const badge = prefs.mode === "off"
         ? "Off"
         : prefs.mode === "manual"
@@ -2677,8 +2789,8 @@ function renderStudioBentoHub() {
           <span class="swatch-dot" style="background:${escapeHtml(sColors.secondary)}"></span>
           <span class="swatch-dot" style="background:${escapeHtml(sColors.accent)}"></span>
         </div>
-        <div class="book-snippet">Experience every Christian season of the year (Advent, Christmas, Lent, Easter, Pentecost, Harvest) automatically or manually.</div>
-        <div class="book-card-foot"><span>9 liturgical seasons</span><span>Open →</span></div>
+        <div class="book-snippet">Celebrate New Year, Christmas, Lent, Easter, Pentecost, Harvest, and your own custom seasons with AI color guidance.</div>
+        <div class="book-card-foot"><span>${allSeasons.length} seasons</span><span>Open →</span></div>
       </button>`;
     })()}
 
@@ -3682,12 +3794,80 @@ async function loadBusinessCockpit() {
 }
 
 /* Zero-Code Design Studio */
+let editingSeasonMeta = { id: null, isBuiltin: false, colorMeaning: "" };
+
+function openSeasonEditor(seasonObj = null) {
+  const card = $("season-editor-card");
+  if (!card) return;
+  const isEdit = Boolean(seasonObj);
+  const isBuiltin = Boolean(seasonObj && seasonObj.is_builtin);
+  editingSeasonMeta = {
+    id: isEdit ? seasonObj.id : null,
+    isBuiltin,
+    colorMeaning: (seasonObj && seasonObj.color_meaning) || "",
+  };
+
+  if ($("se-editor-title")) {
+    $("se-editor-title").textContent = isEdit
+      ? `Edit ${seasonObj.name}`
+      : "Add Custom Festive Season";
+  }
+  if ($("se-editor-badge")) {
+    $("se-editor-badge").textContent = isBuiltin
+      ? (seasonObj.is_modified ? "Built-in (Modified)" : "Built-in Season")
+      : (isEdit ? "Custom Season" : "New Season");
+  }
+  if ($("se-name")) $("se-name").value = (seasonObj && seasonObj.name) || "";
+  if ($("se-short-label")) $("se-short-label").value = (seasonObj && seasonObj.short_label) || "";
+  if ($("se-notes")) $("se-notes").value = "";
+  const c = (seasonObj && seasonObj.colors) || { primary: "#1E3A6D", secondary: "#2A9D8F", accent: "#E0B44C" };
+  if ($("se-primary")) $("se-primary").value = c.primary || "#1E3A6D";
+  if ($("se-secondary")) $("se-secondary").value = c.secondary || "#2A9D8F";
+  if ($("se-accent")) $("se-accent").value = c.accent || "#E0B44C";
+  if ($("se-motif")) $("se-motif").value = (seasonObj && seasonObj.motif) || "newyear-fireworks";
+
+  const defaultStart = (seasonObj && seasonObj.start_mmdd) || (seasonObj && seasonObj.window_2027 && seasonObj.window_2027.start ? seasonObj.window_2027.start.slice(5, 10) : "");
+  const defaultEnd = (seasonObj && seasonObj.end_mmdd) || (seasonObj && seasonObj.window_2027 && seasonObj.window_2027.end ? seasonObj.window_2027.end.slice(5, 10) : "");
+  if ($("se-start-mmdd")) $("se-start-mmdd").value = defaultStart;
+  if ($("se-end-mmdd")) $("se-end-mmdd").value = defaultEnd;
+  if ($("se-description")) $("se-description").value = (seasonObj && seasonObj.description) || "";
+  if ($("se-celebration-guide")) $("se-celebration-guide").value = (seasonObj && seasonObj.celebration_guide) || "";
+  if ($("se-prompt")) $("se-prompt").value = (seasonObj && seasonObj.reflection_prompt) || "";
+
+  const meaningBox = $("se-color-meaning-box");
+  const meaningText = $("se-color-meaning-text");
+  if (meaningBox && meaningText) {
+    if (editingSeasonMeta.colorMeaning) {
+      meaningText.textContent = editingSeasonMeta.colorMeaning;
+      meaningBox.classList.remove("hidden");
+    } else {
+      meaningBox.classList.add("hidden");
+    }
+  }
+
+  if ($("btn-season-reset")) {
+    $("btn-season-reset").classList.toggle("hidden", !(isBuiltin && seasonObj && seasonObj.is_modified));
+  }
+  if ($("btn-season-delete")) {
+    $("btn-season-delete").classList.toggle("hidden", !(isEdit && !isBuiltin));
+  }
+
+  card.classList.remove("hidden");
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  autoResizeAllFields();
+}
+
+function closeSeasonEditor() {
+  const card = $("season-editor-card");
+  if (card) card.classList.add("hidden");
+  editingSeasonMeta = { id: null, isBuiltin: false, colorMeaning: "" };
+}
+
 function renderFestiveSeasonSettings() {
   if (!state.catalog || !state.user) return;
   const studio = state.user.studio_config || {};
   const { prefs, season, autoSeasonId } = resolveActiveFestiveSeason(studio);
-  const cal = state.catalog.festive_calendar || {};
-  const seasons = cal.seasons || (state.catalog.themes && state.catalog.themes.festive_seasons) || [];
+  const seasons = getMergedFestiveSeasons(studio);
 
   document.querySelectorAll("#season-mode-selector .seg-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.seasonMode === prefs.mode);
@@ -3707,10 +3887,21 @@ function renderFestiveSeasonSettings() {
 
   const grid = $("season-presets-grid");
   if (!grid) return;
-  const fmtWin = (w) => {
-    if (!w || !w.start || !w.end) return "";
-    const f = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    return `${f(w.start)} to ${f(w.end)}`;
+  const fmtIso = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const fmtMmdd = (mmdd) => {
+    if (!/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.test(String(mmdd || ""))) return "";
+    return fmtIso(`2027-${mmdd}`);
+  };
+  const formatSeasonDates = (s) => {
+    if (s.start_mmdd && s.end_mmdd && (s.is_modified || !s.is_builtin)) {
+      const a = fmtMmdd(s.start_mmdd);
+      const b = fmtMmdd(s.end_mmdd);
+      if (a && b) return `Custom dates: ${a} to ${b}`;
+    }
+    if (s.window_2027 && s.window_2027.start && s.window_2027.end) {
+      return `2027: ${fmtIso(s.window_2027.start)} to ${fmtIso(s.window_2027.end)}`;
+    }
+    return "Manual or anytime";
   };
 
   grid.innerHTML = seasons
@@ -3718,21 +3909,30 @@ function renderFestiveSeasonSettings() {
       const isSelected = prefs.mode !== "off" && season && season.id === s.id;
       const isToday = s.id === autoSeasonId;
       const c = s.colors || {};
-      const win27 = s.window_2027 ? `2027: ${fmtWin(s.window_2027)}` : "";
+      const dateText = formatSeasonDates(s);
+      const badges = [];
+      if (isToday) badges.push('<span class="art-chip">Active Today</span>');
+      if (!s.is_builtin) badges.push('<span class="art-chip">Custom</span>');
+      else if (s.is_modified) badges.push('<span class="art-chip">Modified</span>');
       return `
-        <button type="button" class="preset-card season-card ${isSelected ? "active" : ""}" data-season-pick="${escapeHtml(s.id)}">
+        <div class="preset-card season-card ${isSelected ? "active" : ""}" data-season-card="${escapeHtml(s.id)}">
           <div class="season-card-head">
             <div class="swatch-row">
               <span class="swatch-dot" style="background:${escapeHtml(c.primary || "#1D6B4F")}"></span>
               <span class="swatch-dot" style="background:${escapeHtml(c.secondary || "#B83232")}"></span>
               <span class="swatch-dot" style="background:${escapeHtml(c.accent || "#D8A33B")}"></span>
             </div>
-            ${isToday ? '<span class="art-chip">Active Today</span>' : ""}
+            <div class="season-badge-row">${badges.join("")}</div>
           </div>
           <strong>${escapeHtml(s.name)}</strong>
           <div class="muted-label">${escapeHtml(s.description || "")}</div>
-          ${win27 ? `<div class="season-dates-note">${escapeHtml(win27)}</div>` : ""}
-        </button>`;
+          ${s.celebration_guide ? `<div class="season-celebration-box"><strong>Celebrate:</strong> ${escapeHtml(s.celebration_guide)}</div>` : ""}
+          <div class="season-dates-note">${escapeHtml(dateText)}</div>
+          <div class="season-card-actions">
+            <button type="button" class="btn btn-soft btn-sm" data-season-edit="${escapeHtml(s.id)}">Edit</button>
+            <button type="button" class="btn ${isSelected ? "btn-primary" : "btn-secondary"} btn-sm" data-season-apply="${escapeHtml(s.id)}">${isSelected ? "Active" : "Apply"}</button>
+          </div>
+        </div>`;
     })
     .join("");
 }
@@ -3764,64 +3964,6 @@ function renderDesignStudio() {
       </button>`
     )
     .join("");
-
-  if ($("hero-season-badge")) {
-    $("hero-season-badge").onclick = () => {
-      switchView("studio");
-      setHubPanel("studio", "seasons");
-    };
-  }
-
-  const updateFestiveSeasonPrefs = async (patch, toastMsg) => {
-    if (!state.user) return;
-    const cur = getFestiveSeasonPrefs(state.user.studio_config);
-    const next = Object.assign({}, cur, patch);
-    state.user.studio_config = Object.assign({}, state.user.studio_config, { festive_season: next });
-    applyStudioTheme(state.user.studio_config);
-    renderFestiveSeasonSettings();
-    renderStudioBentoHub();
-    try {
-      await api("/api/studio/preferences", {
-        method: "PATCH",
-        body: JSON.stringify({ studio_config: state.user.studio_config }),
-      });
-      if (toastMsg) toast(toastMsg);
-    } catch (err) {
-      toast(err.message);
-    }
-  };
-
-  if ($("season-mode-selector")) {
-    $("season-mode-selector").onclick = (ev) => {
-      const btn = ev.target.closest("[data-season-mode]");
-      if (!btn) return;
-      const mode = btn.dataset.seasonMode;
-      const label = mode === "auto" ? "Auto calendar seasons enabled." : mode === "manual" ? "Manual season mode active." : "Festive seasons turned off.";
-      updateFestiveSeasonPrefs({ mode }, label);
-    };
-  }
-
-  if ($("season-apply-colors")) {
-    $("season-apply-colors").onchange = () =>
-      updateFestiveSeasonPrefs({ apply_colors: $("season-apply-colors").checked }, "Season color preference saved.");
-  }
-  if ($("season-show-decorations")) {
-    $("season-show-decorations").onchange = () =>
-      updateFestiveSeasonPrefs({ show_decorations: $("season-show-decorations").checked }, "Season decoration preference saved.");
-  }
-  if ($("season-show-prompt")) {
-    $("season-show-prompt").onchange = () =>
-      updateFestiveSeasonPrefs({ show_prompt: $("season-show-prompt").checked }, "Seasonal prompt preference saved.");
-  }
-
-  if ($("season-presets-grid")) {
-    $("season-presets-grid").onclick = (ev) => {
-      const card = ev.target.closest("[data-season-pick]");
-      if (!card) return;
-      const sid = card.dataset.seasonPick;
-      updateFestiveSeasonPrefs({ mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
-    };
-  }
 
   if ($("font-presets-grid")) {
     $("font-presets-grid").innerHTML = fonts
@@ -5147,10 +5289,186 @@ function bindEvents() {
 
   if ($("season-presets-grid")) {
     $("season-presets-grid").onclick = (ev) => {
-      const card = ev.target.closest("[data-season-pick]");
-      if (!card) return;
-      const sid = card.dataset.seasonPick;
-      updateFestiveSeasonPrefs({ mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
+      const editBtn = ev.target.closest("[data-season-edit]");
+      if (editBtn) {
+        const sid = editBtn.dataset.seasonEdit;
+        const found = getMergedFestiveSeasons(state.user && state.user.studio_config).find((s) => s.id === sid);
+        if (found) openSeasonEditor(found);
+        return;
+      }
+      const applyBtn = ev.target.closest("[data-season-apply]");
+      if (applyBtn) {
+        const sid = applyBtn.dataset.seasonApply;
+        updateFestiveSeasonPrefs({ mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
+        return;
+      }
+      const card = ev.target.closest("[data-season-card]");
+      if (card) {
+        const sid = card.dataset.seasonCard;
+        updateFestiveSeasonPrefs({ mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
+      }
+    };
+  }
+
+  if ($("btn-add-season")) {
+    $("btn-add-season").onclick = () => openSeasonEditor(null);
+  }
+  if ($("btn-season-cancel")) {
+    $("btn-season-cancel").onclick = closeSeasonEditor;
+  }
+
+  if ($("btn-season-guide")) {
+    $("btn-season-guide").onclick = async () => {
+      const nameVal = ($("se-name") && $("se-name").value.trim()) || "";
+      if (!nameVal) {
+        toast("Enter a festive season name first (e.g. Ascension Day or Watchnight).");
+        if ($("se-name")) $("se-name").focus();
+        return;
+      }
+      const btn = $("btn-season-guide");
+      const origLabel = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Guiding...";
+      try {
+        const notesVal = ($("se-notes") && $("se-notes").value.trim()) || "";
+        const guide = await api("/api/studio/seasons/guide", {
+          method: "POST",
+          body: JSON.stringify({ name: nameVal, notes: notesVal }),
+        });
+        if ($("se-short-label") && guide.short_label) $("se-short-label").value = guide.short_label;
+        if (guide.colors) {
+          if ($("se-primary") && guide.colors.primary) $("se-primary").value = guide.colors.primary;
+          if ($("se-secondary") && guide.colors.secondary) $("se-secondary").value = guide.colors.secondary;
+          if ($("se-accent") && guide.colors.accent) $("se-accent").value = guide.colors.accent;
+        }
+        if ($("se-motif") && guide.motif) $("se-motif").value = guide.motif;
+        if ($("se-description") && guide.description) $("se-description").value = guide.description;
+        if ($("se-celebration-guide") && guide.celebration_guide) $("se-celebration-guide").value = guide.celebration_guide;
+        if ($("se-prompt") && guide.reflection_prompt) $("se-prompt").value = guide.reflection_prompt;
+        if ($("se-start-mmdd") && guide.suggested_start_mmdd && !$("se-start-mmdd").value.trim()) {
+          $("se-start-mmdd").value = guide.suggested_start_mmdd;
+        }
+        if ($("se-end-mmdd") && guide.suggested_end_mmdd && !$("se-end-mmdd").value.trim()) {
+          $("se-end-mmdd").value = guide.suggested_end_mmdd;
+        }
+        editingSeasonMeta.colorMeaning = guide.color_meaning || "";
+        if ($("se-color-meaning-box") && $("se-color-meaning-text")) {
+          if (editingSeasonMeta.colorMeaning) {
+            $("se-color-meaning-text").textContent = editingSeasonMeta.colorMeaning;
+            $("se-color-meaning-box").classList.remove("hidden");
+          }
+        }
+        autoResizeAllFields();
+        const via = String(guide.source || "").startsWith("gemini:") ? "AI guidance applied." : "Seasonal knowledge guide applied.";
+        toast(via);
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origLabel;
+      }
+    };
+  }
+
+  if ($("btn-season-save")) {
+    $("btn-season-save").onclick = async () => {
+      if (!state.user) return;
+      const nameVal = ($("se-name") && $("se-name").value.trim()) || "";
+      if (!nameVal) {
+        toast("Enter a season name before saving.");
+        return;
+      }
+      const startMmdd = ($("se-start-mmdd") && $("se-start-mmdd").value.trim()) || "";
+      const endMmdd = ($("se-end-mmdd") && $("se-end-mmdd").value.trim()) || "";
+      const mmddRe = /^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/;
+      if ((startMmdd && !mmddRe.test(startMmdd)) || (endMmdd && !mmddRe.test(endMmdd))) {
+        toast("Use MM-DD format for optional Auto dates (for example 12-31 and 01-05).");
+        return;
+      }
+
+      const primary = ($("se-primary") && $("se-primary").value) || "#1E3A6D";
+      const secondary = ($("se-secondary") && $("se-secondary").value) || "#2A9D8F";
+      const accent = ($("se-accent") && $("se-accent").value) || "#E0B44C";
+      const record = {
+        name: nameVal,
+        short_label: (($("se-short-label") && $("se-short-label").value.trim()) || nameVal).slice(0, 32),
+        motif: ($("se-motif") && $("se-motif").value) || "christmas-star",
+        description: ($("se-description") && $("se-description").value.trim()) || "",
+        color_meaning: editingSeasonMeta.colorMeaning || "",
+        celebration_guide: ($("se-celebration-guide") && $("se-celebration-guide").value.trim()) || "",
+        reflection_prompt: ($("se-prompt") && $("se-prompt").value.trim()) || "",
+        colors: {
+          primary,
+          secondary,
+          accent,
+          tint: hexToSeasonTint(primary),
+        },
+        start_mmdd: startMmdd,
+        end_mmdd: endMmdd,
+      };
+
+      const cur = getFestiveSeasonPrefs(state.user.studio_config);
+      let targetId = editingSeasonMeta.id;
+
+      if (editingSeasonMeta.isBuiltin && targetId) {
+        const nextOverrides = Object.assign({}, cur.season_overrides);
+        nextOverrides[targetId] = Object.assign({ id: targetId }, record);
+        await updateFestiveSeasonPrefs(
+          { season_overrides: nextOverrides, mode: "manual", manual_season_id: targetId },
+          `Updated "${nameVal}".`
+        );
+      } else {
+        const nextCustom = (cur.custom_seasons || []).slice();
+        if (targetId) {
+          const idx = nextCustom.findIndex((s) => s.id === targetId);
+          if (idx >= 0) nextCustom[idx] = Object.assign({ id: targetId, is_builtin: false }, record);
+          else nextCustom.push(Object.assign({ id: targetId, is_builtin: false }, record));
+        } else {
+          const slug = nameVal.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 26) || "season";
+          targetId = `custom_${slug}_${Date.now().toString(36).slice(-4)}`;
+          nextCustom.push(Object.assign({ id: targetId, is_builtin: false }, record));
+        }
+        await updateFestiveSeasonPrefs(
+          { custom_seasons: nextCustom, mode: "manual", manual_season_id: targetId },
+          `Saved "${nameVal}" and applied it.`
+        );
+      }
+      closeSeasonEditor();
+    };
+  }
+
+  if ($("btn-season-reset")) {
+    $("btn-season-reset").onclick = async () => {
+      if (!state.user || !editingSeasonMeta.isBuiltin || !editingSeasonMeta.id) return;
+      const cur = getFestiveSeasonPrefs(state.user.studio_config);
+      const nextOverrides = Object.assign({}, cur.season_overrides);
+      delete nextOverrides[editingSeasonMeta.id];
+      await updateFestiveSeasonPrefs({ season_overrides: nextOverrides }, "Built-in season restored to default.");
+      closeSeasonEditor();
+    };
+  }
+
+  if ($("btn-season-delete")) {
+    $("btn-season-delete").onclick = () => {
+      if (!state.user || editingSeasonMeta.isBuiltin || !editingSeasonMeta.id) return;
+      const targetId = editingSeasonMeta.id;
+      const nameVal = ($("se-name") && $("se-name").value.trim()) || "this custom season";
+      openConfirmModal({
+        title: "Remove Custom Season",
+        message: `Remove "${nameVal}" from your Festive Seasons? You can always add it again later.`,
+        confirmLabel: "Remove Season",
+        onConfirm: async () => {
+          const cur = getFestiveSeasonPrefs(state.user.studio_config);
+          const nextCustom = (cur.custom_seasons || []).filter((s) => s.id !== targetId);
+          const patch = { custom_seasons: nextCustom };
+          if (cur.manual_season_id === targetId) {
+            patch.mode = "auto";
+            patch.manual_season_id = "christmas";
+          }
+          await updateFestiveSeasonPrefs(patch, `Removed "${nameVal}".`);
+          closeSeasonEditor();
+        },
+      });
     };
   }
 

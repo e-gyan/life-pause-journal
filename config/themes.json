@@ -285,6 +285,8 @@
       "short_label": "Season of Advent",
       "motif": "advent-candles",
       "description": "Expectant stillness, candlelight, and preparation in royal violet and gold.",
+      "celebration_guide": "Light each week with quiet reflection on hope, peace, joy, and love as you prepare for Christmas.",
+      "color_meaning": "Royal violet honors expectant waiting; candle rose marks Gaudete joy; gold signals approaching light.",
       "reflection_prompt": "Advent pause; document one area of quiet preparation and hope today.",
       "colors": {
         "primary": "#5B3A8C",
@@ -298,7 +300,9 @@
       "name": "Christmas",
       "short_label": "Christmas Season",
       "motif": "christmas-star",
-      "description": "Pine evergreen, crimson warmth, and Star of Bethlehem gold for the 12 Days of Christmas.",
+      "description": "Pine evergreen, crimson warmth, and Star of Bethlehem gold celebrating the Nativity.",
+      "celebration_guide": "Honor generosity, family warmth, and quiet wonder; capture moments of gratitude and giving.",
+      "color_meaning": "Evergreen represents enduring life; crimson honors love and sacrifice; gold reflects the Star of Bethlehem.",
       "reflection_prompt": "Christmas peace; record the gratitude, generosity, and light you witnessed today.",
       "colors": {
         "primary": "#1D6B4F",
@@ -308,11 +312,29 @@
       }
     },
     {
+      "id": "new_year",
+      "name": "New Year and Watchnight",
+      "short_label": "New Year Celebration",
+      "motif": "newyear-fireworks",
+      "description": "Watchnight gratitude, fresh covenant vows, and joyful renewal in midnight navy and champagne gold.",
+      "celebration_guide": "Review last year's blessings, dedicate your 2027 intentions, and celebrate a fresh chapter with thanksgiving.",
+      "color_meaning": "Midnight navy honors watchnight prayer; champagne gold celebrates hope and renewal; festive teal signals fresh momentum.",
+      "reflection_prompt": "New Year grace; write one covenant intention and one blessing you are carrying into this year.",
+      "colors": {
+        "primary": "#1E3A6D",
+        "secondary": "#2A9D8F",
+        "accent": "#E0B44C",
+        "tint": "rgba(30, 58, 109, 0.15)"
+      }
+    },
+    {
       "id": "epiphany",
       "name": "Epiphany",
       "short_label": "Season of Epiphany",
       "motif": "epiphany-rays",
       "description": "Radiant guiding starlight in midnight sapphire and warm gold.",
+      "celebration_guide": "Seek clarity for the year ahead and note moments of revelation, wisdom, and purpose.",
+      "color_meaning": "Sapphire evokes the night sky; bright gold honors the guiding star and divine wisdom.",
       "reflection_prompt": "Epiphany clarity; note one fresh revelation or direction shaping your year.",
       "colors": {
         "primary": "#224B85",
@@ -327,6 +349,8 @@
       "short_label": "Season of Lent",
       "motif": "lent-olive",
       "description": "Reflective discipline and simplicity in deep violet, ash slate, and quiet gold.",
+      "celebration_guide": "Practice intentional fasting, quiet prayer, and clearing distractions that dilute focus.",
+      "color_meaning": "Violet symbolizes repentance and preparation; ash slate invites humility; muted gold points toward hope.",
       "reflection_prompt": "Lenten focus; write what you are simplifying, releasing, or strengthening today.",
       "colors": {
         "primary": "#5A367A",
@@ -341,6 +365,8 @@
       "short_label": "Holy Week",
       "motif": "holy-palms",
       "description": "Reverent palm branches and solemn deep crimson with burnished bronze.",
+      "celebration_guide": "Slow down for quiet scripture reading, remembrance, and deep reflection on grace and courage.",
+      "color_meaning": "Deep crimson remembers sacrifice; passion purple marks solemn reverence; bronze evokes humility.",
       "reflection_prompt": "Holy Week stillness; reflect on devotion, courage, and what truly matters.",
       "colors": {
         "primary": "#8C2434",
@@ -351,10 +377,12 @@
     },
     {
       "id": "easter",
-      "name": "Eastertide",
-      "short_label": "Easter Season",
+      "name": "Easter (Resurrection)",
+      "short_label": "Easter Celebration",
       "motif": "easter-sunrise",
-      "description": "Joyful renewal in radiant gold, spring lily emerald, and dawn coral.",
+      "description": "Joyful Resurrection renewal in radiant gold, spring lily emerald, and dawn coral.",
+      "celebration_guide": "Celebrate victory, hope, and new beginnings; document breakthroughs and joyful milestones.",
+      "color_meaning": "Radiant gold and white honor Resurrection light; lily emerald celebrates renewed life; dawn coral marks Easter morning.",
       "reflection_prompt": "Easter renewal; capture a fresh beginning, victory, or answered prayer today.",
       "colors": {
         "primary": "#C9931E",
@@ -366,9 +394,11 @@
     {
       "id": "pentecost",
       "name": "Pentecost",
-      "short_label": "Pentecost Season",
+      "short_label": "Pentecost Celebration",
       "motif": "pentecost-flame",
-      "description": "Vibrant inspiration and bold mission in flame scarlet, ember amber, and dove gold.",
+      "description": "Vibrant inspiration, Spirit-led empowerment, and bold mission in flame scarlet and ember gold.",
+      "celebration_guide": "Act on bold creative ideas, encourage your community, and journal insights that ignite purpose.",
+      "color_meaning": "Flame scarlet and ember amber symbolize tongues of fire; dove gold honors peace and spiritual guidance.",
       "reflection_prompt": "Pentecost energy; capture bold ideas, inspiration, and service in action today.",
       "colors": {
         "primary": "#C83E2B",
@@ -380,9 +410,11 @@
     {
       "id": "harvest_thanksgiving",
       "name": "Harvest and Thanksgiving",
-      "short_label": "Harvest Season",
+      "short_label": "Harvest Thanksgiving",
       "motif": "harvest-wheat",
       "description": "Abundant gratitude in autumn amber, olive harvest green, and wheat gold.",
+      "celebration_guide": "Count annual milestones, express appreciation to key people, and celebrate shared abundance.",
+      "color_meaning": "Autumn amber and wheat gold represent bountiful harvest; olive green honors faithfulness and provision.",
       "reflection_prompt": "Harvest gratitude; count three fruits, lessons, or people you are thankful for today.",
       "colors": {
         "primary": "#C96A22",
@@ -397,6 +429,8 @@
       "short_label": "Season of Growth",
       "motif": "ordinary-vine",
       "description": "Steady daily faithfulness in living emerald, meadow sage, and sunlit gold.",
+      "celebration_guide": "Nurture daily habits, quiet consistency, and steady spiritual and professional growth.",
+      "color_meaning": "Living emerald and sage signify flourishing growth and daily perseverance.",
       "reflection_prompt": "Daily faithfulness; note one quiet habit compounding your growth today.",
       "colors": {
         "primary": "#2B7A5B",

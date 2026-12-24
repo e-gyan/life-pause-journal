@@ -165,6 +165,11 @@ class StudioUpdateRequest(BaseModel):
     pillars_config: Optional[list[dict[str, Any]]] = None
 
 
+class FestiveSeasonGuideRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    notes: str = Field(default="", max_length=240)
+
+
 class SignalOut(BaseModel):
     id: str
     capture_id: str

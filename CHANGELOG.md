@@ -4,6 +4,14 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.23.0] - 2026-12-24
+
+### Added
+- **New Year and Watchnight, Prominent Easter and Pentecost, Custom and Editable Seasons, and AI Season Guide (`config/themes.json`, `app/services/seasons.py`, `app/schemas.py`, `app/routers/studio.py`, `templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Expanded built-in Christian Festive Seasons to 10 seasons by adding **New Year and Watchnight** (`new_year`, Dec 31 to Jan 5 with celebratory starburst fireworks SVG artwork) and highlighting **Easter (Resurrection)** and **Pentecost**, each enriched with authentic `color_meaning` and `celebration_guide` guidance.
+  - Added **`POST /api/studio/seasons/guide`** powered by `gemini-4-carbon` (`store=False`, respecting Privacy Vault `ai_local_only`) with a built-in liturgical and celebration knowledge fallback to automatically guide harmonious colors, color symbolism, celebration practices, reflection prompts, motifs, and typical dates for any festive season a user adds or edits.
+  - Added a zero-code **Season Editor** inside Design Studio -> Festive Seasons allowing users to add unlimited custom seasons (with optional `MM-DD` Auto-Calendar dates supporting year-wrap windows), edit any built-in season (name, colors, motif, dates, celebration guide, prompt), reset modified built-ins to default, or remove custom seasons with confirmation.
+
 ## [0.22.0] - 2026-12-24
 
 ### Added

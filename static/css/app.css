@@ -3568,6 +3568,9 @@ body[data-season-active="true"] .hero-banner::after {
 .season-card {
   text-align: left;
   position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .season-card-head {
@@ -3576,6 +3579,14 @@ body[data-season-active="true"] .hero-banner::after {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  flex-wrap: wrap;
+}
+
+.season-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .season-dates-note {
@@ -3584,8 +3595,55 @@ body[data-season-active="true"] .hero-banner::after {
   margin-top: 2px;
 }
 
+.season-celebration-box {
+  font-size: 0.78rem;
+  line-height: 1.42;
+  color: var(--ink);
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+}
+
+.season-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.season-editor-card {
+  padding: 16px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--primary) 5%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+}
+
+.season-guide-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.season-guide-note {
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border));
+  color: var(--ink);
+}
+
 @media (max-width: 720px) {
   .biz-automation-grid {
     grid-template-columns: 1fr;
+  }
+  .season-guide-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
