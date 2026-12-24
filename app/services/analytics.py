@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Capture, DailyChapter, Decision, Entity, EntityMention, LifeSignal, User
 from app.security import get_user_vault
 from app.services.automation import compute_burnout_early_warning, compute_due_decision_reminders, list_weekly_reviews
+from app.services.companion import compute_graceful_streak
 from app.services.defaults import load_default_pillars
 
 
@@ -147,18 +148,17 @@ async def compute_personal_analytics(
             }
         )
 
-    # Streak calculation anchored to the selected window's end date (or today)
+    # Streak calculation (strict + Sabbath-aware graceful streak) anchored to window end date
     all_dates_res = await db.execute(
         select(DailyChapter.entry_date)
         .where(DailyChapter.user_id == user.id)
         .order_by(DailyChapter.entry_date.desc())
     )
     logged_dates = set(all_dates_res.scalars().all())
-    streak = 0
-    cursor_day = until
-    while cursor_day in logged_dates:
-        streak += 1
-        cursor_day -= timedelta(days=1)
+    rhythm_cfg = (user.studio_config or {}).get("rhythm") if isinstance(user.studio_config, dict) else {}
+    sabbath_mode = str((rhythm_cfg or {}).get("sabbath_mode") or "flexible")
+    streak_meta = compute_graceful_streak(logged_dates, anchor=until, sabbath_mode=sabbath_mode)
+    streak = streak_meta["graceful_streak"] if sabbath_mode != "strict" else streak_meta["strict_streak"]
 
     captures_count = int(
         (
@@ -228,6 +228,11 @@ async def compute_personal_analytics(
         "days_logged": len(chapters),
         "captures_count": captures_count,
         "current_streak": streak,
+        "graceful_streak": streak_meta["graceful_streak"],
+        "strict_streak": streak_meta["strict_streak"],
+        "sabbath_mode": streak_meta["sabbath_mode"],
+        "sabbath_label": streak_meta["label"],
+        "pause_days_remaining_this_week": streak_meta["pause_days_remaining_this_week"],
         "total_signals": len(signals),
         "avg_energy": _avg([c.energy_am for c in chapters if c.energy_am is not None]),
         "avg_mood": _avg([c.mood_pm for c in chapters if c.mood_pm is not None]),

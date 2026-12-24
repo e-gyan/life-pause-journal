@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.23.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.24.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -122,6 +122,7 @@
 
       <div class="top-nav-right">
         <button type="button" id="btn-sync-status" class="sync-pill hidden" title="Offline sync status"></button>
+        <button type="button" id="btn-lock-app" class="btn btn-soft btn-sm hidden" title="Lock private journal screen">🔒 Lock</button>
         <span id="user-greeting" class="user-pill"></span>
         <button type="button" id="btn-logout" class="btn btn-ghost btn-sm">Sign Out</button>
       </div>
@@ -157,6 +158,9 @@
         <div class="today-grid">
           <!-- Left Column: Capture Composer and Stream -->
           <div class="stack-lg">
+            <!-- 2027 Human-Intelligent Companion Card (Adaptive Rhythm, Grounded Prompt, Carryovers, Flashback) -->
+            <article id="today-companion-card" class="card companion-card hidden"></article>
+
             <article class="card composer-card">
               <div class="card-header">
                 <div class="composer-title-group">
@@ -391,6 +395,7 @@
               <button type="button" class="seg-btn" data-analytics-panel="rhythm">Rhythm</button>
               <button type="button" class="seg-btn" data-analytics-panel="entities">People and Energy</button>
               <button type="button" class="seg-btn" data-analytics-panel="search">Ask My Year</button>
+              <button type="button" class="seg-btn" data-analytics-panel="book">Chapters Book</button>
             </div>
           </div>
 
@@ -443,6 +448,55 @@
               <button type="button" class="viz-pill-btn" data-ask-prompt="What recurring blockers or friction appeared lately?">Recurring blockers</button>
             </div>
             <div id="year-search-results" class="stack-sm"></div>
+          </article>
+
+          <article class="card stack-md hub-panel hidden" data-analytics-view="book">
+            <div class="card-header">
+              <div>
+                <h3>Chapters of 2027 Book</h3>
+                <p class="muted-label">Compile any month, quarter, or full year into a printable PDF or Markdown personal and executive memoir.</p>
+              </div>
+              <div class="btn-group">
+                <button type="button" id="btn-book-download-md" class="btn btn-secondary btn-sm">Download Markdown</button>
+                <button type="button" id="btn-book-print-pdf" class="btn btn-primary btn-sm">Print or Save PDF</button>
+              </div>
+            </div>
+            <div class="book-controls-bar">
+              <label class="field">
+                <span>Year</span>
+                <select id="book-year-select">
+                  <option value="2027">2027</option>
+                  <option value="2026" selected>2026</option>
+                  <option value="2028">2028</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Chapter Period</span>
+                <select id="book-period-select">
+                  <option value="YEAR">Full Year</option>
+                  <option value="Q1">Q1 (Jan to Mar)</option>
+                  <option value="Q2">Q2 (Apr to Jun)</option>
+                  <option value="Q3">Q3 (Jul to Sep)</option>
+                  <option value="Q4">Q4 (Oct to Dec)</option>
+                  <option value="M01">January</option>
+                  <option value="M02">February</option>
+                  <option value="M03">March</option>
+                  <option value="M04">April</option>
+                  <option value="M05">May</option>
+                  <option value="M06">June</option>
+                  <option value="M07">July</option>
+                  <option value="M08">August</option>
+                  <option value="M09">September</option>
+                  <option value="M10">October</option>
+                  <option value="M11">November</option>
+                  <option value="M12">December</option>
+                </select>
+              </label>
+              <button type="button" id="btn-book-compile" class="btn btn-soft btn-sm">Compile Chapter</button>
+            </div>
+            <div id="chapters-book-preview" class="book-preview-sheet stack-sm">
+              <p class="muted-label">Select a year and period to compile your Chapters Book.</p>
+            </div>
           </article>
         </div>
       </section>
@@ -869,10 +923,49 @@
             </div>
 
             <div class="privacy-section stack-sm">
-              <h4>GDPR Data Portability and Erasure</h4>
-              <p class="muted-label">Export your complete decrypted journal in portable JSON (GDPR Article 20) or cryptographically shred your key and erase your account (GDPR Article 17).</p>
+              <div class="card-header">
+                <h4>2027 Habit Rhythm (Graceful Streaks and Sabbath Mode)</h4>
+                <span id="rhythm-sabbath-pill" class="art-chip">Sabbath Safe</span>
+              </div>
+              <p class="muted-label">Protect joyful consistency all year: allow 1 planned rest day per week or a dedicated Sabbath day without breaking your streak.</p>
+              <div class="segmented" id="rhythm-sabbath-selector">
+                <button type="button" class="seg-btn active" data-sabbath-mode="flexible">Flexible (1 Pause/Wk)</button>
+                <button type="button" class="seg-btn" data-sabbath-mode="sunday">Sunday Sabbath</button>
+                <button type="button" class="seg-btn" data-sabbath-mode="saturday">Saturday Sabbath</button>
+                <button type="button" class="seg-btn" data-sabbath-mode="strict">Strict Daily</button>
+              </div>
+            </div>
+
+            <div class="privacy-section stack-sm">
+              <div class="card-header">
+                <h4>Quick Privacy Lock (PIN and Biometric Passkey)</h4>
+                <span id="pin-lock-status-pill" class="art-chip">Unlocked</span>
+              </div>
+              <p class="muted-label">Shield private reflections on shared phones or in public with a local salted PIN lock and optional device biometric passkey unlock.</p>
+              <div class="inline-add">
+                <input type="password" id="pin-lock-input" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" placeholder="Set 4 to 6 digit PIN">
+                <button type="button" id="btn-save-pin-lock" class="btn btn-secondary btn-sm">Enable PIN Lock</button>
+                <button type="button" id="btn-enable-passkey-lock" class="btn btn-soft btn-sm">Add Biometric Passkey</button>
+                <button type="button" id="btn-clear-pin-lock" class="btn btn-ghost btn-sm hidden">Disable Lock</button>
+              </div>
+              <label class="privacy-toggle-row">
+                <div>
+                  <strong>Auto-Lock When Leaving Tab or App</strong>
+                  <div class="muted-label">Automatically lock screen when you switch apps or minimize the browser (requires PIN lock enabled).</div>
+                </div>
+                <input type="checkbox" id="pin-autolock-toggle">
+              </label>
+            </div>
+
+            <div class="privacy-section stack-sm">
+              <h4>GDPR Data Portability, Snapshot Restore, and Erasure</h4>
+              <p class="muted-label">Export your complete decrypted journal in portable JSON (GDPR Article 20), restore an encrypted backup snapshot anytime, or erase your account (GDPR Article 17).</p>
               <div class="btn-group">
                 <button type="button" id="btn-gdpr-export" class="btn btn-secondary btn-sm">Export All Data</button>
+                <label class="btn btn-soft btn-sm file-btn">
+                  Restore / Import Snapshot
+                  <input type="file" id="gdpr-import-file" accept="application/json,.json" hidden>
+                </label>
                 <button type="button" id="btn-gdpr-erase" class="btn btn-danger btn-sm">Erase Account</button>
               </div>
             </div>
@@ -1057,8 +1150,54 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.23.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.23.0" defer></script>
-  <script src="/static/js/app.js?v=0.23.0" defer></script>
+  <!-- People and Relationship Memory Card Modal -->
+  <div id="person-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="person-modal-title">
+    <div class="modal-card person-modal-card">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="card-header">
+        <div>
+          <h3 id="person-modal-title">@Person</h3>
+          <p id="person-modal-subtitle" class="muted-label">Loading relationship memory...</p>
+        </div>
+        <span id="person-verdict-pill" class="art-chip">Steady</span>
+      </div>
+      <div id="person-stats-row" class="chip-row"></div>
+      <div id="person-promises-section" class="stack-sm hidden">
+        <strong>Recent Promises and Follow-Ups</strong>
+        <div id="person-promises-list" class="stack-sm"></div>
+      </div>
+      <div class="stack-sm">
+        <strong>Shared History</strong>
+        <div id="person-history-list" class="stack-sm person-history-list"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="btn-person-search-stream" class="btn btn-soft btn-sm">Open in Journal Stream</button>
+        <button type="button" id="btn-person-close" class="btn btn-primary btn-sm">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Privacy Lock Full-Screen Glass Overlay -->
+  <div id="privacy-lock-overlay" class="privacy-lock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="privacy-lock-title">
+    <div class="privacy-lock-card stack-md">
+      <img src="/static/assets/art/icon.svg" alt="Life Pause" width="40" height="40">
+      <div>
+        <h3 id="privacy-lock-title">Journal Locked</h3>
+        <p class="muted-label">Enter your PIN or use device biometrics to view your reflections.</p>
+      </div>
+      <form id="privacy-unlock-form" class="stack-sm">
+        <input type="password" id="privacy-unlock-pin" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" placeholder="Enter PIN" autocomplete="off">
+        <p id="privacy-unlock-error" class="error-text hidden"></p>
+        <div class="btn-group" style="justify-content:center">
+          <button type="submit" class="btn btn-primary btn-sm">Unlock</button>
+          <button type="button" id="btn-unlock-biometric" class="btn btn-secondary btn-sm hidden">Use Biometric / Passkey</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/js/offline.js?v=0.24.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.24.0" defer></script>
+  <script src="/static/js/app.js?v=0.24.0" defer></script>
 </body>
 </html>

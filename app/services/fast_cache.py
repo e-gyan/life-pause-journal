@@ -48,3 +48,11 @@ def clear_all_fast_cache() -> None:
     """Clear the entire read cache (used in automated tests)."""
     with _CACHE_LOCK:
         _CACHE_STORE.clear()
+
+
+def fast_cache_stats() -> dict[str, int]:
+    """Return lightweight observability stats for the in-memory read cache."""
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        live = sum(1 for exp, _ in _CACHE_STORE.values() if exp >= now)
+        return {"entries": live, "max_entries": _MAX_ENTRIES}

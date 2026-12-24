@@ -3647,3 +3647,175 @@ body[data-season-active="true"] .hero-banner::after {
     align-items: stretch;
   }
 }
+
+/* =========================================================================
+   2027 Human-Intelligent Suite: Companion, Flashback, People Dossier, Book, Lock
+   ========================================================================= */
+.companion-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-left: 5px solid var(--primary);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 7%, var(--surface)) 0%, var(--surface) 72%);
+}
+
+.companion-prompt-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--secondary) 9%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--secondary) 26%, var(--border));
+  font-size: 0.88rem;
+}
+
+.stalled-outcome-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 11%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
+}
+
+.stalled-outcome-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+}
+
+.flashback-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--primary) 7%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
+  font-size: 0.85rem;
+}
+
+.evening-pulse-glow {
+  border-color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface)) !important;
+  color: var(--ink) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.fmt-mention-btn {
+  border: none;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 13%, transparent);
+  color: var(--primary);
+  font-weight: 600;
+  transition: background 0.16s ease, transform 0.16s ease;
+}
+
+.fmt-mention-btn:hover {
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+  transform: translateY(-1px);
+}
+
+.book-controls-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.book-preview-sheet {
+  padding: 20px;
+  border-radius: 18px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  line-height: 1.6;
+}
+
+.book-section-block {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.person-modal-card {
+  max-width: 600px;
+}
+
+.person-history-list {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.person-history-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+
+.privacy-lock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--canvas) 78%, rgba(12, 16, 20, 0.55));
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+.privacy-lock-card {
+  width: min(380px, 100%);
+  padding: 28px 24px;
+  border-radius: 26px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 24px 60px rgba(15, 23, 30, 0.25);
+  text-align: center;
+  align-items: center;
+}
+
+.privacy-lock-card input {
+  text-align: center;
+  font-size: 1.2rem;
+  letter-spacing: 0.28em;
+}
+
+@media print {
+  .top-nav,
+  .hero-banner,
+  .mobile-dock,
+  .reader-topbar,
+  .book-controls-bar,
+  .analytics-filter-bar,
+  #analytics-kpis,
+  #analytics-period-summary,
+  #analytics-burnout-banner,
+  .btn,
+  .modal-backdrop,
+  .privacy-lock-overlay {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+    color: #111111 !important;
+  }
+  .book-preview-sheet {
+    border: none !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
+  }
+}

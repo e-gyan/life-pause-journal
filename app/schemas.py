@@ -220,3 +220,8 @@ class DailyChapterOut(BaseModel):
     sentiment_avg: Optional[float] = None
     dominant_pillar: Optional[str] = None
     captures: list[CaptureOut] = []
+
+
+class SnapshotImportRequest(BaseModel):
+    snapshot: dict[str, Any]
+    restore_preferences: bool = False

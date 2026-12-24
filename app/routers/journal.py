@@ -33,6 +33,7 @@ from app.schemas import (
     ThemeBriefRequest,
 )
 from app.security import PIIVault, get_user_vault, get_vault
+from app.services.companion import build_daily_companion_brief
 from app.services.defaults import is_external_ai_allowed, load_default_pillars, resolve_privacy_config
 from app.services.extractor import (
     AUDIO_MIME_BY_EXT,
@@ -134,6 +135,24 @@ async def _get_or_create_chapter(db: AsyncSession, user_id: str, entry_date: dat
         db.add(chapter)
         await db.flush()
     return chapter
+
+
+@router.get("/rhythm-brief")
+async def get_daily_rhythm_brief(
+    target_date: Optional[date] = Query(default=None),
+    local_hour: Optional[int] = Query(default=None, ge=0, le=23),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return adaptive time-of-day rhythm, grounded personal prompts, stalled outcomes, flashback, and graceful streak."""
+    resolved_date = target_date or date.today()
+    ckey = f"rhythm_brief:{resolved_date.isoformat()}:{local_hour}"
+    cached = cache_get(user.id, ckey)
+    if cached is not None:
+        return cached
+    data = await build_daily_companion_brief(db, user, target_date=resolved_date, local_hour=local_hour)
+    cache_set(user.id, ckey, data, ttl_sec=20.0)
+    return data
 
 
 @router.get("/chapter/{entry_date}", response_model=DailyChapterOut)

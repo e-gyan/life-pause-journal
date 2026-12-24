@@ -95,7 +95,7 @@ function formatInlineMarkdown(escapedLine) {
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>")
     .replace(/(^|\s)(#[A-Za-z][A-Za-z0-9_-]{1,30})/g, '$1<span class="fmt-tag">$2</span>')
-    .replace(/(^|\s)(@[A-Z][A-Za-z0-9_-]{1,30})/g, '$1<span class="fmt-mention">$2</span>');
+    .replace(/(^|\s)(@[A-Z][A-Za-z0-9_-]{1,30})/g, '$1<button type="button" class="fmt-mention fmt-mention-btn" data-open-person="$2" title="Open Relationship Memory Card">$2</button>');
 }
 
 function renderFormattedText(raw) {
@@ -1439,8 +1439,500 @@ async function loadChapter() {
     const merged = await mergePendingIntoChapter(chapter, targetDate);
     state.chapter = merged;
     renderChapter(merged);
+    loadDailyCompanionBrief();
   } catch (err) {
     if (reqId === chapterReqSeq && !fastCached) toast(err.message);
+  }
+}
+
+/* =========================================================================
+   2027 Human-Intelligent Suite: Companion, Flashback, People Dossier, Book, Lock
+   ========================================================================= */
+const dismissedStalledOutcomes = new Set();
+let lastChaptersBookData = null;
+
+async function addOutcomeQuick(title, domain = "personal") {
+  if (!title || !state.chapter) return;
+  const list = (state.chapter.top_outcomes || []).slice();
+  if (list.length >= 3) {
+    toast("Top 3 Outcomes are already full; complete or remove one first.");
+    return;
+  }
+  list.push({ id: "o" + Date.now(), title: title.slice(0, 200), domain: domain || "personal", done: false });
+  state.chapter.top_outcomes = list;
+  renderOutcomes(list);
+  await savePulse(true);
+  loadDailyCompanionBrief();
+}
+
+function renderDailyCompanionCard(brief) {
+  const host = $("today-companion-card");
+  if (!host || !brief) return;
+
+  // Evening closeout soft glow
+  const closeoutBtn = $("btn-evening-closeout");
+  if (closeoutBtn) {
+    closeoutBtn.classList.toggle("evening-pulse-glow", Boolean(brief.highlight_closeout));
+  }
+
+  // Graceful streak badge update
+  if (brief.streak && $("hero-streak-badge")) {
+    const st = brief.streak;
+    const sabbathTag = st.sabbath_mode !== "strict" ? " ; Sabbath Safe" : "";
+    $("hero-streak-badge").textContent = `${st.graceful_streak}-day rhythm${sabbathTag}`;
+  }
+
+  const promptObj = (brief.adaptive_prompts || [])[0] || null;
+  const carryovers = brief.yesterday_carryovers || [];
+  const stalled = (brief.stalled_outcomes || []).filter((s) => !dismissedStalledOutcomes.has(s.title));
+  const fb = brief.flashback || null;
+
+  const promptHtml = promptObj
+    ? `
+      <div class="companion-prompt-box">
+        <div><strong>Adaptive Cue:</strong> ${escapeHtml(promptObj.text)}</div>
+        <button type="button" class="btn btn-soft btn-sm" data-use-prompt-pillar="${escapeHtml(promptObj.pillar_id || "")}">Write Now</button>
+      </div>`
+    : "";
+
+  const carryoverHtml =
+    brief.phase === "morning" && carryovers.length
+      ? `
+      <div class="stalled-outcome-box">
+        <strong>From Yesterday's Top Outcomes</strong>
+        ${carryovers
+          .map(
+            (c) => `
+          <div class="stalled-outcome-item">
+            <span>${escapeHtml(c.title)} <span class="muted-label">(${escapeHtml(c.domain)})</span></span>
+            <button type="button" class="btn btn-secondary btn-sm" data-carry-bring="${escapeHtml(c.title)}" data-carry-domain="${escapeHtml(c.domain)}">Bring Today</button>
+          </div>`
+          )
+          .join("")}
+      </div>`
+      : "";
+
+  const stalledHtml = stalled.length
+    ? `
+      <div class="stalled-outcome-box">
+        <strong>Outcome Carryover Intelligence (3+ Days Deferred)</strong>
+        ${stalled
+          .map(
+            (s) => `
+          <div class="stalled-outcome-item">
+            <span><strong>${escapeHtml(s.title)}</strong> <span class="muted-label">(${s.days_carried} days)</span></span>
+            <div class="btn-group">
+              <button type="button" class="btn btn-secondary btn-sm" data-stall-break="${escapeHtml(s.title)}" data-stall-domain="${escapeHtml(s.domain)}">Break Smaller</button>
+              <button type="button" class="btn btn-soft btn-sm" data-stall-delegate="${escapeHtml(s.title)}">Delegate</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-stall-drop="${escapeHtml(s.title)}">Drop</button>
+            </div>
+          </div>`
+          )
+          .join("")}
+      </div>`
+    : "";
+
+  const flashbackHtml = fb
+    ? `
+      <div class="flashback-box">
+        <div class="card-header">
+          <strong>✦ Reflection Flashback ; ${escapeHtml(fb.label)} (${escapeHtml(fb.entry_date)})</strong>
+          <button type="button" class="btn btn-soft btn-sm" data-flashback-date="${escapeHtml(fb.entry_date)}">Open Day →</button>
+        </div>
+        <div class="muted-label">${escapeHtml(fb.excerpt)}</div>
+      </div>`
+    : "";
+
+  const sabbathChip = brief.streak
+    ? `<span class="art-chip">${escapeHtml(brief.streak.label)}</span>`
+    : "";
+
+  host.innerHTML = `
+    <div class="card-header">
+      <div>
+        <h4>${escapeHtml(brief.phase_title || "Daily Rhythm")}</h4>
+        <p class="muted-label">${escapeHtml(brief.phase_guidance || "")}</p>
+      </div>
+      <div class="btn-group">
+        ${sabbathChip}
+        ${brief.highlight_closeout ? '<button type="button" class="btn btn-primary btn-sm" data-companion-closeout="1">Start 30s Closeout</button>' : ""}
+      </div>
+    </div>
+    ${promptHtml}
+    ${carryoverHtml}
+    ${stalledHtml}
+    ${flashbackHtml}`;
+  host.classList.remove("hidden");
+
+  host.onclick = async (ev) => {
+    const promptBtn = ev.target.closest("[data-use-prompt-pillar]");
+    if (promptBtn) {
+      const pid = promptBtn.dataset.usePromptPillar;
+      if (pid && $("pillar-hint")) $("pillar-hint").value = pid;
+      if ($("capture-input")) $("capture-input").focus();
+      return;
+    }
+    const bringBtn = ev.target.closest("[data-carry-bring]");
+    if (bringBtn) {
+      await addOutcomeQuick(bringBtn.dataset.carryBring, bringBtn.dataset.carryDomain);
+      toast("Carried outcome into today's Top 3.");
+      return;
+    }
+    const breakBtn = ev.target.closest("[data-stall-break]");
+    if (breakBtn) {
+      const orig = breakBtn.dataset.stallBreak;
+      dismissedStalledOutcomes.add(orig);
+      await addOutcomeQuick(`First 15m step: ${orig}`, breakBtn.dataset.stallDomain);
+      toast("Broken into a small 15-minute starter step.");
+      return;
+    }
+    const delBtn = ev.target.closest("[data-stall-delegate]");
+    if (delBtn) {
+      const orig = delBtn.dataset.stallDelegate;
+      dismissedStalledOutcomes.add(orig);
+      if ($("capture-input")) {
+        $("capture-input").value = `Delegated outcome "${orig}" to @`;
+        $("capture-input").focus();
+      }
+      renderDailyCompanionCard(brief);
+      toast("Ready to tag the teammate you are delegating to.");
+      return;
+    }
+    const dropBtn = ev.target.closest("[data-stall-drop]");
+    if (dropBtn) {
+      const orig = dropBtn.dataset.stallDrop;
+      dismissedStalledOutcomes.add(orig);
+      renderDailyCompanionCard(brief);
+      toast(`Intentionally dropped "${orig}" to protect focus.`);
+      return;
+    }
+    const fbBtn = ev.target.closest("[data-flashback-date]");
+    if (fbBtn) {
+      state.activeDate = fbBtn.dataset.flashbackDate;
+      updateHeroDate();
+      loadChapter();
+      return;
+    }
+    if (ev.target.closest("[data-companion-closeout]")) {
+      openEveningCloseoutModal();
+    }
+  };
+}
+
+async function loadDailyCompanionBrief() {
+  if (!state.user) return;
+  try {
+    const hour = new Date().getHours();
+    const brief = await api(
+      `/api/journal/rhythm-brief?target_date=${encodeURIComponent(state.activeDate)}&local_hour=${hour}`
+    );
+    renderDailyCompanionCard(brief);
+  } catch (_) {}
+}
+
+async function openPersonDossier(rawName) {
+  const clean = String(rawName || "").replace(/^@+/, "").trim();
+  if (!clean) return;
+  const modal = $("person-modal");
+  if (!modal) return;
+  $("person-modal-title").textContent = `@${clean}`;
+  $("person-modal-subtitle").textContent = "Loading relationship memory card...";
+  $("person-stats-row").innerHTML = "";
+  $("person-promises-section").classList.add("hidden");
+  $("person-history-list").innerHTML = '<p class="muted-label">Loading shared history...</p>';
+  modal.classList.remove("hidden");
+  if ($("btn-person-search-stream")) {
+    $("btn-person-search-stream").onclick = () => {
+      closePersonModal();
+      state.refStreamQuery = clean;
+      if ($("stream-search-input")) $("stream-search-input").value = clean;
+      switchView("stream");
+      openThemeReader("all");
+    };
+  }
+
+  try {
+    const data = await api(`/api/analytics/people/${encodeURIComponent(clean)}`);
+    $("person-modal-title").textContent = `@${data.name}`;
+    $("person-modal-subtitle").textContent = data.last_seen
+      ? `First noted ${data.first_seen} ; Last interaction ${data.last_seen}`
+      : "No recorded entries mentioning this person yet.";
+    if ($("person-verdict-pill")) {
+      $("person-verdict-pill").textContent = `${data.energy_verdict} (${data.avg_energy_impact >= 0 ? "+" : ""}${data.avg_energy_impact} energy)`;
+    }
+    $("person-stats-row").innerHTML = [
+      `<span class="art-chip">${data.mention_count} ${data.mention_count === 1 ? "mention" : "mentions"}</span>`,
+      `<span class="art-chip">Sentiment ${data.avg_sentiment >= 0 ? "+" : ""}${data.avg_sentiment}</span>`,
+      ...Object.entries(data.domain_breakdown || {}).map(([dom, cnt]) => `<span class="art-chip">${escapeHtml(dom)}: ${cnt}</span>`),
+    ].join("");
+
+    const promises = data.promises_and_followups || [];
+    if (promises.length) {
+      $("person-promises-section").classList.remove("hidden");
+      $("person-promises-list").innerHTML = promises
+        .map(
+          (p) => `
+          <div class="person-history-item">
+            <div class="card-header">
+              <strong>${escapeHtml(p.entry_date)}</strong>
+              <button type="button" class="btn btn-ghost btn-sm" data-person-jump="${escapeHtml(p.entry_date)}">Open Day</button>
+            </div>
+            <div>${escapeHtml(p.text)}</div>
+          </div>`
+        )
+        .join("");
+    } else {
+      $("person-promises-section").classList.add("hidden");
+    }
+
+    const hist = data.history || [];
+    $("person-history-list").innerHTML = hist.length
+      ? hist
+          .map(
+            (h) => `
+            <div class="person-history-item">
+              <div class="card-header">
+                <span class="muted-label"><strong>${escapeHtml(h.entry_date)}</strong> ; ${escapeHtml(h.domain)}${h.is_pinned ? " ; ★ Pinned" : ""}</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-person-jump="${escapeHtml(h.entry_date)}">Open Day</button>
+              </div>
+              <div>${escapeHtml(h.raw_text)}</div>
+            </div>`
+          )
+          .join("")
+      : '<p class="muted-label">Tag @' + escapeHtml(clean) + ' in Quick Capture to build this relationship memory card.</p>';
+  } catch (err) {
+    $("person-history-list").innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function closePersonModal() {
+  const modal = $("person-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+function renderChaptersBook(book) {
+  const host = $("chapters-book-preview");
+  if (!host || !book) return;
+  lastChaptersBookData = book;
+  const st = book.stats || {};
+
+  const gemsHtml = (book.pinned_gems || []).length
+    ? book.pinned_gems
+        .map((g) => `<div class="person-history-item"><strong>${escapeHtml(g.entry_date)}</strong> (${escapeHtml(g.domain)}): ${escapeHtml(g.text)}</div>`)
+        .join("")
+    : (book.headlines || []).length
+      ? book.headlines.map((h) => `<div class="person-history-item"><strong>${escapeHtml(h.entry_date)}:</strong> ${escapeHtml(h.headline)}</div>`).join("")
+      : '<p class="muted-label">Pin meaningful entries or write chapter headlines to highlight them here.</p>';
+
+  const themesHtml = (book.theme_trajectories || []).length
+    ? book.theme_trajectories
+        .map(
+          (t) => `
+          <div class="person-history-item" style="border-left:4px solid ${escapeHtml(t.color || "#D95D39")}">
+            <strong>${escapeHtml(t.name)}</strong> <span class="muted-label">(${t.count} signals ; ${t.share_pct}% share)</span>
+            ${(t.highlights || []).map((hi) => `<div class="muted-label">• [${escapeHtml(hi.entry_date)}] ${escapeHtml(hi.title)}</div>`).join("")}
+          </div>`
+        )
+        .join("")
+    : '<p class="muted-label">No Life Theme signals recorded in this window yet.</p>';
+
+  const winsHtml = (book.business_wins || []).length
+    ? book.business_wins
+        .slice(0, 10)
+        .map((w) => `<div class="person-history-item"><strong>${escapeHtml(w.entry_date)}</strong> (Value ${w.business_value_score}/5): ${escapeHtml(w.title)}</div>`)
+        .join("")
+    : '<p class="muted-label">No business wins recorded in this period yet.</p>';
+
+  const decsHtml = (book.decisions || []).length
+    ? book.decisions
+        .map(
+          (d) => `
+          <div class="person-history-item">
+            <strong>[${escapeHtml(d.entry_date)}] ${escapeHtml(d.title)}</strong>
+            <div class="muted-label">Confidence ${d.confidence_score}/10${d.outcome_score != null ? ` ; Outcome ${d.outcome_score}/5` : " ; Open"}</div>
+            ${d.actual_outcome ? `<div>Outcome: ${escapeHtml(d.actual_outcome)}</div>` : ""}
+          </div>`
+        )
+        .join("")
+    : '<p class="muted-label">No strategic decisions recorded in this period yet.</p>';
+
+  host.innerHTML = `
+    <div>
+      <h3>${escapeHtml(book.title)}</h3>
+      <p class="muted-label">${escapeHtml(book.start_date)} to ${escapeHtml(book.end_date)} ; ${st.days_logged || 0} days logged ; ${st.captures_count || 0} entries ; ${st.total_deep_work || 0}h deep work ; ${st.outcomes_completion_pct || 0}% outcomes hit</p>
+    </div>
+    <div class="book-section-block stack-sm">
+      <h4>1. Defining Headlines and Pinned Gems</h4>
+      ${gemsHtml}
+    </div>
+    <div class="book-section-block stack-sm">
+      <h4>2. Life Theme Trajectories</h4>
+      ${themesHtml}
+    </div>
+    <div class="book-section-block stack-sm">
+      <h4>3. Business Wins and Strategic Signals</h4>
+      ${winsHtml}
+    </div>
+    <div class="book-section-block stack-sm">
+      <h4>4. Decision Ledger and Calibration</h4>
+      ${decsHtml}
+    </div>`;
+}
+
+async function loadChaptersBook() {
+  if (!state.user) return;
+  const year = ($("book-year-select") && $("book-year-select").value) || String(new Date().getFullYear());
+  const period = ($("book-period-select") && $("book-period-select").value) || "YEAR";
+  const host = $("chapters-book-preview");
+  if (host) host.innerHTML = '<p class="muted-label">Compiling your Chapters Book...</p>';
+  try {
+    const book = await api(`/api/analytics/chapters-book?year=${encodeURIComponent(year)}&period=${encodeURIComponent(period)}`);
+    renderChaptersBook(book);
+  } catch (err) {
+    if (host) host.innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+/* Quick Privacy Lock (Salted SHA-256 PIN + Optional Device WebAuthn Passkey) */
+function pinStorageKey() {
+  return state.user ? `lpj_privacy_lock_${state.user.id}` : null;
+}
+
+function getPinLockConfig() {
+  const key = pinStorageKey();
+  if (!key) return null;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function savePinLockConfig(cfg) {
+  const key = pinStorageKey();
+  if (!key) return;
+  if (!cfg) localStorage.removeItem(key);
+  else localStorage.setItem(key, JSON.stringify(cfg));
+}
+
+async function hashPinWithSalt(pin, salt) {
+  const data = new TextEncoder().encode(`${salt}:${pin}`);
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function renderPinLockStatus() {
+  const cfg = getPinLockConfig();
+  const enabled = Boolean(cfg && cfg.pinHash);
+  if ($("btn-lock-app")) $("btn-lock-app").classList.toggle("hidden", !enabled);
+  if ($("btn-clear-pin-lock")) $("btn-clear-pin-lock").classList.toggle("hidden", !enabled);
+  if ($("pin-autolock-toggle")) $("pin-autolock-toggle").checked = Boolean(cfg && cfg.autoLock);
+  if ($("pin-lock-status-pill")) {
+    $("pin-lock-status-pill").textContent = enabled
+      ? (cfg.passkeyId ? "PIN + Biometric Active" : "PIN Lock Active")
+      : "Disabled";
+  }
+}
+
+function lockAppScreen() {
+  const cfg = getPinLockConfig();
+  if (!cfg || !cfg.pinHash) return;
+  const overlay = $("privacy-lock-overlay");
+  if (!overlay) return;
+  if ($("privacy-unlock-pin")) $("privacy-unlock-pin").value = "";
+  if ($("privacy-unlock-error")) $("privacy-unlock-error").classList.add("hidden");
+  if ($("btn-unlock-biometric")) {
+    $("btn-unlock-biometric").classList.toggle("hidden", !cfg.passkeyId);
+  }
+  overlay.classList.remove("hidden");
+  if ($("privacy-unlock-pin")) $("privacy-unlock-pin").focus();
+}
+
+function unlockAppScreen() {
+  const overlay = $("privacy-lock-overlay");
+  if (overlay) overlay.classList.add("hidden");
+  if ($("privacy-unlock-pin")) $("privacy-unlock-pin").value = "";
+}
+
+function b64UrlEncode(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function b64UrlDecode(str) {
+  const pad = "=".repeat((4 - (str.length % 4)) % 4);
+  const b64 = (str + pad).replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) arr[i] = bin.charCodeAt(i);
+  return arr.buffer;
+}
+
+async function registerBiometricPasskey() {
+  const cfg = getPinLockConfig();
+  if (!cfg || !cfg.pinHash) {
+    toast("Enable a 4 to 6 digit PIN lock first as your fallback.");
+    return;
+  }
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    toast("Biometric Passkey is not supported on this browser; PIN lock remains active.");
+    return;
+  }
+  try {
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const userIdBytes = new TextEncoder().encode(state.user.id.slice(0, 32));
+    const cred = await navigator.credentials.create({
+      publicKey: {
+        challenge,
+        rp: { name: "Life Pause Journal" },
+        user: {
+          id: userIdBytes,
+          name: state.user.email || "member",
+          displayName: state.user.full_name || "Journal Member",
+        },
+        pubKeyCredParams: [{ alg: -7, type: "public-key" }, { alg: -257, type: "public-key" }],
+        authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+        timeout: 45000,
+      },
+    });
+    if (cred && cred.rawId) {
+      cfg.passkeyId = b64UrlEncode(cred.rawId);
+      savePinLockConfig(cfg);
+      renderPinLockStatus();
+      toast("Biometric Passkey linked to Quick Privacy Lock.");
+    }
+  } catch (err) {
+    toast("Biometric setup cancelled or unavailable on this device.");
+  }
+}
+
+async function unlockWithBiometricPasskey() {
+  const cfg = getPinLockConfig();
+  if (!cfg || !cfg.passkeyId || !navigator.credentials) return;
+  try {
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        allowCredentials: [{ type: "public-key", id: b64UrlDecode(cfg.passkeyId) }],
+        userVerification: "required",
+        timeout: 45000,
+      },
+    });
+    if (assertion) {
+      unlockAppScreen();
+      toast("Unlocked via device biometrics.");
+    }
+  } catch (_) {
+    if ($("privacy-unlock-error")) {
+      $("privacy-unlock-error").textContent = "Biometric verification cancelled; enter your PIN.";
+      $("privacy-unlock-error").classList.remove("hidden");
+    }
   }
 }
 
@@ -2552,6 +3044,15 @@ function setHubPanel(hub, panelKey) {
     if (hub === "studio" && panelKey === "privacy") {
       loadPrivacyVaultStatus();
     }
+    if (hub === "analytics" && panelKey === "book") {
+      if ($("book-year-select")) {
+        const curY = String(new Date().getFullYear());
+        if (Array.from($("book-year-select").options).some((o) => o.value === curY)) {
+          $("book-year-select").value = curY;
+        }
+      }
+      loadChaptersBook();
+    }
   }
 }
 
@@ -2610,6 +3111,15 @@ function renderAnalyticsBentoHub(data) {
         ? "Search every decrypted reflection, win, blocker, person, or strategic decision across your year."
         : getCachedCardCopy("analytics", "search", "Ask My Year", "Search every decrypted reflection, win, blocker, person, or strategic decision across your year."),
       foot: "Search Archive",
+    },
+    {
+      panel: "book",
+      color: "#1E3A6D",
+      title: "Chapters of 2027 Book",
+      badge: "PDF and Markdown",
+      isEmpty: false,
+      snippet: "Compile any month, quarter (Q1 to Q4), or full year into a clean printable personal and executive memoir.",
+      foot: "Compile Memoir",
     },
   ];
 
@@ -2855,7 +3365,8 @@ function applyPersonalAnalyticsPayload(data) {
     syncFilterInputs(data.start_date, data.end_date);
   }
   highlightActiveWindowButtons();
-  $("hero-streak-badge").textContent = `${data.kpis.current_streak}-day streak`;
+  const sabbathTag = data.kpis.sabbath_mode && data.kpis.sabbath_mode !== "strict" ? " ; Sabbath Safe" : "";
+  $("hero-streak-badge").textContent = `${data.kpis.current_streak}-day rhythm${sabbathTag}`;
 
   const pBar = $("analytics-period-summary");
   if (pBar && data.period_summary) {
@@ -2902,7 +3413,7 @@ async function loadPersonalAnalytics() {
 function renderAnalyticsKpis(k) {
   const tiles = [
     ["Days Logged", k.days_logged],
-    ["Current Streak", `${k.current_streak}d`],
+    [k.sabbath_mode && k.sabbath_mode !== "strict" ? "Graceful Rhythm" : "Current Streak", `${k.current_streak}d`],
     ["Signals Extracted", k.total_signals],
     ["Avg Energy", k.avg_energy != null ? `${k.avg_energy}/5` : "n/a"],
     ["Avg Focus", k.avg_focus != null ? `${k.avg_focus}/5` : "n/a"],
@@ -3316,6 +3827,7 @@ function renderEntityMatrix(entities) {
           <div class="muted-label">${active.mention_count} ${active.mention_count === 1 ? "mention" : "mentions"} ; Energy ${active.avg_energy_impact >= 0 ? "+" : ""}${active.avg_energy_impact} ; Sentiment ${active.avg_sentiment >= 0 ? "+" : ""}${active.avg_sentiment}</div>
           <div class="signal-inspector-detail">${escapeHtml(quadInsight)}</div>
           <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-sm" data-open-person="${escapeHtml(active.name)}">Memory Card</button>
             <button type="button" class="btn btn-soft btn-sm" data-entity-search="${escapeHtml(active.name)}">Search Notes →</button>
           </div>
         </div>
@@ -3522,7 +4034,16 @@ function renderPrivacyVault(data) {
     state.user.encryption_version = data.encryption_version || 1;
     state.user.token_version = data.token_version || 1;
     renderStudioBentoHub();
-  renderFestiveSeasonSettings();
+    renderFestiveSeasonSettings();
+    const sabbathMode = (state.user.studio_config && state.user.studio_config.rhythm && state.user.studio_config.rhythm.sabbath_mode) || "flexible";
+    document.querySelectorAll("#rhythm-sabbath-selector .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.sabbathMode === sabbathMode);
+    });
+    if ($("rhythm-sabbath-pill")) {
+      $("rhythm-sabbath-pill").textContent =
+        sabbathMode === "strict" ? "Strict Daily" : sabbathMode === "sunday" ? "Sunday Sabbath" : sabbathMode === "saturday" ? "Saturday Sabbath" : "Sabbath Safe (1/wk)";
+    }
+    renderPinLockStatus();
   }
 
   if ($("vault-encryption-pill")) {
@@ -3627,7 +4148,7 @@ function applyBusinessCockpitPayload(data) {
       .join("");
 
     $("biz-key-people").innerHTML = (briefing.key_people || [])
-      .map((p) => `<button type="button" class="biz-person-chip" data-biz-search="${escapeHtml(p.name)}">@${escapeHtml(p.name)} ; ${p.mentions}x</button>`)
+      .map((p) => `<button type="button" class="biz-person-chip" data-open-person="${escapeHtml(p.name)}" title="Open Relationship Memory Card">@${escapeHtml(p.name)} ; ${p.mentions}x</button>`)
       .join("");
 
     const mixBox = $("biz-signal-mix");
@@ -4148,6 +4669,7 @@ function onAuthenticated(profile) {
   populatePillarSelect();
   updateHeroDate();
   updateSyncStatusPill();
+  renderPinLockStatus();
   loadChapter();
   loadPersonalAnalytics();
   loadAiEngineStatus();
@@ -5735,6 +6257,186 @@ function bindEvents() {
       toast(err.message);
     }
   };
+
+  if ($("gdpr-import-file")) {
+    $("gdpr-import-file").onchange = async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const res = await api("/api/auth/import", {
+          method: "POST",
+          body: JSON.stringify({ snapshot: parsed, restore_preferences: false }),
+        });
+        toast(
+          `Snapshot restored: ${res.chapters_restored} chapters; ${res.captures_restored} entries; ${res.decisions_restored} decisions.`
+        );
+        loadChapter();
+        loadPersonalAnalytics();
+        loadPrivacyVaultStatus();
+      } catch (err) {
+        toast(`Import failed: ${err.message}`);
+      }
+      ev.target.value = "";
+    };
+  }
+
+  /* 2027 Habit Rhythm (Graceful Streaks and Sabbath Mode) */
+  if ($("rhythm-sabbath-selector")) {
+    $("rhythm-sabbath-selector").onclick = async (ev) => {
+      const btn = ev.target.closest("[data-sabbath-mode]");
+      if (!btn || !state.user) return;
+      const mode = btn.dataset.sabbathMode;
+      const nextCfg = Object.assign({}, state.user.studio_config, {
+        rhythm: { sabbath_mode: mode },
+      });
+      state.user.studio_config = nextCfg;
+      document.querySelectorAll("#rhythm-sabbath-selector .seg-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.sabbathMode === mode);
+      });
+      if ($("rhythm-sabbath-pill")) {
+        $("rhythm-sabbath-pill").textContent =
+          mode === "strict" ? "Strict Daily" : mode === "sunday" ? "Sunday Sabbath" : mode === "saturday" ? "Saturday Sabbath" : "Sabbath Safe (1/wk)";
+      }
+      try {
+        await api("/api/studio/preferences", {
+          method: "PATCH",
+          body: JSON.stringify({ studio_config: nextCfg }),
+        });
+        loadDailyCompanionBrief();
+        loadPersonalAnalytics();
+        toast("Habit rhythm mode saved.");
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  }
+
+  /* Chapters of 2027 Book Controls */
+  if ($("btn-book-compile")) $("btn-book-compile").onclick = loadChaptersBook;
+  if ($("book-year-select")) $("book-year-select").onchange = loadChaptersBook;
+  if ($("book-period-select")) $("book-period-select").onchange = loadChaptersBook;
+  if ($("btn-book-download-md")) {
+    $("btn-book-download-md").onclick = async () => {
+      if (!lastChaptersBookData) await loadChaptersBook();
+      if (!lastChaptersBookData || !lastChaptersBookData.markdown) return;
+      const blob = new Blob([lastChaptersBookData.markdown], { type: "text/markdown;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `chapters-${lastChaptersBookData.year}-${String(lastChaptersBookData.period || "year").toLowerCase()}.md`;
+      a.click();
+      toast("Chapters Book Markdown downloaded.");
+    };
+  }
+  if ($("btn-book-print-pdf")) {
+    $("btn-book-print-pdf").onclick = async () => {
+      if (!lastChaptersBookData) await loadChaptersBook();
+      window.print();
+    };
+  }
+
+  /* Global Delegated Click for Any @Name Relationship Memory Card */
+  document.addEventListener("click", (ev) => {
+    const personBtn = ev.target.closest("[data-open-person]");
+    if (personBtn) {
+      ev.stopPropagation();
+      openPersonDossier(personBtn.dataset.openPerson);
+      return;
+    }
+    const jumpBtn = ev.target.closest("[data-person-jump]");
+    if (jumpBtn) {
+      closePersonModal();
+      state.activeDate = jumpBtn.dataset.personJump;
+      switchView("today");
+      updateHeroDate();
+      loadChapter();
+    }
+  });
+  if ($("btn-person-close")) $("btn-person-close").onclick = closePersonModal;
+  if ($("person-modal")) {
+    $("person-modal").onclick = (ev) => {
+      if (ev.target === $("person-modal")) closePersonModal();
+    };
+  }
+
+  /* Quick Privacy Lock (PIN and Biometric Passkey) */
+  if ($("btn-lock-app")) $("btn-lock-app").onclick = lockAppScreen;
+  if ($("btn-save-pin-lock")) {
+    $("btn-save-pin-lock").onclick = async () => {
+      const pin = ($("pin-lock-input") && $("pin-lock-input").value.trim()) || "";
+      if (!/^\d{4,6}$/.test(pin)) {
+        toast("Enter a 4 to 6 digit numeric PIN.");
+        return;
+      }
+      const existing = getPinLockConfig() || {};
+      const salt = b64UrlEncode(crypto.getRandomValues(new Uint8Array(12)));
+      const pinHash = await hashPinWithSalt(pin, salt);
+      savePinLockConfig(
+        Object.assign({}, existing, {
+          salt,
+          pinHash,
+          autoLock: Boolean($("pin-autolock-toggle") && $("pin-autolock-toggle").checked),
+        })
+      );
+      if ($("pin-lock-input")) $("pin-lock-input").value = "";
+      renderPinLockStatus();
+      toast("Quick Privacy PIN Lock enabled.");
+    };
+  }
+  if ($("btn-enable-passkey-lock")) {
+    $("btn-enable-passkey-lock").onclick = registerBiometricPasskey;
+  }
+  if ($("btn-clear-pin-lock")) {
+    $("btn-clear-pin-lock").onclick = () => {
+      savePinLockConfig(null);
+      unlockAppScreen();
+      renderPinLockStatus();
+      toast("Quick Privacy Lock disabled.");
+    };
+  }
+  if ($("pin-autolock-toggle")) {
+    $("pin-autolock-toggle").onchange = () => {
+      const cfg = getPinLockConfig();
+      if (!cfg || !cfg.pinHash) {
+        $("pin-autolock-toggle").checked = false;
+        toast("Set a PIN lock first to enable Auto-Lock.");
+        return;
+      }
+      cfg.autoLock = $("pin-autolock-toggle").checked;
+      savePinLockConfig(cfg);
+      toast(cfg.autoLock ? "Auto-Lock enabled." : "Auto-Lock disabled.");
+    };
+  }
+  if ($("privacy-unlock-form")) {
+    $("privacy-unlock-form").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const cfg = getPinLockConfig();
+      if (!cfg || !cfg.pinHash) {
+        unlockAppScreen();
+        return;
+      }
+      const entered = ($("privacy-unlock-pin") && $("privacy-unlock-pin").value.trim()) || "";
+      const hashed = await hashPinWithSalt(entered, cfg.salt);
+      if (hashed === cfg.pinHash) {
+        unlockAppScreen();
+      } else if ($("privacy-unlock-error")) {
+        $("privacy-unlock-error").textContent = "Incorrect PIN; please try again.";
+        $("privacy-unlock-error").classList.remove("hidden");
+      }
+    };
+  }
+  if ($("btn-unlock-biometric")) {
+    $("btn-unlock-biometric").onclick = unlockWithBiometricPasskey;
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && state.user) {
+      const cfg = getPinLockConfig();
+      if (cfg && cfg.pinHash && cfg.autoLock) {
+        lockAppScreen();
+      }
+    }
+  });
 
   $("btn-gdpr-erase").onclick = async () => {
     const ok = window.confirm("Permanently erase your account and all encrypted journal records?");

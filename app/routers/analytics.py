@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -19,6 +19,7 @@ from app.services.automation import (
     generate_weekly_executive_review,
     list_weekly_reviews,
 )
+from app.services.companion import build_chapters_book, build_person_dossier
 from app.services.fast_cache import cache_get, cache_set, invalidate_user_cache
 from app.services.memory import semantic_ask_my_year
 
@@ -135,3 +136,38 @@ async def trigger_weekly_review(
         "history": history,
         "decision_reminders": reminders,
     }
+
+
+@router.get("/chapters-book")
+async def get_chapters_book(
+    year: int = Query(default=2027, ge=2020, le=2099),
+    period: str = Query(default="YEAR", max_length=12),
+    download: str = Query(default="json"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Compile a monthly, quarterly, or annual Chapters Book memoir in JSON or downloadable Markdown."""
+    book = await build_chapters_book(db, user, year=year, period=period)
+    if download.strip().lower() in {"md", "markdown"}:
+        safe_period = str(book["period"]).lower()
+        return Response(
+            content=book["markdown"],
+            media_type="text/markdown; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="chapters-{year}-{safe_period}.md"',
+            },
+        )
+    return book
+
+
+@router.get("/people/{person_name}")
+async def get_person_memory_card(
+    person_name: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return a private Relationship Memory Card dossier for any @Name or tracked entity."""
+    clean = person_name.strip()
+    if not clean or len(clean) > 80:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Provide a valid person name.")
+    return await build_person_dossier(db, user, person_name=clean)

@@ -16,6 +16,7 @@ from app.schemas import (
     ProfileUpdateRequest,
     RegisterRequest,
     RevokeSessionsRequest,
+    SnapshotImportRequest,
     UserProfileResponse,
 )
 from app.security import (
@@ -27,7 +28,13 @@ from app.security import (
     hash_password,
     verify_password,
 )
-from app.services.compliance import erase_user_account, export_user_data, record_audit, rotate_user_envelope_key
+from app.services.compliance import (
+    erase_user_account,
+    export_user_data,
+    import_user_data,
+    record_audit,
+    rotate_user_envelope_key,
+)
 from app.services.defaults import (
     default_privacy_config,
     default_user_studio_config,
@@ -402,6 +409,24 @@ async def gdpr_export(
     await record_audit(db, user_id=user.id, action="export", resource="pii", detail="GDPR portable data export.")
     await db.commit()
     return await export_user_data(db, user)
+
+
+@router.post("/import")
+async def gdpr_import_snapshot(
+    payload: SnapshotImportRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Restore an exported portable JSON snapshot into the authenticated user's encrypted vault."""
+    try:
+        return await import_user_data(
+            db,
+            user,
+            payload.snapshot,
+            restore_preferences=payload.restore_preferences,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
 @router.delete("/account")

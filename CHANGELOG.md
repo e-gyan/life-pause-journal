@@ -4,6 +4,16 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.24.0] - 2026-12-24
+
+### Added
+- **2027 Human-Intelligent Suite across all Five Strategic Pillars (`app/services/companion.py`, `app/services/compliance.py`, `app/main.py`, `app/routers/auth.py`, `app/routers/journal.py`, `app/routers/analytics.py`, `templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - **Pillar 1 (Human-Intelligent Rhythm):** Added `GET /api/journal/rhythm-brief` and the Today Companion card adapting to Morning Micro-Intent (with yesterday's carried-over outcomes), Midday Flow, and Evening Closure (softly glowing **30s Closeout** after 6 PM), paired with real-data adaptive prompts (neglected Life Theme gaps and sleep/deep-work peak drivers).
+  - **Pillar 2 (Compounding 2027 Memory):** Added **On This Day / 30 Days Ago Reflection Flashbacks** on Today with 1-click `Open Day` jumps, plus **Chapters of 2027 Book** (`GET /api/analytics/chapters-book`) compiling any month, quarter (Q1 to Q4), or full year into printable PDF (`@media print`) or downloadable Markdown memoirs.
+  - **Pillar 3 (Executive Judgment and Action Loop):** Added **Outcome Carryover Intelligence** detecting Top 3 Outcomes deferred 3 or more days with 1-tap *Break Smaller*, *Delegate*, and *Drop* actions, plus private **People and Relationship Memory Cards** (`GET /api/analytics/people/{name}`) opened by clicking any `@Name` across Business Cockpit, Entity Matrix, or formatted journal notes.
+  - **Pillar 4 (Unbreakable Daily Robustness):** Added idempotent **Encrypted Snapshot Restore / Import** (`POST /api/auth/import`) under Design Studio -> Privacy Vault, client-side **Quick Privacy Lock** (salted SHA-256 PIN plus optional WebAuthn Biometric Passkey and auto-lock on tab switch), and live **Production Observability** metrics on `GET /api/health` (`db_ping_ms`, `db_pool`, `last_cron_weekly_review_at`, `cache_stats`).
+  - **Pillar 5 (Habit Durability):** Added **Graceful Streaks (Sabbath / Pause Day Mode)** supporting `Flexible (1 Pause Day/Week)`, `Sunday Sabbath`, `Saturday Sabbath`, and `Strict Daily` modes across Today and Personal Analytics.
+
 ## [0.23.0] - 2026-12-24
 
 ### Added

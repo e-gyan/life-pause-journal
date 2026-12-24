@@ -5,21 +5,24 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
+import time
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select, text
 
 from app import ROOT_DIR, __version__
 from app.config import get_settings
-from app.database import close_db, init_db
-from app.models import User
+from app.database import close_db, get_engine, get_session_factory, init_db
+from app.models import AuditLog, User
 from app.routers import analytics, auth, journal, neon, studio
 from app.routers.deps import get_current_user
 from app.security import redact_pii
 from app.services.demo_seed import ensure_demo_account
+from app.services.fast_cache import fast_cache_stats
 from app.services.storage import get_user_media
 
 logger = logging.getLogger("life_pause_journal")
@@ -110,12 +113,58 @@ def create_app() -> FastAPI:
     async def health() -> dict:
         live_settings = get_settings()
         missing = live_settings.missing_production_secrets()
+
+        # Lightweight production observability: live DB ping ms, active pool telemetry, last cron timestamp
+        db_ok = True
+        db_ping_ms: float | None = None
+        last_cron_at: str | None = None
+        db_pool: dict[str, int | str] = {"mode": "postgresql" if live_settings.is_postgres() else "sqlite"}
+
+        try:
+            t0 = time.perf_counter()
+            factory = get_session_factory()
+            async with factory() as session:
+                await session.execute(text("SELECT 1"))
+                db_ping_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                cron_row = (
+                    await session.execute(
+                        select(AuditLog.created_at)
+                        .where(AuditLog.action.in_(["weekly_review_cron", "weekly_review"]))
+                        .order_by(AuditLog.created_at.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if cron_row is not None:
+                    last_cron_at = cron_row.isoformat()
+        except Exception:
+            db_ok = False
+
+        try:
+            pool = get_engine().sync_engine.pool
+            if hasattr(pool, "size") and hasattr(pool, "checkedout"):
+                db_pool.update(
+                    {
+                        "size": int(pool.size()),
+                        "checked_in": int(pool.checkedin()),
+                        "checked_out": int(pool.checkedout()),
+                        "overflow": int(pool.overflow()),
+                    }
+                )
+        except Exception:
+            pass
+
+        overall_ok = (len(missing) == 0) and db_ok
         return {
-            "status": "ok" if not missing else "degraded",
+            "status": "ok" if overall_ok else "degraded",
             "version": __version__,
             "app": live_settings.app_name,
             "env": live_settings.app_env,
             "database_backend": "postgresql" if live_settings.is_postgres() else "sqlite",
+            "db_ok": db_ok,
+            "db_ping_ms": db_ping_ms,
+            "db_pool": db_pool,
+            "last_cron_weekly_review_at": last_cron_at,
+            "cache_stats": fast_cache_stats(),
             "config_ok": len(missing) == 0,
             "secrets_source": live_settings.secrets_source_label(),
             "missing_secrets": missing,

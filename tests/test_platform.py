@@ -2150,6 +2150,181 @@ def test_christian_festive_seasons_computus_auto_and_manual_settings(isolated_en
         assert persisted["custom_seasons"][0]["id"] == "custom_ascension"
 
 
+def test_2027_human_intelligent_suite_companion_book_dossier_restore_and_health(isolated_env: Path) -> None:
+    from datetime import timedelta
+    from app.services.companion import compute_graceful_streak
+
+    # 1. Verify Graceful Streaks (Sabbath / Pause Day mode vs Strict mode)
+    anchor = date(2027, 3, 15)  # Monday
+    # Logged Mon(15), Sat(13), Fri(12), Thu(11), Wed(10); Sunday(14) was a planned Sabbath rest day
+    logged = {
+        date(2027, 3, 15),
+        date(2027, 3, 13),
+        date(2027, 3, 12),
+        date(2027, 3, 11),
+        date(2027, 3, 10),
+    }
+    flex_res = compute_graceful_streak(logged, anchor=anchor, sabbath_mode="flexible")
+    sun_res = compute_graceful_streak(logged, anchor=anchor, sabbath_mode="sunday")
+    strict_res = compute_graceful_streak(logged, anchor=anchor, sabbath_mode="strict")
+    assert flex_res["graceful_streak"] == 5
+    assert sun_res["graceful_streak"] == 5
+    assert strict_res["strict_streak"] == 1
+
+    app = create_app()
+    with TestClient(app) as client:
+        # 2. Observability health metrics (DB ping ms, pool stats, cache stats)
+        health = client.get("/api/health").json()
+        assert health["db_ok"] is True
+        assert isinstance(health["db_ping_ms"], (int, float)) and health["db_ping_ms"] >= 0
+        assert "db_pool" in health and "cache_stats" in health
+
+        user = _register_user(client, "companion2027@example.com", "2027 Strategist")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+
+        # 3. Seed 30-day-old flashback entry + 3 days of a stalled outcome + @Elena interactions + decision
+        d_target = date(2027, 3, 15)
+        d_flashback = d_target - timedelta(days=30)
+
+        # Flashback entry (30 days prior, pinned)
+        fb_res = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": d_flashback.isoformat(),
+                "raw_text": "Breakthrough strategy call with @Elena ; promised to share the Q1 pricing sheet next week. #strategy",
+                "domain": "business",
+                "visibility": "business_workspace",
+                "extraction_mode": "instant",
+            },
+        )
+        assert fb_res.status_code == 201
+        fb_id = fb_res.json()["id"]
+        client.patch(f"/api/journal/captures/{fb_id}/pin", headers=headers, json={"is_pinned": True})
+
+        # 3 consecutive days carrying the same undone outcome + sleep/focus data
+        for offset in (3, 2, 1):
+            d_day = d_target - timedelta(days=offset)
+            client.put(
+                "/api/journal/chapter",
+                headers=headers,
+                json={
+                    "entry_date": d_day.isoformat(),
+                    "sleep_hours": 8.0,
+                    "energy_am": 4,
+                    "focus_pm": 5,
+                    "deep_work_hours": 4.0,
+                    "headline": f"Steady build day {offset}",
+                    "top_outcomes": [
+                        {"id": f"o_{offset}", "title": "Finalize annual partner contract", "domain": "business", "done": False}
+                    ],
+                },
+            )
+
+        # Follow-up capture with @Elena + business decision
+        cap_today = client.post(
+            "/api/journal/captures",
+            headers=headers,
+            json={
+                "entry_date": d_target.isoformat(),
+                "raw_text": "Great energising review with @Elena ; we will follow up Friday to launch the enterprise tier! #launch",
+                "domain": "business",
+                "visibility": "business_workspace",
+                "extraction_mode": "instant",
+            },
+        )
+        assert cap_today.status_code == 201
+
+        dec_res = client.post(
+            "/api/journal/decisions",
+            headers=headers,
+            json={
+                "entry_date": d_target.isoformat(),
+                "domain": "business",
+                "title": "Launch annual enterprise tier in Q1",
+                "expected_outcome": "Increase annual retention by 20%",
+                "confidence_score": 8,
+                "review_days": 14,
+            },
+        )
+        assert dec_res.status_code == 201
+
+        # 4. Verify Human-Intelligent Companion Brief (morning vs evening, stalled outcomes, flashback, adaptive prompt)
+        brief_am = client.get(
+            f"/api/journal/rhythm-brief?target_date={d_target.isoformat()}&local_hour=8"
+        ).json()
+        assert brief_am["phase"] == "morning"
+        assert brief_am["highlight_closeout"] is False
+        assert len(brief_am["stalled_outcomes"]) >= 1
+        assert brief_am["stalled_outcomes"][0]["title"] == "Finalize annual partner contract"
+        assert brief_am["stalled_outcomes"][0]["days_carried"] == 3
+        assert brief_am["flashback"] is not None
+        assert brief_am["flashback"]["entry_date"] == d_flashback.isoformat()
+        assert len(brief_am["adaptive_prompts"]) >= 1
+
+        brief_pm = client.get(
+            f"/api/journal/rhythm-brief?target_date={d_target.isoformat()}&local_hour=20"
+        ).json()
+        assert brief_pm["phase"] == "evening"
+        assert brief_pm["highlight_closeout"] is True
+
+        # 5. Verify Chapters of 2027 Book (JSON and downloadable Markdown)
+        book_json = client.get("/api/analytics/chapters-book?year=2027&period=Q1").json()
+        assert book_json["period"] == "Q1"
+        assert book_json["stats"]["captures_count"] >= 2
+        assert len(book_json["pinned_gems"]) >= 1
+        assert len(book_json["decisions"]) >= 1
+        assert "Chapters of Q1 2027" in book_json["markdown"]
+
+        book_md = client.get("/api/analytics/chapters-book?year=2027&period=Q1&download=markdown")
+        assert book_md.status_code == 200
+        assert "text/markdown" in book_md.headers["content-type"]
+        assert "Launch annual enterprise tier in Q1" in book_md.text
+
+        # 6. Verify People and Relationship Memory Card (with strict tenant isolation)
+        dossier = client.get("/api/analytics/people/Elena").json()
+        assert dossier["name"].lower() == "elena"
+        assert dossier["mention_count"] >= 2
+        assert len(dossier["history"]) >= 2
+        assert len(dossier["promises_and_followups"]) >= 1
+        assert dossier["energy_verdict"] in {"Energizing", "Steady", "Draining"}
+
+        # 7. Verify Encrypted Snapshot Export -> Import Restore into a second account (idempotent and tenant-isolated)
+        exported = client.get("/api/auth/export").json()
+        client.post("/api/auth/logout", headers=headers)
+
+        user_b = _register_user(client, "restore2027@example.com", "Restored Account")
+        headers_b = {"X-CSRF-Token": user_b["csrf_token"]}
+
+        # Before import, User B cannot see User A's @Elena dossier
+        b_before = client.get("/api/analytics/people/Elena").json()
+        assert b_before["mention_count"] == 0
+
+        # Restore snapshot under User B's own envelope DEK
+        imp1 = client.post(
+            "/api/auth/import",
+            headers=headers_b,
+            json={"snapshot": exported, "restore_preferences": False},
+        )
+        assert imp1.status_code == 200
+        imp1_data = imp1.json()
+        assert imp1_data["captures_restored"] >= 2
+        assert imp1_data["decisions_restored"] >= 1
+
+        # Verify restored data is readable and re-importing skips duplicates cleanly
+        b_after = client.get("/api/analytics/people/Elena").json()
+        assert b_after["mention_count"] >= 2
+
+        imp2 = client.post(
+            "/api/auth/import",
+            headers=headers_b,
+            json={"snapshot": exported, "restore_preferences": False},
+        )
+        assert imp2.status_code == 200
+        assert imp2.json()["captures_restored"] == 0
+        assert imp2.json()["skipped_duplicates"] >= 2
+
+
 
 
 
