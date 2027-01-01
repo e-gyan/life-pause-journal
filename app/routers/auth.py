@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+import secrets
+from urllib.parse import quote_plus
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import AuditLog, User
-from app.routers.deps import SESSION_COOKIE_NAME, get_current_auth, get_current_user
+from app.models import AuditLog, User, utc_now
+from app.routers.deps import (
+    SESSION_COOKIE_NAME,
+    get_current_auth,
+    get_current_user,
+    get_current_user_allow_unaccepted,
+)
 from app.schemas import (
+    LegalAcceptRequest,
     LoginRequest,
     PrivacyConfigUpdateRequest,
     ProfileUpdateRequest,
@@ -40,6 +50,18 @@ from app.services.defaults import (
     default_user_studio_config,
     load_default_pillars,
     resolve_privacy_config,
+)
+from app.services.google_auth import (
+    GOOGLE_STATE_COOKIE_NAME,
+    GOOGLE_STATE_TTL_SEC,
+    build_google_authorize_request,
+    exchange_google_code_for_name_only,
+    google_oauth_status,
+)
+from app.services.legal import (
+    CURRENT_TERMS_VERSION,
+    get_legal_policies_document,
+    user_needs_terms_acceptance,
 )
 from app.services.neon_auth import neon_auth_sign_in, neon_auth_sign_up
 
@@ -78,9 +100,11 @@ def _profile_out(user: User, csrf_token: str | None = None) -> UserProfileRespon
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to decrypt account profile; verify ENCRYPTION_KEYS includes the key used for this database.",
         ) from exc
+    auth_provider = str(getattr(user, "auth_provider", "local") or "local")
+    display_email = "Google Account (Name Only)" if auth_provider == "google" else email
     return UserProfileResponse(
         id=user.id,
-        email=email,
+        email=display_email,
         full_name=full_name,
         timezone=user.timezone,
         business_role=user.business_role,
@@ -90,8 +114,171 @@ def _profile_out(user: User, csrf_token: str | None = None) -> UserProfileRespon
         envelope_encryption=bool(getattr(user, "dek_wrapped", None)),
         encryption_version=int(getattr(user, "encryption_version", 1) or 1),
         token_version=int(getattr(user, "token_version", 1) or 1),
+        auth_provider=auth_provider,
+        terms_accepted_version=getattr(user, "terms_accepted_version", None),
+        terms_accepted_at=getattr(user, "terms_accepted_at", None),
+        current_terms_version=CURRENT_TERMS_VERSION,
+        needs_terms_acceptance=user_needs_terms_acceptance(user),
         csrf_token=csrf_token,
     )
+
+
+@router.get("/legal")
+async def get_legal_policies() -> dict:
+    """Return the versioned Terms of Service, Privacy Policy, and AI and Data Notice."""
+    return get_legal_policies_document()
+
+
+@router.post("/legal/accept", response_model=UserProfileResponse)
+async def accept_legal_policies(
+    payload: LegalAcceptRequest,
+    auth: tuple[User, dict] = Depends(get_current_auth),
+    db: AsyncSession = Depends(get_db),
+) -> UserProfileResponse:
+    """Record explicit user consent to the current Terms of Service and Privacy Policy before onboarding."""
+    user, token_payload = auth
+    if not payload.agreed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You must check the agreement box to accept the Terms of Service and Privacy Policy.",
+        )
+    if payload.terms_version.strip() != CURRENT_TERMS_VERSION:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Policy version mismatch; please review and accept version {CURRENT_TERMS_VERSION}.",
+        )
+
+    user.terms_accepted_version = CURRENT_TERMS_VERSION
+    user.terms_accepted_at = utc_now()
+    await record_audit(
+        db,
+        user_id=user.id,
+        action="accept_legal_terms",
+        resource="legal_consent",
+        detail=f"Accepted Terms of Service and Privacy Policy version {CURRENT_TERMS_VERSION}.",
+    )
+    await db.commit()
+    return _profile_out(user, csrf_token=str(token_payload.get("csrf", "")))
+
+
+def _resolve_google_redirect_uri(request: Request) -> str:
+    settings = get_settings()
+    if settings.google_redirect_uri.strip():
+        return settings.google_redirect_uri.strip()
+    base = str(request.base_url).rstrip("/")
+    return f"{base}/api/auth/google/callback"
+
+
+@router.get("/google/status")
+async def get_google_auth_status() -> dict:
+    """Report Google Name-Only OAuth availability and minimal data scope."""
+    return google_oauth_status()
+
+
+@router.get("/google/start")
+async def start_google_oauth(request: Request):
+    """Redirect caller to Google OAuth 2.0 + PKCE requesting strictly openid profile (full name only)."""
+    redirect_uri = _resolve_google_redirect_uri(request)
+    try:
+        auth_url, state_cookie = build_google_authorize_request(redirect_uri=redirect_uri)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+
+    settings = get_settings()
+    resp = RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
+    resp.set_cookie(
+        key=GOOGLE_STATE_COOKIE_NAME,
+        value=state_cookie,
+        httponly=True,
+        samesite="lax",
+        secure=settings.session_cookie_secure,
+        max_age=GOOGLE_STATE_TTL_SEC,
+        path="/api/auth/google",
+    )
+    return resp
+
+
+@router.get("/google/callback")
+async def google_oauth_callback(
+    request: Request,
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    lpj_google_oauth: str | None = Cookie(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Complete Google Name-Only OAuth, storing strictly encrypted Full Name and keyed-hash subject ID."""
+    if error or not code or not state:
+        msg = "Google sign-in was cancelled." if error == "access_denied" else "Google sign-in could not be completed."
+        resp = RedirectResponse(url=f"/?auth_error={quote_plus(msg)}", status_code=status.HTTP_302_FOUND)
+        resp.delete_cookie(GOOGLE_STATE_COOKIE_NAME, path="/api/auth/google")
+        return resp
+
+    try:
+        google_sub, full_name = await exchange_google_code_for_name_only(
+            code=code,
+            state=state,
+            signed_state_cookie=lpj_google_oauth or "",
+        )
+    except ValueError as exc:
+        resp = RedirectResponse(url=f"/?auth_error={quote_plus(str(exc))}", status_code=status.HTTP_302_FOUND)
+        resp.delete_cookie(GOOGLE_STATE_COOKIE_NAME, path="/api/auth/google")
+        return resp
+
+    vault = get_vault()
+    sub_hash = vault.blind_index(f"google:{google_sub}")
+    res = await db.execute(select(User).where(User.google_sub_hash == sub_hash))
+    user = res.scalar_one_or_none()
+
+    if user is None:
+        # Never request or store the user's Google email; store only encrypted Full Name and keyed subject hash
+        synthetic_handle = f"google-{sub_hash[:16]}@name-only.local"
+        _, wrapped_dek = generate_wrapped_dek()
+        user_vault = vault.for_user_dek(wrapped_dek)
+        user = User(
+            email_hash=vault.blind_index(synthetic_handle),
+            email_encrypted=user_vault.encrypt(synthetic_handle) or "",
+            full_name_encrypted=user_vault.encrypt(full_name) or "",
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            timezone="UTC",
+            business_role="Builder and Strategist",
+            studio_config=default_user_studio_config(),
+            pillars_config=load_default_pillars(),
+            privacy_config=default_privacy_config(),
+            token_version=1,
+            dek_wrapped=wrapped_dek,
+            encryption_version=2,
+            auth_provider="google",
+            google_sub_hash=sub_hash,
+            terms_accepted_version=None,
+            terms_accepted_at=None,
+        )
+        db.add(user)
+        await db.flush()
+        await record_audit(
+            db,
+            user_id=user.id,
+            action="register_google",
+            resource="user",
+            detail="Account created via Google Name-Only OAuth (full name fetched only).",
+        )
+    else:
+        user_vault = get_user_vault(user)
+        user.full_name_encrypted = user_vault.encrypt(full_name) or user.full_name_encrypted
+        await record_audit(
+            db,
+            user_id=user.id,
+            action="login_google",
+            resource="session",
+            detail="User signed in via Google Name-Only OAuth.",
+        )
+
+    await db.commit()
+    token, _csrf = create_session_token(user.id, token_version=int(getattr(user, "token_version", 1) or 1))
+    resp = RedirectResponse(url="/?auth=google", status_code=status.HTTP_302_FOUND)
+    _set_session_cookie(resp, token)
+    resp.delete_cookie(GOOGLE_STATE_COOKIE_NAME, path="/api/auth/google")
+    return resp
 
 
 @router.get("/demo-status")
@@ -134,6 +321,12 @@ async def register(
     _, wrapped_dek = generate_wrapped_dek()
     user_vault = vault.for_user_dek(wrapped_dek)
 
+    accepted_ver = (
+        CURRENT_TERMS_VERSION
+        if payload.terms_accepted and (not payload.terms_version or payload.terms_version.strip() == CURRENT_TERMS_VERSION)
+        else None
+    )
+
     user = User(
         **({"id": neon_user_id} if neon_user_id else {}),
         email_hash=email_hash,
@@ -148,6 +341,9 @@ async def register(
         token_version=1,
         dek_wrapped=wrapped_dek,
         encryption_version=2,
+        auth_provider="local",
+        terms_accepted_version=accepted_ver,
+        terms_accepted_at=utc_now() if accepted_ver else None,
     )
     db.add(user)
     await db.flush()
@@ -253,7 +449,7 @@ async def login(
 @router.post("/logout")
 async def logout(
     response: Response,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user_allow_unaccepted),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     await record_audit(db, user_id=user.id, action="logout", resource="session", detail="User signed out.")
@@ -271,10 +467,11 @@ async def me(auth: tuple[User, dict] = Depends(get_current_auth)) -> UserProfile
 @router.patch("/profile", response_model=UserProfileResponse)
 async def update_profile(
     payload: ProfileUpdateRequest,
+    user: User = Depends(get_current_user),
     auth: tuple[User, dict] = Depends(get_current_auth),
     db: AsyncSession = Depends(get_db),
 ) -> UserProfileResponse:
-    user, token_payload = auth
+    _, token_payload = auth
     vault = get_user_vault(user)
     if payload.full_name is not None:
         user.full_name_encrypted = vault.encrypt(payload.full_name.strip()) or user.full_name_encrypted
@@ -432,7 +629,7 @@ async def gdpr_import_snapshot(
 @router.delete("/account")
 async def gdpr_erase(
     response: Response,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user_allow_unaccepted),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     await erase_user_account(db, user)

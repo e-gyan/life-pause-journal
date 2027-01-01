@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.29.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.30.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -71,9 +71,25 @@
             <input type="password" id="auth-password" required minlength="8" placeholder="Minimum 8 characters" autocomplete="current-password">
           </label>
 
+          <p id="auth-reauth-notice" class="season-guide-note hidden"></p>
           <p id="auth-error" class="error-text hidden"></p>
           <button type="submit" id="auth-submit" class="btn btn-primary btn-lg">Sign In</button>
         </form>
+
+        <div class="auth-divider" aria-hidden="true"><span>or</span></div>
+
+        <div class="stack-xs">
+          <button type="button" id="btn-google-login" class="btn btn-google btn-lg">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.56-5.17 3.56-8.65z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.88-3c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.11-6.7-4.94H1.29v3.1A12 12 0 0 0 12 24z"/>
+              <path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.29a12 12 0 0 0 0 10.8l4.01-3.1z"/>
+              <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.43-3.43C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.6l4.01 3.1c.94-2.83 3.58-4.94 6.7-4.94z"/>
+            </svg>
+            <span id="btn-google-label">Continue with Google (Full Name Only)</span>
+          </button>
+          <p id="google-privacy-caption" class="muted-label" style="text-align:center">Fetches strictly your full name only; never your email or photo.</p>
+        </div>
 
         <div id="demo-access-box" class="demo-box hidden">
           <div class="demo-box-header">
@@ -84,7 +100,10 @@
           <button type="button" id="btn-demo-login" class="btn btn-secondary btn-sm">Sign In as Demo</button>
         </div>
 
-        <p class="muted-note">Protected by field-level encryption, memory-hard scrypt hashing, and tenant isolation.</p>
+        <p class="muted-note">
+          Protected by field-level encryption, memory-hard scrypt hashing, and tenant isolation.
+          <button type="button" id="btn-auth-view-legal" class="inline-link-btn">Read Terms and Privacy Policy (v2027.1)</button>
+        </p>
       </div>
     </div>
   </section>
@@ -1184,6 +1203,17 @@ Later meditated on 15:5-8 and 16:2 as well.
             </div>
 
             <div class="privacy-section stack-sm">
+              <div class="card-header">
+                <h4>Terms of Service and Privacy Policy</h4>
+                <span id="vault-legal-status-pill" class="art-chip">Agreed v2027.1</span>
+              </div>
+              <p id="vault-legal-status-note" class="muted-label">You have reviewed and agreed to the Life Pause Journal Terms of Service, Privacy Policy, and AI and Data Notice.</p>
+              <div class="btn-group">
+                <button type="button" id="btn-vault-view-legal" class="btn btn-soft btn-sm">Review Terms and Privacy Policy</button>
+              </div>
+            </div>
+
+            <div class="privacy-section stack-sm">
               <h4>Security and AI Activity Log</h4>
               <p class="muted-label">Recent redacted compliance events (zero raw PII stored).</p>
               <div id="privacy-audit-list" class="audit-log-list"></div>
@@ -1573,6 +1603,48 @@ Later meditated on 15:5-8 and 16:2 as well.
     </div>
   </div>
 
+  <!-- Legal Terms, Privacy Policy, and AI Notice Agreement Modal (Onboarding Gate and Policy Reader) -->
+  <div id="legal-consent-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="legal-modal-title">
+    <div class="modal-card legal-modal-card stack-sm">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="card-header">
+        <div>
+          <h3 id="legal-modal-title">Privacy Policy and Terms of Service</h3>
+          <p id="legal-modal-subtitle" class="muted-label">Please review and agree before entering your journal workspace.</p>
+        </div>
+        <span id="legal-version-badge" class="art-chip">Policy v2027.1</span>
+      </div>
+
+      <div id="legal-highlights-box" class="legal-highlights-box"></div>
+
+      <div class="segmented" id="legal-policy-tabs" role="tablist" aria-label="Legal policy sections">
+        <button type="button" class="seg-btn active" data-legal-tab="terms">Terms of Service</button>
+        <button type="button" class="seg-btn" data-legal-tab="privacy">Privacy Policy</button>
+        <button type="button" class="seg-btn" data-legal-tab="ai_data">AI and Data Notice</button>
+      </div>
+
+      <div id="legal-policy-content" class="legal-policy-content stack-sm">
+        <p class="muted-label">Loading policy document...</p>
+      </div>
+
+      <div id="legal-consent-footer" class="stack-sm">
+        <label class="legal-agree-row">
+          <input type="checkbox" id="legal-agree-checkbox">
+          <span>I have read and agree to the <strong>Terms of Service</strong>, <strong>Privacy Policy</strong>, and <strong>AI and Data Notice</strong> (<span id="legal-agree-version">v2027.1</span>).</span>
+        </label>
+        <p id="legal-consent-error" class="error-text hidden"></p>
+        <div class="modal-actions">
+          <button type="button" id="btn-legal-signout" class="btn btn-soft btn-sm">Sign Out</button>
+          <button type="button" id="btn-legal-accept" class="btn btn-primary btn-sm" disabled>Agree and Enter Journal</button>
+        </div>
+      </div>
+
+      <div id="legal-readonly-footer" class="modal-actions hidden">
+        <button type="button" id="btn-legal-close" class="btn btn-primary btn-sm">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Quick Privacy Lock Full-Screen Glass Overlay (with Festive Season Atmosphere) -->
   <div id="privacy-lock-overlay" class="privacy-lock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="privacy-lock-title">
     <div id="lock-season-decor" class="hero-season-decor hidden" aria-hidden="true"></div>
@@ -1594,8 +1666,8 @@ Later meditated on 15:5-8 and 16:2 as well.
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.29.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.29.0" defer></script>
-  <script src="/static/js/app.js?v=0.29.0" defer></script>
+  <script src="/static/js/offline.js?v=0.30.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.30.0" defer></script>
+  <script src="/static/js/app.js?v=0.30.0" defer></script>
 </body>
 </html>

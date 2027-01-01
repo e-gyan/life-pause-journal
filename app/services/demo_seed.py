@@ -15,6 +15,7 @@ from app.security import get_vault, hash_password
 from app.services.compliance import record_audit
 from app.services.defaults import default_user_studio_config, load_default_pillars
 from app.services.extractor import extract_local
+from app.services.legal import CURRENT_TERMS_VERSION
 
 DEMO_DAYS = [
     {
@@ -236,6 +237,8 @@ async def seed_demo_user(db: AsyncSession, *, force: bool = False) -> bool:
         business_role="Founder and Product Leader",
         studio_config=default_user_studio_config(),
         pillars_config=load_default_pillars(),
+        terms_accepted_version=CURRENT_TERMS_VERSION,
+        terms_accepted_at=utc_now(),
     )
     db.add(user)
     await db.flush()

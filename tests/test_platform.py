@@ -13,7 +13,7 @@ from app import __version__
 from app.main import create_app
 
 
-def _register_user(client: TestClient, email: str, name: str) -> dict:
+def _register_user(client: TestClient, email: str, name: str, *, accept_terms: bool = True) -> dict:
     res = client.post(
         "/api/auth/register",
         json={
@@ -22,6 +22,8 @@ def _register_user(client: TestClient, email: str, name: str) -> dict:
             "password": "StrongPassword2027!",
             "timezone": "UTC",
             "business_role": "Founder",
+            "terms_accepted": accept_terms,
+            "terms_version": "2027.1" if accept_terms else None,
         },
     )
     assert res.status_code == 201, res.text
@@ -2947,6 +2949,166 @@ def test_v029_mysword_bbl_and_dct_upload_local_folder_isolation_and_lookup(isola
         assert erased.status_code == 200
         user_dir = mod_dir / "users" / user_a["id"]
         assert not user_dir.exists()
+
+
+def test_v030_legal_terms_gate_existing_user_reauth_and_google_name_only_oauth(isolated_env: Path, monkeypatch) -> None:
+    from urllib.parse import parse_qs, urlsplit
+    import httpx
+    from app.config import get_settings
+    from app.security import create_session_token, get_vault
+
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-google-client-id.apps.googleusercontent.com")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-google-client-secret")
+    get_settings.cache_clear()
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _FakeGoogleClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url: str, data=None, headers=None):
+            if "oauth2.googleapis.com/token" in url:
+                return _FakeResp(200, {"access_token": "fake-google-access-token", "token_type": "Bearer"})
+            return _FakeResp(404, {})
+
+        async def get(self, url: str, headers=None):
+            if "openidconnect.googleapis.com/v1/userinfo" in url:
+                # Even if Google returned email/picture, our service must strictly store ONLY full_name
+                return _FakeResp(
+                    200,
+                    {
+                        "sub": "google-sub-999888777",
+                        "name": "Ama Serwaa",
+                        "email": "ama.secret@gmail.com",
+                        "picture": "https://lh3.googleusercontent.com/secret-avatar.jpg",
+                    },
+                )
+            return _FakeResp(404, {})
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeGoogleClient)
+
+    app = create_app()
+    with TestClient(app) as client:
+        # 1. Public legal policy endpoint and UI shell elements
+        html = client.get("/").text
+        assert 'id="legal-consent-modal"' in html
+        assert 'id="btn-google-login"' in html
+
+        legal = client.get("/api/auth/legal").json()
+        assert legal["version"] == "2027.1"
+        assert [t["id"] for t in legal["tabs"]] == ["terms", "privacy", "ai_data"]
+        legal_blob = str(legal)
+        assert "&" not in legal_blob
+        assert "—" not in legal_blob
+
+        # 2. Newly registered user who has not yet accepted terms is gated with HTTP 451 until agreeing
+        new_user = _register_user(client, "newmember@example.com", "New Member", accept_terms=False)
+        assert new_user["needs_terms_acceptance"] is True
+        assert new_user["terms_accepted_version"] is None
+        csrf = new_user["csrf_token"]
+
+        blocked = client.get("/api/journal/stream/summary")
+        assert blocked.status_code == 451
+
+        # 3. Simulate an existing pre-policy user with a legacy active cookie (no lg=1 claim) -> forced 401 logout
+        legacy_token, _ = create_session_token(new_user["id"], token_version=1, legal_gate_aware=False)
+        with TestClient(app) as legacy_client:
+            legacy_client.cookies.set("lpj_session", legacy_token)
+            reauth = legacy_client.get("/api/auth/me")
+            assert reauth.status_code == 401
+            assert reauth.headers.get("x-reauth-reason") == "legal_policy_update"
+
+            # User signs back in, sees needs_terms_acceptance=True, accepts, and unlocks workspace
+            relogin = legacy_client.post(
+                "/api/auth/login",
+                json={"email": "newmember@example.com", "password": "StrongPassword2027!"},
+            )
+            assert relogin.status_code == 200
+            relogin_data = relogin.json()
+            assert relogin_data["needs_terms_acceptance"] is True
+            assert legacy_client.get("/api/journal/stream/summary").status_code == 451
+
+            accepted = legacy_client.post(
+                "/api/auth/legal/accept",
+                headers={"X-CSRF-Token": relogin_data["csrf_token"]},
+                json={"terms_version": "2027.1", "agreed": True},
+            )
+            assert accepted.status_code == 200
+            assert accepted.json()["needs_terms_acceptance"] is False
+            assert accepted.json()["terms_accepted_version"] == "2027.1"
+            assert legacy_client.get("/api/journal/stream/summary").status_code == 200
+
+        # 4. Google Name-Only OAuth flow: strictly openid + profile (NO email scope), stores ONLY full name
+        g_stat = client.get("/api/auth/google/status").json()
+        assert g_stat["configured"] is True
+        assert g_stat["scopes"] == ["openid", "profile"]
+        assert "email" not in g_stat["scopes"]
+        assert g_stat["fields"] == ["full_name"]
+
+        with TestClient(app) as g_client:
+            start = g_client.get("/api/auth/google/start", follow_redirects=False)
+            assert start.status_code == 302
+            loc = start.headers["location"]
+            parsed_loc = urlsplit(loc)
+            qs = parse_qs(parsed_loc.query)
+            assert "accounts.google.com" in parsed_loc.netloc
+            assert qs["scope"] == ["openid profile"]
+            assert "email" not in qs["scope"][0]
+            assert qs["code_challenge_method"] == ["S256"]
+            oauth_state = qs["state"][0]
+
+            cb = g_client.get(
+                f"/api/auth/google/callback?code=fake-auth-code&state={oauth_state}",
+                follow_redirects=False,
+            )
+            assert cb.status_code == 302
+            assert cb.headers["location"] == "/?auth=google"
+
+            me_g = g_client.get("/api/auth/me").json()
+            assert me_g["full_name"] == "Ama Serwaa"
+            assert me_g["auth_provider"] == "google"
+            assert me_g["email"] == "Google Account (Name Only)"
+            assert me_g["needs_terms_acceptance"] is True
+            assert g_client.get("/api/journal/stream/summary").status_code == 451
+
+            # Verify raw DB holds ZERO Google email, ZERO photo URL, and hashed google_sub_hash
+            conn = sqlite3.connect(str(isolated_env))
+            row = conn.execute(
+                "SELECT email_encrypted, google_sub_hash, full_name_encrypted, auth_provider FROM users WHERE id = ?",
+                (me_g["id"],),
+            ).fetchone()
+            conn.close()
+            assert row is not None
+            raw_db_text = " ".join(str(x) for x in row)
+            assert "ama.secret@gmail.com" not in raw_db_text
+            assert "lh3.googleusercontent.com" not in raw_db_text
+            assert "google-sub-999888777" not in raw_db_text
+            assert row[1] == get_vault().blind_index("google:google-sub-999888777")
+            assert row[3] == "google"
+
+            # Accept terms for Google user and verify workspace unlocks
+            acc_g = g_client.post(
+                "/api/auth/legal/accept",
+                headers={"X-CSRF-Token": me_g["csrf_token"]},
+                json={"terms_version": "2027.1", "agreed": True},
+            )
+            assert acc_g.status_code == 200
+            assert acc_g.json()["needs_terms_acceptance"] is False
+            assert g_client.get("/api/journal/stream/summary").status_code == 200
+
 
 
 

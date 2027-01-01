@@ -4,6 +4,18 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.30.0] - 2027-01-01
+
+### Added
+- **Legal Terms, Privacy Policy, and AI Notice Onboarding Gate (`app/services/legal.py`, `app/models.py`, `app/database.py`, `app/routers/deps.py`, `app/routers/auth.py`, `templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Authored clear, simple, professional legal policies tailored to Life Pause Journal (`v2027.1`) across three tabbed documents: **Terms of Service**, **Privacy Policy**, and **AI and Data Notice** (`GET /api/auth/legal`, `POST /api/auth/legal/accept`).
+  - Enforced server-side and UI consent before onboarding into the workspace (`HTTP 451` until agreed) with timestamped `terms_accepted_version` / `terms_accepted_at` persistence and redacted `accept_legal_terms` audit logs.
+  - Automatically invalidates legacy pre-policy session cookies (`401` with `X-Reauth-Reason: legal_policy_update`) so existing logged-in members sign out cleanly, sign back in, read, and agree to the updated policies before resuming.
+  - Added a **Review Terms and Privacy Policy** view inside both the Sign In screen and Design Studio -> Privacy Vault.
+- **Privacy-First Google Account Sign-In Fetching Full Name Only (`app/services/google_auth.py`, `app/config.py`, `app/routers/auth.py`, `templates/index.html`, `static/js/app.js`):**
+  - Added OAuth 2.0 + PKCE (`S256`) Google Sign-In (`GET /api/auth/google/status`, `/start`, `/callback`) requesting strictly `openid profile` (never requesting `email`).
+  - Extracts and stores solely the user's encrypted **Full Name** and a keyed HMAC hash of the Google subject ID (`google_sub_hash`); explicitly discards Google email addresses, profile photos, and all other claims, and routes new Google users through the Legal Agreement onboarding gate.
+
 ## [0.29.0] - 2027-01-01
 
 ### Added

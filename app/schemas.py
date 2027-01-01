@@ -14,6 +14,8 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
     timezone: str = Field(default="UTC", max_length=64)
     business_role: str = Field(default="Builder and Strategist", max_length=120)
+    terms_accepted: bool = False
+    terms_version: Optional[str] = Field(default=None, max_length=32)
 
     @field_validator("email")
     @classmethod
@@ -22,6 +24,11 @@ class RegisterRequest(BaseModel):
         if "@" not in v or "." not in v.split("@")[-1]:
             raise ValueError("Provide a valid email address.")
         return v
+
+
+class LegalAcceptRequest(BaseModel):
+    terms_version: str = Field(min_length=1, max_length=32)
+    agreed: bool = True
 
 
 class LoginRequest(BaseModel):
@@ -47,6 +54,11 @@ class UserProfileResponse(BaseModel):
     envelope_encryption: bool = False
     encryption_version: int = 1
     token_version: int = 1
+    auth_provider: str = "local"
+    terms_accepted_version: Optional[str] = None
+    terms_accepted_at: Optional[datetime] = None
+    current_terms_version: str = "2027.1"
+    needs_terms_acceptance: bool = False
     csrf_token: Optional[str] = None
 
 

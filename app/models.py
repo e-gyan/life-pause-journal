@@ -56,6 +56,12 @@ class User(Base):
     dek_wrapped: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     encryption_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
+    # Legal Terms Consent and Minimal Google Name-Only Sign-In
+    auth_provider: Mapped[str] = mapped_column(String(24), default="local", nullable=False)
+    google_sub_hash: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True, nullable=True)
+    terms_accepted_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    terms_accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False

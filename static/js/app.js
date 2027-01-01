@@ -5617,11 +5617,138 @@ function renderDesignStudio() {
   refreshAutoWrapFields($("view-studio"));
 }
 
+/* Legal Terms, Privacy Policy, and Google Name-Only Sign-In */
+const legalUiState = {
+  doc: null,
+  activeTab: "terms",
+  blocking: false,
+  googleConfigured: false,
+};
+
+async function fetchLegalDocument() {
+  if (legalUiState.doc) return legalUiState.doc;
+  try {
+    const res = await fetch("/api/auth/legal", { credentials: "same-origin" });
+    if (res.ok) {
+      legalUiState.doc = await res.json();
+      return legalUiState.doc;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function renderLegalModalBody() {
+  const doc = legalUiState.doc;
+  const hiBox = $("legal-highlights-box");
+  const contentBox = $("legal-policy-content");
+  if (!doc || !contentBox) return;
+
+  if ($("legal-version-badge")) {
+    $("legal-version-badge").textContent = `Policy v${doc.version} ; ${doc.effective_date}`;
+  }
+  if ($("legal-agree-version")) {
+    $("legal-agree-version").textContent = `v${doc.version}`;
+  }
+  if (hiBox) {
+    const bullets = (doc.highlights || []).map((b) => `<li>${escapeHtml(b)}</li>`).join("");
+    hiBox.innerHTML = `<strong>Key Commitments at a Glance</strong><ul>${bullets}</ul>`;
+  }
+
+  document.querySelectorAll("#legal-policy-tabs [data-legal-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.legalTab === legalUiState.activeTab);
+  });
+
+  const tabObj = (doc.tabs || []).find((t) => t.id === legalUiState.activeTab) || (doc.tabs || [])[0];
+  if (!tabObj) return;
+  const sectionsHtml = (tabObj.sections || [])
+    .map(
+      (s) => `
+      <div class="legal-section-item">
+        <h4>${escapeHtml(s.heading)}</h4>
+        <p>${escapeHtml(s.body)}</p>
+      </div>`
+    )
+    .join("");
+  contentBox.innerHTML = `<p class="muted-label"><strong>${escapeHtml(tabObj.title)}:</strong> ${escapeHtml(tabObj.summary || "")}</p>${sectionsHtml}`;
+  contentBox.scrollTop = 0;
+}
+
+async function openLegalConsentModal({ blocking = false, profile = null } = {}) {
+  const modal = $("legal-consent-modal");
+  if (!modal) return;
+  legalUiState.blocking = Boolean(blocking);
+  legalUiState.activeTab = "terms";
+
+  if ($("legal-modal-title")) {
+    $("legal-modal-title").textContent = blocking && profile && profile.full_name
+      ? `Welcome, ${profile.full_name}`
+      : "Privacy Policy and Terms of Service";
+  }
+  if ($("legal-modal-subtitle")) {
+    $("legal-modal-subtitle").textContent = blocking
+      ? "Please read and agree to our Terms of Service, Privacy Policy, and AI Notice before entering your journal."
+      : "Clear, plain-language legal and privacy commitments for Life Pause Journal.";
+  }
+  if ($("legal-consent-footer")) $("legal-consent-footer").classList.toggle("hidden", !blocking);
+  if ($("legal-readonly-footer")) $("legal-readonly-footer").classList.toggle("hidden", blocking);
+  if ($("legal-agree-checkbox")) $("legal-agree-checkbox").checked = false;
+  if ($("btn-legal-accept")) $("btn-legal-accept").disabled = true;
+  if ($("legal-consent-error")) $("legal-consent-error").classList.add("hidden");
+
+  modal.classList.remove("hidden");
+  await fetchLegalDocument();
+  renderLegalModalBody();
+}
+
+function closeLegalConsentModal() {
+  if (legalUiState.blocking) return;
+  const modal = $("legal-consent-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+function renderVaultLegalStatus(profile) {
+  if (!profile) return;
+  const ver = profile.terms_accepted_version || profile.current_terms_version || "2027.1";
+  if ($("vault-legal-status-pill")) {
+    $("vault-legal-status-pill").textContent = profile.terms_accepted_version
+      ? `Agreed v${profile.terms_accepted_version}`
+      : "Pending Agreement";
+  }
+  if ($("vault-legal-status-note") && profile.terms_accepted_at) {
+    const dt = new Date(profile.terms_accepted_at).toLocaleDateString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+    const providerNote = profile.auth_provider === "google"
+      ? " Signed in via Google (Full Name Only)."
+      : "";
+    $("vault-legal-status-note").textContent = `Agreed to Policy v${ver} on ${dt}.${providerNote}`;
+  }
+}
+
 /* Auth and Boot */
 async function bootApp() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const authErrorParam = urlParams.get("auth_error");
+  const authParam = urlParams.get("auth");
+  if (authErrorParam || authParam) {
+    try {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } catch (_) {}
+  }
+
   try {
     state.catalog = await api(`/api/studio/catalog?on_date=${encodeURIComponent(localIsoDate())}`);
     applyFestiveSeasonOverlay(null);
+  } catch (_) {}
+
+  try {
+    const gStat = await api("/api/auth/google/status");
+    legalUiState.googleConfigured = Boolean(gStat && gStat.configured);
+    if ($("google-privacy-caption") && gStat && gStat.privacy_note) {
+      $("google-privacy-caption").textContent = gStat.privacy_note;
+    }
   } catch (_) {}
 
   try {
@@ -5633,12 +5760,24 @@ async function bootApp() {
     }
   } catch (_) {}
 
+  if (authErrorParam && $("auth-error")) {
+    $("auth-error").textContent = authErrorParam;
+    $("auth-error").classList.remove("hidden");
+  }
+
   try {
     const profile = await api("/api/auth/me");
     onAuthenticated(profile);
-  } catch (_) {
+  } catch (err) {
+    if (window.LPJOffline) {
+      window.LPJOffline.cachePut("global", "__last_profile__", null).catch(() => {});
+    }
     $("auth-screen").classList.remove("hidden");
     $("app-shell").classList.add("hidden");
+    if (err && /Terms of Service|Privacy Policy/i.test(String(err.message || "")) && $("auth-reauth-notice")) {
+      $("auth-reauth-notice").textContent = err.message;
+      $("auth-reauth-notice").classList.remove("hidden");
+    }
   }
 }
 
@@ -5826,12 +5965,26 @@ function schedulePersistViewFilters() {
 function onAuthenticated(profile) {
   state.user = profile;
   state.csrfToken = profile.csrf_token || "";
+
+  // Enforce Legal Terms and Privacy Policy consent gate BEFORE onboarding or loading workspace data
+  if (profile && profile.needs_terms_acceptance) {
+    $("app-shell").classList.add("hidden");
+    $("auth-screen").classList.remove("hidden");
+    openLegalConsentModal({ blocking: true, profile });
+    return;
+  }
+
+  legalUiState.blocking = false;
+  if ($("legal-consent-modal")) $("legal-consent-modal").classList.add("hidden");
+  if ($("auth-reauth-notice")) $("auth-reauth-notice").classList.add("hidden");
+
   if (window.LPJOffline && profile && profile.id) {
     window.LPJOffline.cachePut("global", "__last_profile__", profile);
   }
   $("auth-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
   $("user-greeting").textContent = profile.full_name;
+  renderVaultLegalStatus(profile);
   applyViewFilters(profile.studio_config && profile.studio_config.view_filters);
   applyStudioTheme(profile.studio_config);
   populatePillarSelect();
@@ -5910,6 +6063,92 @@ function bindEvents() {
       $("auth-error").classList.remove("hidden");
     }
   };
+
+  if ($("btn-google-login")) {
+    $("btn-google-login").onclick = () => {
+      $("auth-error").classList.add("hidden");
+      if (!legalUiState.googleConfigured) {
+        $("auth-error").textContent = "Google Sign-In needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET set in your environment variables.";
+        $("auth-error").classList.remove("hidden");
+        return;
+      }
+      window.location.href = "/api/auth/google/start";
+    };
+  }
+
+  if ($("btn-auth-view-legal")) {
+    $("btn-auth-view-legal").onclick = () => openLegalConsentModal({ blocking: false });
+  }
+  if ($("btn-vault-view-legal")) {
+    $("btn-vault-view-legal").onclick = () => openLegalConsentModal({ blocking: false });
+  }
+  if ($("btn-legal-close")) {
+    $("btn-legal-close").onclick = closeLegalConsentModal;
+  }
+  if ($("legal-consent-modal")) {
+    $("legal-consent-modal").onclick = (ev) => {
+      if (ev.target === $("legal-consent-modal") && !legalUiState.blocking) {
+        closeLegalConsentModal();
+      }
+    };
+  }
+  if ($("legal-policy-tabs")) {
+    $("legal-policy-tabs").onclick = (ev) => {
+      const btn = ev.target.closest("[data-legal-tab]");
+      if (!btn) return;
+      legalUiState.activeTab = btn.dataset.legalTab;
+      renderLegalModalBody();
+    };
+  }
+  if ($("legal-agree-checkbox")) {
+    $("legal-agree-checkbox").onchange = () => {
+      if ($("btn-legal-accept")) {
+        $("btn-legal-accept").disabled = !$("legal-agree-checkbox").checked;
+      }
+    };
+  }
+  if ($("btn-legal-accept")) {
+    $("btn-legal-accept").onclick = async () => {
+      if (!$("legal-agree-checkbox") || !$("legal-agree-checkbox").checked) return;
+      const errEl = $("legal-consent-error");
+      if (errEl) errEl.classList.add("hidden");
+      $("btn-legal-accept").disabled = true;
+      try {
+        const ver = (legalUiState.doc && legalUiState.doc.version) || (state.user && state.user.current_terms_version) || "2027.1";
+        const updated = await api("/api/auth/legal/accept", {
+          method: "POST",
+          body: JSON.stringify({ terms_version: ver, agreed: true }),
+        });
+        legalUiState.blocking = false;
+        if ($("legal-consent-modal")) $("legal-consent-modal").classList.add("hidden");
+        toast(`Thank you; Policy v${ver} accepted.`);
+        onAuthenticated(updated);
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err.message;
+          errEl.classList.remove("hidden");
+        }
+        $("btn-legal-accept").disabled = false;
+      }
+    };
+  }
+  if ($("btn-legal-signout")) {
+    $("btn-legal-signout").onclick = async () => {
+      const uid = state.user && state.user.id;
+      await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+      if (window.LPJOffline) {
+        await window.LPJOffline.clearUserOfflineData(uid);
+        await window.LPJOffline.cachePut("global", "__last_profile__", null);
+      }
+      state.user = null;
+      state.csrfToken = "";
+      legalUiState.blocking = false;
+      if ($("legal-consent-modal")) $("legal-consent-modal").classList.add("hidden");
+      $("app-shell").classList.add("hidden");
+      $("auth-screen").classList.remove("hidden");
+      toast("Signed out cleanly.");
+    };
+  }
 
   $("btn-logout").onclick = async () => {
     const uid = state.user && state.user.id;

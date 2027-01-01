@@ -15,6 +15,7 @@ from app.database import get_db
 from app.models import User
 from app.security import generate_wrapped_dek, get_vault, hash_password, verify_session_token
 from app.services.defaults import default_privacy_config, default_user_studio_config, load_default_pillars
+from app.services.legal import CURRENT_TERMS_VERSION, user_needs_terms_acceptance
 from app.services.neon_auth import verify_neon_jwt
 
 SESSION_COOKIE_NAME = "lpj_session"
@@ -105,6 +106,13 @@ async def get_current_auth(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Session revoked. Please sign in again.",
             )
+        # Force existing pre-policy active cookies to sign out and re-authenticate to read and agree to updated terms
+        if user_needs_terms_acceptance(user) and int(payload.get("lg", 0)) != 1:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Our Terms of Service and Privacy Policy (v{CURRENT_TERMS_VERSION}) have been updated. Please sign in again to review and agree.",
+                headers={"X-Reauth-Reason": "legal_policy_update"},
+            )
         return user, payload
 
     # Fall through to Neon Managed Auth JWKS JWT verification for Bearer tokens
@@ -118,5 +126,17 @@ async def get_current_auth(
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or invalid.")
 
 
-async def get_current_user(auth: tuple[User, dict] = Depends(get_current_auth)) -> User:
+async def get_current_user_allow_unaccepted(auth: tuple[User, dict] = Depends(get_current_auth)) -> User:
+    """Allow authenticated access to legal consent, logout, and account erasure before terms are accepted."""
     return auth[0]
+
+
+async def get_current_user(auth: tuple[User, dict] = Depends(get_current_auth)) -> User:
+    """Enforce active Legal Terms and Privacy Policy consent across all workspace endpoints."""
+    user = auth[0]
+    if user_needs_terms_acceptance(user):
+        raise HTTPException(
+            status_code=status.HTTP_451_UNAVAILABLE_FOR_LEGAL_REASONS,
+            detail=f"Please review and agree to the Terms of Service and Privacy Policy (v{CURRENT_TERMS_VERSION}) before continuing.",
+        )
+    return user

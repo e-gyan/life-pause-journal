@@ -28,6 +28,8 @@ PLATFORM_SECRET_FIELDS: dict[str, str] = {
     "AWS_SECRET_ACCESS_KEY": "aws_secret_access_key",
     "API_BIBLE_KEY": "api_bible_key",
     "ESV_API_KEY": "esv_api_key",
+    "GOOGLE_CLIENT_ID": "google_client_id",
+    "GOOGLE_CLIENT_SECRET": "google_client_secret",
 }
 
 
@@ -132,6 +134,11 @@ class Settings(BaseSettings):
     aws_region: str = "auto"
     neon_storage_bucket: str = "uploads"
 
+    # Optional Google Name-Only OAuth 2.0 (fetches strictly full name; no email or photo)
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
+
     # Security and PII Encryption
     encryption_keys: str = ""
     session_secret: str = ""
@@ -175,6 +182,9 @@ class Settings(BaseSettings):
 
     def is_neon_auth_enabled(self) -> bool:
         return bool(self.neon_auth_base_url.strip() and self.neon_auth_jwks_url.strip())
+
+    def is_google_oauth_enabled(self) -> bool:
+        return bool(self.google_client_id.strip() and self.google_client_secret.strip())
 
     def resolved_gemini_api_key(self) -> str:
         return _clean_secret_value(self.gemini_api_key) or _clean_secret_value(self.google_api_key)

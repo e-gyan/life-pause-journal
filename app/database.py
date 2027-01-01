@@ -132,6 +132,19 @@ def _ensure_additive_migrations(sync_conn) -> None:
             sync_conn.execute(text("ALTER TABLE users ADD COLUMN dek_wrapped TEXT"))
         if "encryption_version" not in user_cols:
             sync_conn.execute(text("ALTER TABLE users ADD COLUMN encryption_version INTEGER NOT NULL DEFAULT 1"))
+        if "auth_provider" not in user_cols:
+            sync_conn.execute(text("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(24) NOT NULL DEFAULT 'local'"))
+        if "google_sub_hash" not in user_cols:
+            sync_conn.execute(text("ALTER TABLE users ADD COLUMN google_sub_hash VARCHAR(64)"))
+            try:
+                sync_conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub_hash ON users (google_sub_hash)"))
+            except Exception:
+                pass
+        if "terms_accepted_version" not in user_cols:
+            sync_conn.execute(text("ALTER TABLE users ADD COLUMN terms_accepted_version VARCHAR(32)"))
+        if "terms_accepted_at" not in user_cols:
+            ts_type = "TIMESTAMPTZ" if dialect == "postgresql" else "DATETIME"
+            sync_conn.execute(text(f"ALTER TABLE users ADD COLUMN terms_accepted_at {ts_type}"))
 
     if "captures" in tables:
         cols = {col["name"] for col in inspector.get_columns("captures")}

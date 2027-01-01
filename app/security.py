@@ -146,8 +146,13 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
-def create_session_token(user_id: str, *, token_version: int = 1) -> tuple[str, str]:
-    """Create signed session token (with revocation version) and paired CSRF token."""
+def create_session_token(
+    user_id: str,
+    *,
+    token_version: int = 1,
+    legal_gate_aware: bool = True,
+) -> tuple[str, str]:
+    """Create signed session token (with revocation version and legal-gate epoch marker) and paired CSRF token."""
     settings = get_settings()
     now = int(time.time())
     csrf_token = secrets.token_urlsafe(24)
@@ -159,6 +164,8 @@ def create_session_token(user_id: str, *, token_version: int = 1) -> tuple[str, 
         "csrf": csrf_token,
         "ver": int(token_version or 1),
     }
+    if legal_gate_aware:
+        payload["lg"] = 1
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     body = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     sig = hmac.new(settings.resolved_session_secret(), body.encode("ascii"), hashlib.sha256).digest()
