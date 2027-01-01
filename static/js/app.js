@@ -95,8 +95,70 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+const SCRIPTURE_BOOK_PATTERN =
+  "(?:[1-3]\\s*)?(?:Genesis|Gen|Exodus|Exod|Ex|Leviticus|Lev|Numbers|Num|Deuteronomy|Deut|Dt|Joshua|Josh|Judges|Judg|Ruth|Samuel|Sam|Kings|Kgs|Chronicles|Chr|Ezra|Nehemiah|Neh|Esther|Esth|Job|Psalms?|Psa|Ps|Proverbs?|Prov|Pr|Ecclesiastes|Eccl|Ecc|Song(?:\\s+of\\s+Solomon)?|Isaiah|Isa|Jeremiah|Jer|Lamentations|Lam|Ezekiel|Ezek|Daniel|Dan|Hosea|Hos|Joel|Amos|Obadiah|Obad|Jonah|Jon|Micah|Mic|Nahum|Nah|Habakkuk|Hab|Zephaniah|Zeph|Haggai|Hag|Zechariah|Zech|Malachi|Mal|Matthew|Matt|Mt|Mark|Mk|Luke|Lk|John|Joh|Jn|Acts|Romans|Rom|Corinthians|Cor|Galatians|Gal|Ephesians|Eph|Philippians|Phil|Colossians|Col|Thessalonians|Thess|Th|Timothy|Tim|Titus|Tit|Philemon|Phlm|Hebrews|Heb|James|Jas|Peter|Pet|Pt|Jude|Revelation|Rev)";
+
+const SCRIPTURE_NAMED_RE = new RegExp(
+  `\\b(${SCRIPTURE_BOOK_PATTERN}\\.?\\s+\\d{1,3}:\\d{1,3}(?:[-–]\\d{1,3})?(?:,\\s*\\d{1,3}(?:[-–]\\d{1,3})?)*)`,
+  "gi"
+);
+
+const SCRIPTURE_RANGE_RE = /\b(\d{1,3}:\d{1,3}[-–]\d{1,3})\b/g;
+
+function defaultScriptureStyle() {
+  return {
+    enabled: true,
+    bold: true,
+    italic: false,
+    color: "#C92A2A",
+  };
+}
+
+function getScriptureStyle(studioConfig) {
+  const base = defaultScriptureStyle();
+  const raw = (studioConfig && studioConfig.scripture_style) || {};
+  return {
+    enabled: raw.enabled !== false,
+    bold: raw.bold !== false,
+    italic: Boolean(raw.italic),
+    color: /^#[0-9a-fA-F]{6}$/.test(String(raw.color || "")) ? raw.color : base.color,
+  };
+}
+
+function applyScriptureStyle(studioConfig) {
+  const cfg = getScriptureStyle(studioConfig);
+  const root = document.documentElement;
+  document.body.dataset.scriptureEnabled = cfg.enabled ? "true" : "false";
+  root.style.setProperty("--scripture-color", cfg.color);
+  root.style.setProperty("--scripture-weight", cfg.bold ? "700" : "500");
+  root.style.setProperty("--scripture-style", cfg.italic ? "italic" : "normal");
+
+  if ($("scripture-enabled")) $("scripture-enabled").checked = cfg.enabled;
+  if ($("scripture-bold")) $("scripture-bold").checked = cfg.bold;
+  if ($("scripture-italic")) $("scripture-italic").checked = cfg.italic;
+  if ($("scripture-color")) $("scripture-color").value = cfg.color;
+  if ($("scripture-status-pill")) {
+    $("scripture-status-pill").textContent = cfg.enabled ? "Active" : "Disabled";
+  }
+}
+
+function highlightScriptureRefs(escapedText) {
+  const cfg = getScriptureStyle(state.user && state.user.studio_config);
+  if (!cfg.enabled) return escapedText;
+  // Highlight named scriptures (e.g. Joh 16:2, 1 Cor 13:4-7) first using placeholder tokens so range pass never double-wraps
+  const tokens = [];
+  let out = escapedText.replace(SCRIPTURE_NAMED_RE, (match) => {
+    const idx = tokens.length;
+    tokens.push(`<span class="scripture-ref">${match}</span>`);
+    return `@@SCR_${idx}@@`;
+  });
+  out = out.replace(SCRIPTURE_RANGE_RE, '<span class="scripture-ref">$1</span>');
+  out = out.replace(/@@SCR_(\d+)@@/g, (_, i) => tokens[parseInt(i, 10)] || "");
+  return out;
+}
+
 function formatInlineMarkdown(escapedLine) {
-  return escapedLine
+  return highlightScriptureRefs(escapedLine)
     .replace(/==(yellow|mint|coral|sky|lavender):([^=]+)==/g, '<mark class="hl-mark hl-$1">$2</mark>')
     .replace(/==([^=]+)==/g, '<mark class="hl-mark hl-yellow">$1</mark>')
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -963,12 +1025,14 @@ async function api(path, options = {}) {
 function defaultFestiveSeasonPrefs() {
   return {
     mode: "auto",
+    last_active_mode: "auto",
     manual_season_id: "christmas",
     apply_colors: true,
     show_decorations: true,
     show_prompt: true,
     custom_seasons: [],
     season_overrides: {},
+    disabled_seasons: [],
   };
 }
 
@@ -977,12 +1041,14 @@ function getFestiveSeasonPrefs(studioConfig) {
   const raw = (studioConfig && studioConfig.festive_season) || {};
   return {
     mode: ["off", "auto", "manual"].includes(raw.mode) ? raw.mode : base.mode,
+    last_active_mode: ["auto", "manual"].includes(raw.last_active_mode) ? raw.last_active_mode : "auto",
     manual_season_id: raw.manual_season_id || base.manual_season_id,
     apply_colors: raw.apply_colors !== false,
     show_decorations: raw.show_decorations !== false,
     show_prompt: raw.show_prompt !== false,
     custom_seasons: Array.isArray(raw.custom_seasons) ? raw.custom_seasons : [],
     season_overrides: raw.season_overrides && typeof raw.season_overrides === "object" ? raw.season_overrides : {},
+    disabled_seasons: Array.isArray(raw.disabled_seasons) ? raw.disabled_seasons : [],
   };
 }
 
@@ -1044,26 +1110,34 @@ function resolveActiveFestiveSeason(studioConfig) {
   const prefs = getFestiveSeasonPrefs(studioConfig);
   const cal = (state.catalog && state.catalog.festive_calendar) || null;
   const seasons = getMergedFestiveSeasons(studioConfig);
+  const disabledSet = new Set(prefs.disabled_seasons || []);
+  const enabledSeasons = seasons.filter((s) => !disabledSet.has(s.id));
   const todayIso = localIsoDate();
   let autoId = (cal && cal.active_season_id) || "christmas";
 
-  // Custom seasons or user-edited date windows take precedence on matching dates in Auto mode
-  const customMatch = seasons.find(
+  // Custom seasons or user-edited date windows take precedence on matching dates in Auto mode (ignoring disabled seasons)
+  const customMatch = enabledSeasons.find(
     (s) => !s.is_builtin && s.start_mmdd && s.end_mmdd && mmddMatchesDate(s.start_mmdd, s.end_mmdd, todayIso)
   );
   const overrideDateMatch = !customMatch
-    ? seasons.find(
+    ? enabledSeasons.find(
         (s) => s.is_builtin && s.is_modified && s.start_mmdd && s.end_mmdd && mmddMatchesDate(s.start_mmdd, s.end_mmdd, todayIso)
       )
     : null;
   if (customMatch) autoId = customMatch.id;
   else if (overrideDateMatch) autoId = overrideDateMatch.id;
 
-  if (prefs.mode === "off" || !seasons.length) {
+  if (prefs.mode === "off" || !enabledSeasons.length) {
+    return { prefs, season: null, autoSeasonId: autoId };
+  }
+  if (prefs.mode === "auto" && disabledSet.has(autoId)) {
     return { prefs, season: null, autoSeasonId: autoId };
   }
   const targetId = prefs.mode === "manual" ? prefs.manual_season_id : autoId;
-  const season = seasons.find((s) => s.id === targetId) || seasons[0] || null;
+  if (disabledSet.has(targetId)) {
+    return { prefs, season: null, autoSeasonId: autoId };
+  }
+  const season = enabledSeasons.find((s) => s.id === targetId) || enabledSeasons[0] || null;
   return { prefs, season, autoSeasonId: autoId };
 }
 
@@ -1354,6 +1428,7 @@ function applyStudioTheme(studioConfig) {
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme && colors.primary) metaTheme.setAttribute("content", colors.primary);
 
+  applyScriptureStyle(studioConfig);
   applyFestiveSeasonOverlay(studioConfig);
 }
 
@@ -1525,7 +1600,6 @@ function renderDailyCompanionCard(brief) {
 
   const hasNotableIntel = Boolean(stalled.length || carryovers.length || fb || brief.highlight_closeout);
   if ($("today-intel-dot")) $("today-intel-dot").classList.toggle("hidden", !hasNotableIntel);
-  if ($("fab-intel-dot")) $("fab-intel-dot").classList.toggle("hidden", !hasNotableIntel);
 
   const promptHtml = promptObj
     ? `
@@ -2267,7 +2341,7 @@ function renderSingleCaptureCard(cap, options = {}) {
             <button type="button" class="btn btn-secondary btn-sm" data-toggle-expand="${escapeHtml(cap.id)}">Expand</button>
           </div>
         </div>
-        <div class="capture-body-preview" data-toggle-expand="${escapeHtml(cap.id)}" title="Tap to expand full entry">${escapeHtml(rawTextPlain.slice(0, 180))}${rawTextPlain.length > 180 ? "..." : ""}</div>
+        <div class="capture-body-preview" data-toggle-expand="${escapeHtml(cap.id)}" title="Tap to expand full entry">${highlightScriptureRefs(escapeHtml(rawTextPlain.slice(0, 180)))}${rawTextPlain.length > 180 ? "..." : ""}</div>
         ${chips ? `<div class="chip-row">${chips}</div>` : ""}
       </article>`;
   }
@@ -4569,7 +4643,11 @@ function renderFestiveSeasonSettings() {
   const studio = state.user.studio_config || {};
   const { prefs, season, autoSeasonId } = resolveActiveFestiveSeason(studio);
   const seasons = getMergedFestiveSeasons(studio);
+  const disabledSet = new Set(prefs.disabled_seasons || []);
 
+  if ($("season-master-enabled")) {
+    $("season-master-enabled").checked = prefs.mode !== "off";
+  }
   document.querySelectorAll("#season-mode-selector .seg-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.seasonMode === prefs.mode);
   });
@@ -4580,10 +4658,12 @@ function renderFestiveSeasonSettings() {
   if ($("season-active-pill")) {
     $("season-active-pill").textContent =
       prefs.mode === "off"
-        ? "Seasons Off"
+        ? "Disabled (Off)"
         : prefs.mode === "manual"
-          ? `Manual: ${(season && season.name) || "Selected"}`
-          : `Auto Today: ${(season && season.name) || autoSeasonId}`;
+          ? `Active Manual: ${(season && season.name) || "Selected"}`
+          : season
+            ? `Active Auto: ${season.name}`
+            : "Auto (Today's Season Disabled)";
   }
 
   const grid = $("season-presets-grid");
@@ -4607,16 +4687,18 @@ function renderFestiveSeasonSettings() {
 
   grid.innerHTML = seasons
     .map((s) => {
-      const isSelected = prefs.mode !== "off" && season && season.id === s.id;
+      const isDisabled = disabledSet.has(s.id);
+      const isSelected = !isDisabled && prefs.mode !== "off" && season && season.id === s.id;
       const isToday = s.id === autoSeasonId;
       const c = s.colors || {};
       const dateText = formatSeasonDates(s);
       const badges = [];
-      if (isToday) badges.push('<span class="art-chip">Active Today</span>');
+      if (isDisabled) badges.push('<span class="art-chip">Disabled</span>');
+      else if (isToday) badges.push('<span class="art-chip">Active Today</span>');
       if (!s.is_builtin) badges.push('<span class="art-chip">Custom</span>');
       else if (s.is_modified) badges.push('<span class="art-chip">Modified</span>');
       return `
-        <div class="preset-card season-card ${isSelected ? "active" : ""}" data-season-card="${escapeHtml(s.id)}">
+        <div class="preset-card season-card ${isSelected ? "active" : ""} ${isDisabled ? "is-disabled" : ""}" data-season-card="${escapeHtml(s.id)}">
           <div class="season-card-head">
             <div class="swatch-row">
               <span class="swatch-dot" style="background:${escapeHtml(c.primary || "#1D6B4F")}"></span>
@@ -4630,8 +4712,9 @@ function renderFestiveSeasonSettings() {
           ${s.celebration_guide ? `<div class="season-celebration-box"><strong>Celebrate:</strong> ${escapeHtml(s.celebration_guide)}</div>` : ""}
           <div class="season-dates-note">${escapeHtml(dateText)}</div>
           <div class="season-card-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-season-toggle-active="${escapeHtml(s.id)}">${isDisabled ? "Activate" : "Disable"}</button>
             <button type="button" class="btn btn-soft btn-sm" data-season-edit="${escapeHtml(s.id)}">Edit</button>
-            <button type="button" class="btn ${isSelected ? "btn-primary" : "btn-secondary"} btn-sm" data-season-apply="${escapeHtml(s.id)}">${isSelected ? "Active" : "Apply"}</button>
+            <button type="button" class="btn ${isSelected ? "btn-primary" : "btn-secondary"} btn-sm" data-season-apply="${escapeHtml(s.id)}" ${isDisabled ? "disabled" : ""}>${isSelected ? "Active" : "Apply"}</button>
           </div>
         </div>`;
     })
@@ -5289,7 +5372,6 @@ function bindEvents() {
   };
 
   if ($("btn-today-insights-nav")) $("btn-today-insights-nav").onclick = openTodayIntelModal;
-  if ($("fab-today-insights")) $("fab-today-insights").onclick = openTodayIntelModal;
   if ($("menu-open-insights")) $("menu-open-insights").onclick = openTodayIntelModal;
   if ($("menu-open-sync")) {
     $("menu-open-sync").onclick = () => {
@@ -6344,15 +6426,75 @@ function bindEvents() {
     }
   };
 
+  if ($("season-master-enabled")) {
+    $("season-master-enabled").onchange = () => {
+      const cur = getFestiveSeasonPrefs(state.user && state.user.studio_config);
+      if ($("season-master-enabled").checked) {
+        const nextMode = cur.last_active_mode || "auto";
+        updateFestiveSeasonPrefs({ mode: nextMode }, "Festive seasons activated.");
+      } else {
+        const savePrev = cur.mode === "manual" ? "manual" : "auto";
+        updateFestiveSeasonPrefs({ mode: "off", last_active_mode: savePrev }, "Festive seasons disabled.");
+      }
+    };
+  }
+
   if ($("season-mode-selector")) {
     $("season-mode-selector").onclick = (ev) => {
       const btn = ev.target.closest("[data-season-mode]");
       if (!btn) return;
       const mode = btn.dataset.seasonMode;
-      const label = mode === "auto" ? "Auto calendar seasons enabled." : mode === "manual" ? "Manual season mode active." : "Festive seasons turned off.";
-      updateFestiveSeasonPrefs({ mode }, label);
+      const patch = mode === "off" ? { mode } : { mode, last_active_mode: mode };
+      const label = mode === "auto" ? "Auto calendar seasons enabled." : mode === "manual" ? "Manual season mode active." : "Festive seasons disabled.";
+      updateFestiveSeasonPrefs(patch, label);
     };
   }
+
+  /* Scripture Reference Styling Settings (Design Studio -> Colors and Fonts) */
+  const updateScriptureSettings = async (patch, toastMsg) => {
+    if (!state.user) return;
+    const cur = getScriptureStyle(state.user.studio_config);
+    const next = Object.assign({}, cur, patch);
+    state.user.studio_config = Object.assign({}, state.user.studio_config || {}, { scripture_style: next });
+    applyScriptureStyle(state.user.studio_config);
+    if (state.chapter) renderCaptures(state.chapter.captures || []);
+    if (state.activeView === "stream" && state.streamStage === "reader") renderStreamReader();
+    try {
+      await api("/api/studio/preferences", {
+        method: "PATCH",
+        body: JSON.stringify({ studio_config: { scripture_style: next } }),
+      });
+      if (toastMsg) toast(toastMsg);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
+  if ($("scripture-enabled")) {
+    $("scripture-enabled").onchange = () =>
+      updateScriptureSettings({ enabled: $("scripture-enabled").checked }, $("scripture-enabled").checked ? "Scripture highlighting enabled." : "Scripture highlighting disabled.");
+  }
+  if ($("scripture-bold")) {
+    $("scripture-bold").onchange = () =>
+      updateScriptureSettings({ bold: $("scripture-bold").checked }, "Scripture weight saved.");
+  }
+  if ($("scripture-italic")) {
+    $("scripture-italic").onchange = () =>
+      updateScriptureSettings({ italic: $("scripture-italic").checked }, "Scripture style saved.");
+  }
+  if ($("scripture-color")) {
+    $("scripture-color").oninput = () =>
+      applyScriptureStyle(Object.assign({}, state.user && state.user.studio_config, { scripture_style: Object.assign({}, getScriptureStyle(state.user && state.user.studio_config), { color: $("scripture-color").value }) }));
+    $("scripture-color").onchange = () =>
+      updateScriptureSettings({ color: $("scripture-color").value }, "Scripture color saved.");
+  }
+  document.querySelectorAll("[data-scripture-preset]").forEach((btn) => {
+    btn.onclick = () => {
+      const col = btn.dataset.scripturePreset;
+      if ($("scripture-color")) $("scripture-color").value = col;
+      updateScriptureSettings({ color: col, enabled: true }, "Scripture color updated.");
+    };
+  });
 
   if ($("season-apply-colors")) {
     $("season-apply-colors").onchange = () =>
@@ -6369,6 +6511,22 @@ function bindEvents() {
 
   if ($("season-presets-grid")) {
     $("season-presets-grid").onclick = (ev) => {
+      const toggleBtn = ev.target.closest("[data-season-toggle-active]");
+      if (toggleBtn) {
+        const sid = toggleBtn.dataset.seasonToggleActive;
+        const cur = getFestiveSeasonPrefs(state.user && state.user.studio_config);
+        const disabled = new Set(cur.disabled_seasons || []);
+        let msg = "";
+        if (disabled.has(sid)) {
+          disabled.delete(sid);
+          msg = "Season activated.";
+        } else {
+          disabled.add(sid);
+          msg = "Season disabled.";
+        }
+        updateFestiveSeasonPrefs({ disabled_seasons: Array.from(disabled) }, msg);
+        return;
+      }
       const editBtn = ev.target.closest("[data-season-edit]");
       if (editBtn) {
         const sid = editBtn.dataset.seasonEdit;
@@ -6379,13 +6537,23 @@ function bindEvents() {
       const applyBtn = ev.target.closest("[data-season-apply]");
       if (applyBtn) {
         const sid = applyBtn.dataset.seasonApply;
-        updateFestiveSeasonPrefs({ mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
+        const cur = getFestiveSeasonPrefs(state.user && state.user.studio_config);
+        if ((cur.disabled_seasons || []).includes(sid)) {
+          toast("Activate this season first before applying it.");
+          return;
+        }
+        updateFestiveSeasonPrefs({ mode: "manual", last_active_mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
         return;
       }
       const card = ev.target.closest("[data-season-card]");
       if (card) {
         const sid = card.dataset.seasonCard;
-        updateFestiveSeasonPrefs({ mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
+        const cur = getFestiveSeasonPrefs(state.user && state.user.studio_config);
+        if ((cur.disabled_seasons || []).includes(sid)) {
+          toast("Activate this season first before applying it.");
+          return;
+        }
+        updateFestiveSeasonPrefs({ mode: "manual", last_active_mode: "manual", manual_season_id: sid }, "Seasonal look applied.");
       }
     };
   }

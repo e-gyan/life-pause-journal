@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.25.1">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.26.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -275,13 +275,8 @@
           <div id="captures-list" class="stack-md"></div>
         </div>
 
-        <!-- Floating Action Buttons for Collapsed Daily Pulse, Top 3 Outcomes, and Today Intelligence -->
+        <!-- Floating Action Buttons for Collapsed Daily Pulse and Top 3 Outcomes -->
         <div id="today-fab-dock" class="today-fab-dock" aria-label="Quick daily check-in launchers">
-          <button type="button" id="fab-today-insights" class="fab-pill fab-intel" title="Today Intelligence, Adaptive Cue, and Flashback">
-            <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-            <span>Insights</span>
-            <span id="fab-intel-dot" class="intel-dot hidden" aria-hidden="true"></span>
-          </button>
           <button type="button" id="fab-daily-pulse" class="fab-pill" title="Open 60-Second Daily Pulse and Evening Closeout">
             <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
             <span>Daily Pulse</span>
@@ -716,6 +711,49 @@
                 <textarea id="studio-subtitle" rows="1" class="auto-wrap-field" maxlength="100"></textarea>
               </label>
             </div>
+
+            <div class="privacy-section stack-sm">
+              <div class="card-header">
+                <div>
+                  <h4>Scripture Reference Styling</h4>
+                  <p class="muted-label">Automatically emphasize Bible verses such as Joh 16:2 or 16:2-5 across all existing and new entries.</p>
+                </div>
+                <span id="scripture-status-pill" class="art-chip">Active</span>
+              </div>
+              <div class="privacy-toggle-list">
+                <label class="privacy-toggle-row">
+                  <div>
+                    <strong>Enable Automatic Scripture Highlighting</strong>
+                    <div class="muted-label">Applies seamlessly to every saved and newly written entry across Today, Stream, and Business Chronicle.</div>
+                  </div>
+                  <input type="checkbox" id="scripture-enabled" checked>
+                </label>
+                <label class="privacy-toggle-row">
+                  <div>
+                    <strong>Bold Scripture Text</strong>
+                    <div class="muted-label">Render detected scripture references in bold weight for clear visual focus.</div>
+                  </div>
+                  <input type="checkbox" id="scripture-bold" checked>
+                </label>
+                <label class="privacy-toggle-row">
+                  <div>
+                    <strong>Italicize Scripture Text</strong>
+                    <div class="muted-label">Optionally add an editorial italic accent to scripture references.</div>
+                  </div>
+                  <input type="checkbox" id="scripture-italic">
+                </label>
+              </div>
+              <div class="color-picker-row">
+                <label class="color-chip"><span>Scripture Color</span><input type="color" id="scripture-color" value="#C92A2A"></label>
+                <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#C92A2A">Crimson Red</button>
+                <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#8C1D40">Royal Burgundy</button>
+                <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#B87D14">Gold Ochre</button>
+                <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#1D4ED8">Deep Sapphire</button>
+              </div>
+              <div id="scripture-live-preview" class="season-guide-note">
+                Preview: Anchored today in <span class="scripture-ref">Joh 16:2</span> and <span class="scripture-ref">16:2-5</span> for calm clarity.
+              </div>
+            </div>
           </article>
 
           <article class="card stack-md hub-panel hidden" data-studio-view="surfaces">
@@ -741,6 +779,16 @@
                 <span id="season-active-pill" class="art-chip">Auto Calendar</span>
                 <button type="button" id="btn-add-season" class="btn btn-primary btn-sm">+ Add Festive Season</button>
               </div>
+            </div>
+
+            <div class="privacy-toggle-list">
+              <label class="privacy-toggle-row">
+                <div>
+                  <strong>Festive Seasons Active</strong>
+                  <div class="muted-label">Switch Festive Seasons on or off globally across the journal, Login screen, and Privacy Lock screen.</div>
+                </div>
+                <input type="checkbox" id="season-master-enabled" checked>
+              </label>
             </div>
 
             <div class="season-controls-bar">
@@ -1363,8 +1411,8 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.25.1" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.25.1" defer></script>
-  <script src="/static/js/app.js?v=0.25.1" defer></script>
+  <script src="/static/js/offline.js?v=0.26.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.26.0" defer></script>
+  <script src="/static/js/app.js?v=0.26.0" defer></script>
 </body>
 </html>

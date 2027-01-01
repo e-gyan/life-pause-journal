@@ -4,6 +4,19 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.26.0] - 2027-01-01
+
+### Added
+- **Automatic Scripture Reference Styling and Settings (`templates/index.html`, `static/css/app.css`, `static/js/app.js`, `app/routers/studio.py`):**
+  - Automatically detects and styles Bible and scripture references (such as `Joh 16:2`, `16:2-5`, `1 Cor 13:4-7`, `Ps 23:1-4`, `Rom 8:28`) in **bold red** (`#C92A2A`) across all existing and newly saved entries without altering raw text or matching clock times.
+  - Added a dedicated **Scripture Reference Styling** panel in Design Studio -> Colors and Fonts allowing users to toggle automatic highlighting on or off, toggle bold or italic weight, choose any custom color or preset swatch with live preview, and sync across all devices.
+- **Festive Seasons Master and Per-Season Activate/Disable Switches (`templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Added a global **Festive Seasons Active** switch at the top of Design Studio -> Festive Seasons and individual **`Activate` / `Disable`** buttons on every built-in and custom season card (disabled seasons are cleanly skipped in Auto Calendar mode until re-activated).
+
+### Changed
+- **Single Visible Header Insights Button (`templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Removed the duplicate floating `Insights` button from the Today FAB dock, keeping the single visible **Insights** button on the header across desktop and mobile while leaving Daily Pulse and Outcomes cleanly in the floating dock.
+
 ## [0.25.1] - 2027-01-01
 
 ### Fixed

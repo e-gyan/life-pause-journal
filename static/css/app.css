@@ -4105,6 +4105,25 @@ body[data-season-active="true"] .hero-banner::after {
   font-weight: 500;
 }
 
+/* Automatic Scripture Reference Highlighting (Customizable in Design Studio) */
+.scripture-ref {
+  color: var(--scripture-color, #C92A2A);
+  font-weight: var(--scripture-weight, 700);
+  font-style: var(--scripture-style, normal);
+}
+
+body[data-scripture-enabled="false"] .scripture-ref {
+  color: inherit;
+  font-weight: inherit;
+  font-style: inherit;
+}
+
+/* Disabled Individual Festive Season Card */
+.season-card.is-disabled {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
 /* Collapsible Saved Entries (Vital Display First) */
 .capture-item.is-collapsed .capture-body-preview {
   display: -webkit-box;
@@ -4259,8 +4278,9 @@ body[data-season-active="true"] .hero-banner::after {
     font-size: 0.77rem;
   }
 
-  .today-intel-pill span:not(.intel-dot) {
-    display: none;
+  .today-intel-pill {
+    padding: 6px 10px;
+    font-size: 0.78rem;
   }
 
   .sticky-format-bar.floating-pinned {

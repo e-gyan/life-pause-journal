@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.25.1`  
+**Version:** `0.26.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -22,7 +22,7 @@ The platform separates private reflection from executive business signals, allow
 | **Journal Stream** | Apple-style Life Theme Bookshelf with Grid, Compact, and Gallery appearance options, Theme arrangement (`Most Entries`, `Recent Activity`, `A to Z`, `Studio Order`), entry sorting (`Pinned First`, `Newest`, `Oldest`, `Highest Value`), format/domain/pinned filters, Focused Master-Detail Reader, and inline modification. |
 | **Personal Analytics** | Interactive Life Themes balance radar with live Theme Spotlight and Stream drilldown, multi-metric Rhythm Explorer (Energy, Focus, Mood, Stress, Sleep, Deep Work), 2D Energy vs. Sentiment Quadrant with clickable People and Relationship Memory Cards, Chapters of 2027 Book export (PDF and Markdown), and peak-day correlations. |
 | **Business Cockpit** | Editorial Executive Briefing with live momentum score, clickable Signal Mix bar (Wins, Opportunities, Blockers), automated Weekly Executive Review (on-demand or Neon cron), Due Decision Review Reminders, Burnout Early Warning, interactive focus topics and stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, dual-bar Decision Calibration Ledger, and 1-click executive digest. |
-| **Zero-Code Design Studio** | Users modify colorful palettes, typography pairings, artistic textures, background patterns, cover artwork, Christian Festive Seasons (10 built-in seasons including New Year, Easter, and Pentecost; custom and editable seasons with AI color and celebration guidance), and Life Themes directly in the UI or JSON config. |
+| **Zero-Code Design Studio** | Users modify colorful palettes, typography pairings, automatic Scripture reference styling (bold red by default across existing and new entries), artistic textures, background patterns, 12 cover artworks, Christian Festive Seasons (10 built-in seasons plus custom/editable seasons with master and per-season Activate/Disable switches and AI color guidance), and Life Themes directly in the UI or JSON config. |
 | **Enterprise PII Security** | Per-user envelope encryption (DEK wrapped by KEK) with key rotation and cryptographic tenant shredding, encrypted Snapshot Restore/Import, client-side Quick Privacy Lock (salted PIN and optional device Biometric Passkey), keyed blind-index lookup, scrypt hashing, login rate limiting (`429`), session revocation, Privacy Vault AI consent toggles, CSRF protection, and GDPR export or erasure. |
 | **Flexible Deployment** | Runs immediately on local SQLite in WAL mode for swift performance; scales seamlessly on Neon with Lakebase Postgres, Neon Auth, Object Storage, AI Gateway, Functions, and Realtime. |
 

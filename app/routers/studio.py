@@ -122,7 +122,7 @@ async def update_studio_preferences(
     if payload.studio_config is not None:
         merged = dict(user.studio_config or default_user_studio_config())
         for key, val in payload.studio_config.items():
-            if key in {"view_filters", "festive_season", "rhythm", "colors"} and isinstance(val, dict) and isinstance(merged.get(key), dict):
+            if key in {"view_filters", "festive_season", "rhythm", "colors", "scripture_style"} and isinstance(val, dict) and isinstance(merged.get(key), dict):
                 nested = dict(merged[key])
                 nested.update(val)
                 merged[key] = nested

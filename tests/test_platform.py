@@ -2537,6 +2537,56 @@ def test_v0251_stream_theme_entry_edit_and_cross_device_filter_persistence(isola
         assert vf_b["biz_timeline_filter"] == "win"
 
 
+def test_v026_single_header_insights_scripture_settings_and_season_toggle(isolated_env: Path) -> None:
+    app = create_app()
+    with TestClient(app) as client:
+        # 1. Confirm single header Insights button (no duplicate floating Insights FAB) and Scripture controls in shell
+        html = client.get("/").text
+        assert 'id="btn-today-insights-nav"' in html
+        assert 'id="fab-today-insights"' not in html
+        assert 'id="scripture-enabled"' in html
+        assert 'id="season-master-enabled"' in html
+
+        # 2. Verify scripture_style and festive_season disable/activate preferences persist cleanly across devices
+        user = _register_user(client, "scripture2027@example.com", "Scripture Reader")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+
+        res_scr = client.patch(
+            "/api/studio/preferences",
+            headers=headers,
+            json={
+                "studio_config": {
+                    "scripture_style": {
+                        "enabled": True,
+                        "bold": True,
+                        "italic": True,
+                        "color": "#8C1D40",
+                    }
+                }
+            },
+        )
+        assert res_scr.status_code == 200
+        assert res_scr.json()["studio_config"]["scripture_style"]["color"] == "#8C1D40"
+
+        res_seas = client.patch(
+            "/api/studio/preferences",
+            headers=headers,
+            json={
+                "studio_config": {
+                    "festive_season": {
+                        "mode": "auto",
+                        "disabled_seasons": ["lent"],
+                    }
+                }
+            },
+        )
+        assert res_seas.status_code == 200
+        cfg = client.get("/api/auth/me").json()["studio_config"]
+        assert cfg["scripture_style"]["color"] == "#8C1D40"
+        assert cfg["scripture_style"]["italic"] is True
+        assert "lent" in cfg["festive_season"]["disabled_seasons"]
+
+
 
 
 
