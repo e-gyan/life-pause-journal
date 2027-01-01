@@ -4,6 +4,15 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.30.1] - 2027-01-01
+
+### Fixed
+- **Zero-Config Google Sign-In via Existing Neon Managed Better Auth (`app/services/google_auth.py`, `app/routers/auth.py`, `static/js/app.js`):**
+  - Added automatic fallback to your configured Neon Managed Better Auth Google provider (`mode: "neon_auth"`, `POST /api/auth/google/neon-exchange`) whenever `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are not set, resolving the missing-environment-variable error immediately out of the box.
+  - Verifies Neon Auth JWTs cryptographically against `NEON_AUTH_JWKS_URL` and extracts strictly the user's **Full Name** and keyed-hash subject ID (discarding email and profile photo), then routes new users through the Legal Policy onboarding gate.
+- **Minimalist Google Button Copy (`templates/index.html`, `static/js/app.js`, `app/routers/auth.py`):**
+  - Removed `(Full Name Only)` from the Google sign-in button and profile labels so the button reads cleanly as **Continue with Google**.
+
 ## [0.30.0] - 2027-01-01
 
 ### Added

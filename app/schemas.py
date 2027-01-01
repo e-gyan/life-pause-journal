@@ -31,6 +31,11 @@ class LegalAcceptRequest(BaseModel):
     agreed: bool = True
 
 
+class NeonGoogleExchangeRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=4096)
+    full_name: Optional[str] = Field(default=None, max_length=120)
+
+
 class LoginRequest(BaseModel):
     email: str
     password: str

@@ -3006,6 +3006,8 @@ def test_v030_legal_terms_gate_existing_user_reauth_and_google_name_only_oauth(i
         html = client.get("/").text
         assert 'id="legal-consent-modal"' in html
         assert 'id="btn-google-login"' in html
+        assert "Continue with Google" in html
+        assert "(Full Name Only)" not in html
 
         legal = client.get("/api/auth/legal").json()
         assert legal["version"] == "2027.1"
@@ -3080,7 +3082,7 @@ def test_v030_legal_terms_gate_existing_user_reauth_and_google_name_only_oauth(i
             me_g = g_client.get("/api/auth/me").json()
             assert me_g["full_name"] == "Ama Serwaa"
             assert me_g["auth_provider"] == "google"
-            assert me_g["email"] == "Google Account (Name Only)"
+            assert me_g["email"] == "Google Account"
             assert me_g["needs_terms_acceptance"] is True
             assert g_client.get("/api/journal/stream/summary").status_code == 451
 
@@ -3108,6 +3110,51 @@ def test_v030_legal_terms_gate_existing_user_reauth_and_google_name_only_oauth(i
             assert acc_g.status_code == 200
             assert acc_g.json()["needs_terms_acceptance"] is False
             assert g_client.get("/api/journal/stream/summary").status_code == 200
+
+        # 5. Neon Auth Google fallback mode when GOOGLE_CLIENT_ID/SECRET are unset
+        import app.routers.auth as auth_router_mod
+
+        monkeypatch.setenv("GOOGLE_CLIENT_ID", "")
+        monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "")
+        monkeypatch.setenv("NEON_AUTH_BASE_URL", "https://auth.example.neon.tech/neondb/auth")
+        monkeypatch.setenv("NEON_AUTH_JWKS_URL", "https://auth.example.neon.tech/neondb/auth/.well-known/jwks.json")
+        get_settings.cache_clear()
+
+        neon_stat = client.get("/api/auth/google/status").json()
+        assert neon_stat["configured"] is True
+        assert neon_stat["mode"] == "neon_auth"
+        assert neon_stat["neon_auth_base_url"] == "https://auth.example.neon.tech/neondb/auth"
+
+        async def _fake_verify_neon_jwt(_tok: str):
+            return {
+                "sub": "neon-google-user-42",
+                "name": "Kojo Mensah",
+                "email": "kojo.hidden@gmail.com",
+                "image": "https://lh3.googleusercontent.com/hidden.png",
+            }
+
+        monkeypatch.setattr(auth_router_mod, "verify_neon_jwt", _fake_verify_neon_jwt)
+        with TestClient(app) as ng_client:
+            ex = ng_client.post(
+                "/api/auth/google/neon-exchange",
+                json={"token": "x" * 40, "full_name": "Kojo Mensah"},
+            )
+            assert ex.status_code == 200
+            ex_data = ex.json()
+            assert ex_data["full_name"] == "Kojo Mensah"
+            assert ex_data["auth_provider"] == "google"
+            assert ex_data["email"] == "Google Account"
+            assert ex_data["needs_terms_acceptance"] is True
+
+            conn = sqlite3.connect(str(isolated_env))
+            ng_row = conn.execute(
+                "SELECT email_encrypted, google_sub_hash, auth_provider FROM users WHERE id = ?",
+                (ex_data["id"],),
+            ).fetchone()
+            conn.close()
+            assert ng_row is not None
+            assert "kojo.hidden@gmail.com" not in " ".join(str(x) for x in ng_row)
+            assert ng_row[1] == get_vault().blind_index("google:neon-google-user-42")
 
 
 

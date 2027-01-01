@@ -5617,12 +5617,14 @@ function renderDesignStudio() {
   refreshAutoWrapFields($("view-studio"));
 }
 
-/* Legal Terms, Privacy Policy, and Google Name-Only Sign-In */
+/* Legal Terms, Privacy Policy, and Google Sign-In */
 const legalUiState = {
   doc: null,
   activeTab: "terms",
   blocking: false,
   googleConfigured: false,
+  googleMode: "unconfigured",
+  neonAuthBaseUrl: "",
 };
 
 async function fetchLegalDocument() {
@@ -5721,10 +5723,51 @@ function renderVaultLegalStatus(profile) {
       day: "numeric",
     });
     const providerNote = profile.auth_provider === "google"
-      ? " Signed in via Google (Full Name Only)."
+      ? " Signed in via Google."
       : "";
     $("vault-legal-status-note").textContent = `Agreed to Policy v${ver} on ${dt}.${providerNote}`;
   }
+}
+
+async function completeNeonGoogleSignIn(neonAuthBaseUrl, sessionVerifier) {
+  const base = String(neonAuthBaseUrl || "").replace(/\/+$/, "");
+  if (!base) throw new Error("Neon Auth base URL is unavailable.");
+
+  const sessionUrl = sessionVerifier
+    ? `${base}/get-session?neon_auth_session_verifier=${encodeURIComponent(sessionVerifier)}`
+    : `${base}/get-session`;
+  const sessRes = await fetch(sessionUrl, {
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  });
+  let sessionName = "";
+  if (sessRes.ok) {
+    try {
+      const sessData = await sessRes.json();
+      sessionName = String((sessData && sessData.user && sessData.user.name) || "").trim();
+    } catch (_) {}
+  }
+
+  const tokRes = await fetch(`${base}/token`, {
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  });
+  if (!tokRes.ok) {
+    throw new Error("Could not complete Google session verification. Please try signing in again.");
+  }
+  const tokData = await tokRes.json();
+  const jwtToken = String((tokData && tokData.token) || "").trim();
+  if (!jwtToken) {
+    throw new Error("Google sign-in did not return a valid verification token.");
+  }
+
+  return api("/api/auth/google/neon-exchange", {
+    method: "POST",
+    body: JSON.stringify({
+      token: jwtToken,
+      full_name: sessionName || null,
+    }),
+  });
 }
 
 /* Auth and Boot */
@@ -5732,7 +5775,8 @@ async function bootApp() {
   const urlParams = new URLSearchParams(window.location.search);
   const authErrorParam = urlParams.get("auth_error");
   const authParam = urlParams.get("auth");
-  if (authErrorParam || authParam) {
+  const neonVerifier = urlParams.get("neon_auth_session_verifier");
+  if (authErrorParam || authParam || neonVerifier) {
     try {
       window.history.replaceState({}, document.title, window.location.pathname);
     } catch (_) {}
@@ -5746,9 +5790,8 @@ async function bootApp() {
   try {
     const gStat = await api("/api/auth/google/status");
     legalUiState.googleConfigured = Boolean(gStat && gStat.configured);
-    if ($("google-privacy-caption") && gStat && gStat.privacy_note) {
-      $("google-privacy-caption").textContent = gStat.privacy_note;
-    }
+    legalUiState.googleMode = (gStat && gStat.mode) || "unconfigured";
+    legalUiState.neonAuthBaseUrl = (gStat && gStat.neon_auth_base_url) || "";
   } catch (_) {}
 
   try {
@@ -5763,6 +5806,19 @@ async function bootApp() {
   if (authErrorParam && $("auth-error")) {
     $("auth-error").textContent = authErrorParam;
     $("auth-error").classList.remove("hidden");
+  }
+
+  if (authParam === "neon_google" && legalUiState.neonAuthBaseUrl) {
+    try {
+      const profile = await completeNeonGoogleSignIn(legalUiState.neonAuthBaseUrl, neonVerifier);
+      onAuthenticated(profile);
+      return;
+    } catch (err) {
+      if ($("auth-error")) {
+        $("auth-error").textContent = err.message || "Google sign-in failed. Please try again.";
+        $("auth-error").classList.remove("hidden");
+      }
+    }
   }
 
   try {
@@ -6065,14 +6121,48 @@ function bindEvents() {
   };
 
   if ($("btn-google-login")) {
-    $("btn-google-login").onclick = () => {
+    $("btn-google-login").onclick = async () => {
       $("auth-error").classList.add("hidden");
       if (!legalUiState.googleConfigured) {
-        $("auth-error").textContent = "Google Sign-In needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET set in your environment variables.";
+        $("auth-error").textContent = "Google Sign-In requires either Neon Auth or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in environment settings.";
         $("auth-error").classList.remove("hidden");
         return;
       }
-      window.location.href = "/api/auth/google/start";
+      if (legalUiState.googleMode === "direct") {
+        window.location.href = "/api/auth/google/start";
+        return;
+      }
+      if (legalUiState.googleMode === "neon_auth" && legalUiState.neonAuthBaseUrl) {
+        const btn = $("btn-google-login");
+        btn.disabled = true;
+        try {
+          const callbackUrl = `${window.location.origin}/?auth=neon_google`;
+          const res = await fetch(`${legalUiState.neonAuthBaseUrl}/sign-in/social`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+              provider: "google",
+              callbackURL: callbackUrl,
+              disableRedirect: true,
+            }),
+          });
+          if (!res.ok) {
+            const errTxt = await res.text().catch(() => "");
+            throw new Error(errTxt || "Unable to start Google sign-in right now.");
+          }
+          const data = await res.json();
+          if (data && data.url) {
+            window.location.href = data.url;
+            return;
+          }
+          throw new Error("Google sign-in redirect URL was not returned.");
+        } catch (err) {
+          $("auth-error").textContent = err.message || "Google sign-in could not be started.";
+          $("auth-error").classList.remove("hidden");
+          btn.disabled = false;
+        }
+      }
     };
   }
 

@@ -58,14 +58,30 @@ def _verify_state_payload(token: str) -> dict[str, Any] | None:
 
 
 def google_oauth_status() -> dict[str, Any]:
-    """Report whether Google Name-Only OAuth is configured."""
+    """Report whether Google Sign-In is ready via Direct OAuth or Neon Managed Better Auth."""
     settings = get_settings()
-    configured = settings.is_google_oauth_enabled()
+    if settings.is_google_oauth_enabled():
+        return {
+            "configured": True,
+            "mode": "direct",
+            "neon_auth_base_url": None,
+            "scopes": list(GOOGLE_MINIMAL_SCOPES),
+            "fields": ["full_name"],
+        }
+    if settings.is_neon_auth_enabled():
+        return {
+            "configured": True,
+            "mode": "neon_auth",
+            "neon_auth_base_url": settings.neon_auth_base_url.strip().rstrip("/"),
+            "scopes": list(GOOGLE_MINIMAL_SCOPES),
+            "fields": ["full_name"],
+        }
     return {
-        "configured": configured,
+        "configured": False,
+        "mode": "unconfigured",
+        "neon_auth_base_url": None,
         "scopes": list(GOOGLE_MINIMAL_SCOPES),
         "fields": ["full_name"],
-        "privacy_note": "Fetches strictly your full name only; never requests or stores your Google email or photo.",
     }
 
 

@@ -22,6 +22,7 @@ from app.routers.deps import (
 from app.schemas import (
     LegalAcceptRequest,
     LoginRequest,
+    NeonGoogleExchangeRequest,
     PrivacyConfigUpdateRequest,
     ProfileUpdateRequest,
     RegisterRequest,
@@ -63,7 +64,7 @@ from app.services.legal import (
     get_legal_policies_document,
     user_needs_terms_acceptance,
 )
-from app.services.neon_auth import neon_auth_sign_in, neon_auth_sign_up
+from app.services.neon_auth import neon_auth_sign_in, neon_auth_sign_up, verify_neon_jwt
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -101,7 +102,7 @@ def _profile_out(user: User, csrf_token: str | None = None) -> UserProfileRespon
             detail="Unable to decrypt account profile; verify ENCRYPTION_KEYS includes the key used for this database.",
         ) from exc
     auth_provider = str(getattr(user, "auth_provider", "local") or "local")
-    display_email = "Google Account (Name Only)" if auth_provider == "google" else email
+    display_email = "Google Account" if auth_provider == "google" else email
     return UserProfileResponse(
         id=user.id,
         email=display_email,
@@ -198,47 +199,29 @@ async def start_google_oauth(request: Request):
     return resp
 
 
-@router.get("/google/callback")
-async def google_oauth_callback(
-    request: Request,
-    code: str | None = Query(default=None),
-    state: str | None = Query(default=None),
-    error: str | None = Query(default=None),
-    lpj_google_oauth: str | None = Cookie(default=None),
-    db: AsyncSession = Depends(get_db),
-):
-    """Complete Google Name-Only OAuth, storing strictly encrypted Full Name and keyed-hash subject ID."""
-    if error or not code or not state:
-        msg = "Google sign-in was cancelled." if error == "access_denied" else "Google sign-in could not be completed."
-        resp = RedirectResponse(url=f"/?auth_error={quote_plus(msg)}", status_code=status.HTTP_302_FOUND)
-        resp.delete_cookie(GOOGLE_STATE_COOKIE_NAME, path="/api/auth/google")
-        return resp
-
-    try:
-        google_sub, full_name = await exchange_google_code_for_name_only(
-            code=code,
-            state=state,
-            signed_state_cookie=lpj_google_oauth or "",
-        )
-    except ValueError as exc:
-        resp = RedirectResponse(url=f"/?auth_error={quote_plus(str(exc))}", status_code=status.HTTP_302_FOUND)
-        resp.delete_cookie(GOOGLE_STATE_COOKIE_NAME, path="/api/auth/google")
-        return resp
-
+async def _provision_or_login_google_user(
+    db: AsyncSession,
+    *,
+    google_sub: str,
+    full_name: str,
+    source_label: str,
+) -> User:
+    """Create or sign in a Google user storing strictly encrypted Full Name and keyed-hash subject ID."""
     vault = get_vault()
     sub_hash = vault.blind_index(f"google:{google_sub}")
+    clean_name = " ".join(str(full_name or "").split())[:120] or "Google Member"
+
     res = await db.execute(select(User).where(User.google_sub_hash == sub_hash))
     user = res.scalar_one_or_none()
 
     if user is None:
-        # Never request or store the user's Google email; store only encrypted Full Name and keyed subject hash
         synthetic_handle = f"google-{sub_hash[:16]}@name-only.local"
         _, wrapped_dek = generate_wrapped_dek()
         user_vault = vault.for_user_dek(wrapped_dek)
         user = User(
             email_hash=vault.blind_index(synthetic_handle),
             email_encrypted=user_vault.encrypt(synthetic_handle) or "",
-            full_name_encrypted=user_vault.encrypt(full_name) or "",
+            full_name_encrypted=user_vault.encrypt(clean_name) or "",
             password_hash=hash_password(secrets.token_urlsafe(32)),
             timezone="UTC",
             business_role="Builder and Strategist",
@@ -260,25 +243,95 @@ async def google_oauth_callback(
             user_id=user.id,
             action="register_google",
             resource="user",
-            detail="Account created via Google Name-Only OAuth (full name fetched only).",
+            detail=f"Account created via {source_label} (full name stored only).",
         )
     else:
         user_vault = get_user_vault(user)
-        user.full_name_encrypted = user_vault.encrypt(full_name) or user.full_name_encrypted
+        user.full_name_encrypted = user_vault.encrypt(clean_name) or user.full_name_encrypted
         await record_audit(
             db,
             user_id=user.id,
             action="login_google",
             resource="session",
-            detail="User signed in via Google Name-Only OAuth.",
+            detail=f"User signed in via {source_label}.",
         )
 
     await db.commit()
+    return user
+
+
+@router.get("/google/callback")
+async def google_oauth_callback(
+    request: Request,
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    lpj_google_oauth: str | None = Cookie(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Complete Google OAuth, storing strictly encrypted Full Name and keyed-hash subject ID."""
+    if error or not code or not state:
+        msg = "Google sign-in was cancelled." if error == "access_denied" else "Google sign-in could not be completed."
+        resp = RedirectResponse(url=f"/?auth_error={quote_plus(msg)}", status_code=status.HTTP_302_FOUND)
+        resp.delete_cookie(GOOGLE_STATE_COOKIE_NAME, path="/api/auth/google")
+        return resp
+
+    try:
+        google_sub, full_name = await exchange_google_code_for_name_only(
+            code=code,
+            state=state,
+            signed_state_cookie=lpj_google_oauth or "",
+        )
+    except ValueError as exc:
+        resp = RedirectResponse(url=f"/?auth_error={quote_plus(str(exc))}", status_code=status.HTTP_302_FOUND)
+        resp.delete_cookie(GOOGLE_STATE_COOKIE_NAME, path="/api/auth/google")
+        return resp
+
+    user = await _provision_or_login_google_user(
+        db,
+        google_sub=google_sub,
+        full_name=full_name,
+        source_label="Google OAuth",
+    )
     token, _csrf = create_session_token(user.id, token_version=int(getattr(user, "token_version", 1) or 1))
     resp = RedirectResponse(url="/?auth=google", status_code=status.HTTP_302_FOUND)
     _set_session_cookie(resp, token)
     resp.delete_cookie(GOOGLE_STATE_COOKIE_NAME, path="/api/auth/google")
     return resp
+
+
+@router.post("/google/neon-exchange", response_model=UserProfileResponse)
+async def exchange_neon_google_jwt(
+    payload: NeonGoogleExchangeRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> UserProfileResponse:
+    """Verify a Neon Managed Auth JWT from Google sign-in and store strictly Full Name and hashed sub."""
+    if not get_settings().is_neon_auth_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Neon Managed Auth is not configured on this server.",
+        )
+
+    claims = await verify_neon_jwt(payload.token)
+    if not claims or not str(claims.get("sub") or "").strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unable to verify Google sign-in token. Please try again.",
+        )
+
+    google_sub = str(claims["sub"]).strip()
+    # Strictly extract Full Name only; explicitly ignore email, picture, and all other JWT claims
+    resolved_name = str(claims.get("name") or payload.full_name or "").strip() or "Google Member"
+    user = await _provision_or_login_google_user(
+        db,
+        google_sub=google_sub,
+        full_name=resolved_name,
+        source_label="Neon Auth Google",
+    )
+    token, csrf_token = create_session_token(user.id, token_version=int(getattr(user, "token_version", 1) or 1))
+    _set_session_cookie(response, token)
+    return _profile_out(user, csrf_token=csrf_token)
 
 
 @router.get("/demo-status")
