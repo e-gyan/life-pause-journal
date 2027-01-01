@@ -2435,6 +2435,108 @@ def test_v025_theme_suggestions_archive_security_stream_sort_and_covers(isolated
         assert "permanent_delete_theme" in actions
 
 
+def test_v0251_stream_theme_entry_edit_and_cross_device_filter_persistence(isolated_env: Path) -> None:
+    app = create_app()
+    today = date.today().isoformat()
+
+    # Device 1: Create entry inside an individual theme, edit it, and save cross-device filters
+    with TestClient(app) as device_a:
+        user = _register_user(device_a, "syncfilters@example.com", "Multi Device User")
+        headers_a = {"X-CSRF-Token": user["csrf_token"]}
+
+        cap = device_a.post(
+            "/api/journal/captures",
+            headers=headers_a,
+            json={
+                "entry_date": today,
+                "raw_text": "Initial reading reflection on systems thinking #reading",
+                "domain": "personal",
+                "visibility": "private",
+                "pillar_hint": "growth",
+                "extraction_mode": "instant",
+            },
+        )
+        assert cap.status_code == 201
+        cap_id = cap.json()["id"]
+
+        # Modify entry inside individual theme 'growth' using instant mode (no sync AI stall)
+        upd = device_a.patch(
+            f"/api/journal/captures/{cap_id}",
+            headers=headers_a,
+            json={
+                "raw_text": "Updated ==mint:systems thinking== insight after deep review #reading",
+                "pillar_hint": "growth",
+                "domain": "personal",
+                "visibility": "private",
+                "extraction_mode": "instant",
+            },
+        )
+        assert upd.status_code == 200
+        upd_data = upd.json()
+        assert "Updated ==mint:systems thinking==" in upd_data["raw_text"]
+        assert upd_data["signals"][0]["pillar"] == "growth"
+
+        # Verify modified entry is immediately visible in Stream filtered to 'growth'
+        stream_growth = device_a.get("/api/journal/stream?pillar=growth").json()
+        assert stream_growth["total"] == 1
+        assert stream_growth["captures"][0]["id"] == cap_id
+        assert "Updated ==mint:systems thinking==" in stream_growth["captures"][0]["raw_text"]
+
+        # Archive 'growth' and verify modifying its existing entry still succeeds cleanly without error
+        arch = device_a.post("/api/studio/themes/archive", headers=headers_a, json={"pillar_id": "growth"})
+        assert arch.status_code == 200
+        upd_arch = device_a.patch(
+            f"/api/journal/captures/{cap_id}",
+            headers=headers_a,
+            json={
+                "raw_text": "Modified cleanly even while theme is archived.",
+                "pillar_hint": "growth",
+                "domain": "personal",
+                "visibility": "private",
+                "extraction_mode": "instant",
+            },
+        )
+        assert upd_arch.status_code == 200
+        assert upd_arch.json()["signals"][0]["pillar"] == "growth"
+
+        # Save cross-device view filters via partial studio_config patch and confirm festive_season is preserved
+        save_vf = device_a.patch(
+            "/api/studio/preferences",
+            headers=headers_a,
+            json={
+                "studio_config": {
+                    "view_filters": {
+                        "analytics_days": 7,
+                        "stream_grouping": "pillar",
+                        "stream_domain": "business",
+                        "stream_theme_layout": "compact",
+                        "stream_theme_sort": "alpha",
+                        "stream_entry_sort": "oldest",
+                        "biz_timeline_filter": "win",
+                    }
+                }
+            },
+        )
+        assert save_vf.status_code == 200
+        assert save_vf.json()["studio_config"]["festive_season"]["mode"] == "auto"
+
+    # Device 2: Completely separate browser/device login retrieves identical saved filters
+    with TestClient(app) as device_b:
+        login = device_b.post(
+            "/api/auth/login",
+            json={"email": "syncfilters@example.com", "password": "StrongPassword2027!"},
+        )
+        assert login.status_code == 200
+        vf_b = login.json()["studio_config"]["view_filters"]
+        assert vf_b["analytics_days"] == 7
+        assert vf_b["stream_grouping"] == "pillar"
+        assert vf_b["stream_domain"] == "business"
+        assert vf_b["stream_theme_layout"] == "compact"
+        assert vf_b["stream_theme_sort"] == "alpha"
+        assert vf_b["stream_entry_sort"] == "oldest"
+        assert vf_b["biz_timeline_filter"] == "win"
+
+
 
 
 

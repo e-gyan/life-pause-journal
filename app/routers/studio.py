@@ -118,10 +118,16 @@ async def update_studio_preferences(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Persist user theme, color, pattern, banner, and pillar edits without code changes."""
+    """Persist user theme, color, pattern, banner, pillar, and cross-device filter preferences."""
     if payload.studio_config is not None:
         merged = dict(user.studio_config or default_user_studio_config())
-        merged.update(payload.studio_config)
+        for key, val in payload.studio_config.items():
+            if key in {"view_filters", "festive_season", "rhythm", "colors"} and isinstance(val, dict) and isinstance(merged.get(key), dict):
+                nested = dict(merged[key])
+                nested.update(val)
+                merged[key] = nested
+            else:
+                merged[key] = val
         user.studio_config = merged
     if payload.pillars_config is not None:
         user.pillars_config = _normalize_pillars(payload.pillars_config)

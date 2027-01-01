@@ -4,6 +4,16 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.25.1] - 2027-01-01
+
+### Fixed
+- **Individual Theme Entry Editing in Journal Stream (`app/routers/journal.py`, `static/js/app.js`):**
+  - Fixed `ReferenceError: loadJournalStream is not defined` inside Neon Realtime live sync when editing entries on the Journal Stream view, and paused background stream refreshes while an entry editor is open.
+  - Made `PATCH /api/journal/captures/{id}` instant-mode saves defer local embedding updates to `BackgroundTasks` instead of blocking on synchronous external embedding calls, preserved archived and custom Life Themes during editing, and guaranteed `autoSizeTextarea()` never collapses hidden or transitioning edit textareas to `0px`.
+  - Stream Reader now auto-opens single-entry themes on mobile, scrolls and focuses the editor cleanly on `Edit`, immediately updates the edited entry in place, and smoothly follows the entry if reassigned to another Life Theme.
+- **Cross-Device and Cross-Login Filter Persistence (`app/routers/studio.py`, `static/js/app.js`):**
+  - Synced all Today, Journal Stream, Analytics, and Business Cockpit filters (`analytics_days`, custom current-year ranges, `stream_grouping`, `stream_domain`, `stream_modality`, `stream_theme_layout`, `stream_theme_sort`, `stream_entry_sort`, `stream_pinned_only`, and `biz_timeline_filter`) to `user.studio_config.view_filters` with conflict-safe partial server merging plus local offline backup, restoring identical filters across every browser and device login.
+
 ## [0.25.0] - 2027-01-01
 
 ### Added

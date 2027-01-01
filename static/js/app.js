@@ -316,7 +316,11 @@ function updateSliderDescriptor(key, val) {
 function autoSizeTextarea(el) {
   if (!el || el.tagName !== "TEXTAREA") return;
   el.style.height = "auto";
-  el.style.height = `${el.scrollHeight}px`;
+  if (el.scrollHeight > 0) {
+    el.style.height = `${el.scrollHeight}px`;
+  } else {
+    el.style.height = "";
+  }
 }
 
 function refreshAutoWrapFields(root = document) {
@@ -2080,14 +2084,24 @@ function renderSingleCaptureCard(cap, options = {}) {
   const cardColor = primaryPillar.color || "#D95D39";
 
   if (state.editingCaptureId === cap.id) {
-    const pillars = (state.user && state.user.pillars_config) || [];
-    const pillarOpts = pillars
+    const activePillars = (state.user && state.user.pillars_config) || [];
+    const archivedPillars = (state.user && state.user.studio_config && state.user.studio_config.archived_pillars) || [];
+    const allChoices = activePillars.slice();
+    if (primaryPillarId && !allChoices.some((p) => p.id === primaryPillarId)) {
+      const archHit = archivedPillars.find((a) => a.id === primaryPillarId);
+      allChoices.unshift(archHit || { id: primaryPillarId, name: primaryPillar.name || primaryPillarId });
+    }
+    const pillarOpts = allChoices
       .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === primaryPillarId ? "selected" : ""}>${escapeHtml(p.name)}</option>`)
       .join("");
     const rawVal = cap.raw_text || cap.transcript || "";
     return `
       <article class="capture-item" style="--card-pillar:${escapeHtml(cardColor)}" data-edit-card="${escapeHtml(cap.id)}">
         <div class="capture-edit-box">
+          <div class="card-header">
+            <span class="capture-pillar-pill">Editing ; ${escapeHtml(primaryPillar.name)}</span>
+            <span class="muted-label">${showDate ? escapeHtml(datePretty) : escapeHtml(timeStr)}</span>
+          </div>
           <div class="format-toolbar sticky-format-bar" data-edit-toolbar="${escapeHtml(cap.id)}">
             <button type="button" class="fmt-btn" data-edit-fmt="bold"><strong>B</strong></button>
             <button type="button" class="fmt-btn" data-edit-fmt="italic"><em>I</em></button>
@@ -2659,6 +2673,9 @@ async function loadStreamPage(reset = true, focusCaptureId = null) {
       state.selectedCaptureId = focusCaptureId;
     } else if (!state.streamEntries.some((c) => c.id === state.selectedCaptureId)) {
       state.selectedCaptureId = state.streamEntries.length ? state.streamEntries[0].id : null;
+    }
+    if (state.streamEntries.length === 1) {
+      state.mobileDetailOpen = true;
     }
     renderStreamReader();
   } catch (err) {
@@ -4805,9 +4822,12 @@ async function startNeonRealtimeSync() {
         }
         clearTimeout(realtimeRefreshTimer);
         realtimeRefreshTimer = setTimeout(() => {
-          if (!state.user) return;
+          if (!state.user || state.editingCaptureId) return;
           if (state.activeView === "today") loadChapter();
-          else if (state.activeView === "stream") loadJournalStream();
+          else if (state.activeView === "stream") {
+            if (state.streamStage === "reader") loadStreamPage(true, state.selectedCaptureId);
+            else loadBookshelfSummary();
+          }
         }, 350);
       },
     });
@@ -4846,6 +4866,111 @@ async function loadAiEngineStatus() {
   } catch (_) {}
 }
 
+/* Cross-Device and Cross-Login Filter Persistence */
+let persistFiltersTimer = null;
+
+function defaultViewFilters() {
+  return {
+    analytics_range_mode: "preset",
+    analytics_days: 3,
+    analytics_start_date: null,
+    analytics_end_date: null,
+    stream_grouping: "timeline",
+    stream_domain: "all",
+    stream_modality: "all",
+    stream_theme_layout: "grid",
+    stream_theme_sort: "count",
+    stream_entry_sort: "pinned_first",
+    stream_pinned_only: false,
+    biz_timeline_filter: "all",
+  };
+}
+
+function collectCurrentViewFilters() {
+  return {
+    analytics_range_mode: state.analyticsRangeMode === "custom" ? "custom" : "preset",
+    analytics_days: [1, 3, 7, 30, 90, 365].includes(Number(state.analyticsDays)) ? Number(state.analyticsDays) : 3,
+    analytics_start_date: state.analyticsRangeMode === "custom" ? state.analyticsStartDate : null,
+    analytics_end_date: state.analyticsRangeMode === "custom" ? state.analyticsEndDate : null,
+    stream_grouping: state.streamGrouping === "pillar" ? "pillar" : "timeline",
+    stream_domain: ["all", "personal", "business", "both"].includes(state.refStreamDomain) ? state.refStreamDomain : "all",
+    stream_modality: ["all", "text", "voice", "photo"].includes(state.refStreamModality) ? state.refStreamModality : "all",
+    stream_theme_layout: ["grid", "compact", "gallery"].includes(state.streamThemeLayout) ? state.streamThemeLayout : "grid",
+    stream_theme_sort: ["count", "recent", "alpha", "custom"].includes(state.streamThemeSort) ? state.streamThemeSort : "count",
+    stream_entry_sort: ["pinned_first", "newest", "oldest", "highest_value"].includes(state.streamEntrySort) ? state.streamEntrySort : "pinned_first",
+    stream_pinned_only: Boolean(state.streamPinnedOnly),
+    biz_timeline_filter: ["all", "win", "opportunity", "blocker"].includes(state.bizTimelineFilter) ? state.bizTimelineFilter : "all",
+  };
+}
+
+function applyViewFilters(rawServerFilters) {
+  const base = defaultViewFilters();
+  let localFallback = {};
+  if (state.user && state.user.id) {
+    try {
+      const rawLocal = localStorage.getItem(`lpj_view_filters_${state.user.id}`);
+      if (rawLocal) localFallback = JSON.parse(rawLocal) || {};
+    } catch (_) {}
+  }
+  // Account-synced server filters take priority across devices; local storage backs up offline edits
+  const merged = Object.assign(
+    {},
+    base,
+    localFallback,
+    rawServerFilters && typeof rawServerFilters === "object" ? rawServerFilters : {}
+  );
+
+  state.analyticsRangeMode = merged.analytics_range_mode === "custom" && merged.analytics_start_date && merged.analytics_end_date ? "custom" : "preset";
+  state.analyticsDays = [1, 3, 7, 30, 90, 365].includes(Number(merged.analytics_days)) ? Number(merged.analytics_days) : 3;
+  state.analyticsStartDate = state.analyticsRangeMode === "custom" ? clampIsoToCurrentYear(merged.analytics_start_date) : null;
+  state.analyticsEndDate = state.analyticsRangeMode === "custom" ? clampIsoToCurrentYear(merged.analytics_end_date) : null;
+  state.streamGrouping = merged.stream_grouping === "pillar" ? "pillar" : "timeline";
+  state.refStreamDomain = ["all", "personal", "business", "both"].includes(merged.stream_domain) ? merged.stream_domain : "all";
+  state.refStreamModality = ["all", "text", "voice", "photo"].includes(merged.stream_modality) ? merged.stream_modality : "all";
+  state.streamThemeLayout = ["grid", "compact", "gallery"].includes(merged.stream_theme_layout) ? merged.stream_theme_layout : "grid";
+  state.streamThemeSort = ["count", "recent", "alpha", "custom"].includes(merged.stream_theme_sort) ? merged.stream_theme_sort : "count";
+  state.streamEntrySort = ["pinned_first", "newest", "oldest", "highest_value"].includes(merged.stream_entry_sort) ? merged.stream_entry_sort : "pinned_first";
+  state.streamPinnedOnly = Boolean(merged.stream_pinned_only);
+  state.bizTimelineFilter = ["all", "win", "opportunity", "blocker"].includes(merged.biz_timeline_filter) ? merged.biz_timeline_filter : "all";
+
+  // Sync every visible filter control in the DOM
+  document.querySelectorAll("#stream-group-toggle .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.group === state.streamGrouping);
+  });
+  if ($("stream-domain-filter")) $("stream-domain-filter").value = state.refStreamDomain;
+  if ($("stream-modality-filter")) $("stream-modality-filter").value = state.refStreamModality;
+  if ($("stream-theme-sort")) $("stream-theme-sort").value = state.streamThemeSort;
+  if ($("stream-entry-sort")) $("stream-entry-sort").value = state.streamEntrySort;
+  if ($("btn-stream-pinned-only")) $("btn-stream-pinned-only").classList.toggle("btn-pin-active", state.streamPinnedOnly);
+  document.querySelectorAll("#stream-theme-layout .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.slayout === state.streamThemeLayout);
+  });
+  document.querySelectorAll("#biz-timeline-filter .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.bfilter === state.bizTimelineFilter);
+  });
+  highlightActiveWindowButtons();
+}
+
+function schedulePersistViewFilters() {
+  if (!state.user || !state.user.id) return;
+  const vf = collectCurrentViewFilters();
+  try {
+    localStorage.setItem(`lpj_view_filters_${state.user.id}`, JSON.stringify(vf));
+  } catch (_) {}
+  state.user.studio_config = Object.assign({}, state.user.studio_config || {}, { view_filters: vf });
+
+  if (persistFiltersTimer) clearTimeout(persistFiltersTimer);
+  persistFiltersTimer = setTimeout(async () => {
+    if (!state.user) return;
+    try {
+      await api("/api/studio/preferences", {
+        method: "PATCH",
+        body: JSON.stringify({ studio_config: { view_filters: vf } }),
+      });
+    } catch (_) {}
+  }, 450);
+}
+
 function onAuthenticated(profile) {
   state.user = profile;
   state.csrfToken = profile.csrf_token || "";
@@ -4855,6 +4980,7 @@ function onAuthenticated(profile) {
   $("auth-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
   $("user-greeting").textContent = profile.full_name;
+  applyViewFilters(profile.studio_config && profile.studio_config.view_filters);
   applyStudioTheme(profile.studio_config);
   populatePillarSelect();
   updateHeroDate();
@@ -5245,6 +5371,7 @@ function bindEvents() {
       state.streamGrouping = btn.dataset.group;
       document.querySelectorAll("#stream-group-toggle .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
       renderCaptures((state.chapter && state.chapter.captures) || []);
+      schedulePersistViewFilters();
     };
   });
 
@@ -5523,8 +5650,18 @@ function bindEvents() {
       const editBtn = ev.target.closest("[data-edit-capture]");
       if (editBtn) {
         state.editingCaptureId = editBtn.dataset.editCapture;
+        if (containerEl.id === "stream-detail-content") {
+          state.mobileDetailOpen = true;
+        }
         rerenderFn();
-        refreshAutoWrapFields(containerEl);
+        requestAnimationFrame(() => {
+          refreshAutoWrapFields(containerEl);
+          const editTa = containerEl.querySelector(".edit-capture-textarea");
+          if (editTa) {
+            editTa.focus();
+            editTa.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+        });
         return;
       }
 
@@ -5553,19 +5690,25 @@ function bindEvents() {
 
       const saveBtn = ev.target.closest("[data-save-edit]");
       if (saveBtn) {
+        if (saveBtn.disabled) return;
         const saveId = saveBtn.dataset.saveEdit;
         const card = ev.target.closest("[data-edit-card]");
         if (!card) return;
-        const rawText = card.querySelector(".edit-capture-textarea").value.trim();
+        const taEl = card.querySelector(".edit-capture-textarea");
+        const rawText = (taEl && taEl.value.trim()) || "";
         if (!rawText) {
           toast("Entry text cannot be empty.");
           return;
         }
-        const pillarHint = card.querySelector(".edit-capture-pillar").value;
-        const domain = card.querySelector(".edit-capture-domain").value;
-        const visibility = card.querySelector(".edit-capture-visibility").value;
+        const pillarHint = (card.querySelector(".edit-capture-pillar") && card.querySelector(".edit-capture-pillar").value) || "";
+        const domain = (card.querySelector(".edit-capture-domain") && card.querySelector(".edit-capture-domain").value) || "personal";
+        const visibility = (card.querySelector(".edit-capture-visibility") && card.querySelector(".edit-capture-visibility").value) || "private";
+
+        const origLabel = saveBtn.textContent;
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Saving...";
         try {
-          await api(`/api/journal/captures/${saveId}`, {
+          const updated = await api(`/api/journal/captures/${saveId}`, {
             method: "PATCH",
             body: JSON.stringify({
               raw_text: rawText,
@@ -5576,10 +5719,37 @@ function bindEvents() {
             }),
           });
           state.editingCaptureId = null;
-          toast("Entry updated.");
+
+          // Immediately reflect updated entry in local state so it never vanishes or errors
+          if (updated && updated.id) {
+            if (state.chapter && Array.isArray(state.chapter.captures)) {
+              state.chapter.captures = state.chapter.captures.map((c) => (c.id === saveId ? updated : c));
+            }
+            if (Array.isArray(state.streamEntries)) {
+              state.streamEntries = state.streamEntries.map((c) => (c.id === saveId ? updated : c));
+            }
+            const newPillar = getCapturePrimaryPillar(updated);
+            if (
+              containerEl.id === "stream-detail-content" &&
+              state.refStreamTheme &&
+              state.refStreamTheme !== "all" &&
+              newPillar &&
+              newPillar !== state.refStreamTheme
+            ) {
+              state.refStreamTheme = newPillar;
+              loadLivingThemeBrief(newPillar);
+              toast(`Entry updated and moved to ${getPillarMeta(newPillar).name}.`);
+            } else {
+              toast("Entry updated.");
+            }
+          } else {
+            toast("Entry updated.");
+          }
           await reloadFn();
         } catch (err) {
-          toast(err.message);
+          toast(err.message || "Unable to save changes.");
+          saveBtn.disabled = false;
+          saveBtn.textContent = origLabel;
         }
       }
     };
@@ -5639,6 +5809,7 @@ function bindEvents() {
   $("btn-stream-pinned-only").onclick = () => {
     state.streamPinnedOnly = !state.streamPinnedOnly;
     $("btn-stream-pinned-only").classList.toggle("btn-pin-active", state.streamPinnedOnly);
+    schedulePersistViewFilters();
     if (state.streamPinnedOnly) {
       openThemeReader(state.streamStage === "reader" ? state.refStreamTheme : "all");
     } else if (state.streamStage === "reader") {
@@ -5650,6 +5821,7 @@ function bindEvents() {
 
   $("stream-domain-filter").onchange = (ev) => {
     state.refStreamDomain = ev.target.value;
+    schedulePersistViewFilters();
     if (state.streamStage === "reader") loadStreamPage(true);
     else loadBookshelfSummary();
   };
@@ -5657,6 +5829,7 @@ function bindEvents() {
   if ($("stream-modality-filter")) {
     $("stream-modality-filter").onchange = (ev) => {
       state.refStreamModality = ev.target.value;
+      schedulePersistViewFilters();
       if (state.streamStage === "reader") loadStreamPage(true);
       else openThemeReader(state.refStreamTheme || "all");
     };
@@ -5670,6 +5843,7 @@ function bindEvents() {
       document.querySelectorAll("#stream-theme-layout .seg-btn").forEach((b) => {
         b.classList.toggle("active", b === btn);
       });
+      schedulePersistViewFilters();
       if (state.streamSummary) renderBookshelf(state.streamSummary);
     };
   }
@@ -5677,6 +5851,7 @@ function bindEvents() {
   if ($("stream-theme-sort")) {
     $("stream-theme-sort").onchange = (ev) => {
       state.streamThemeSort = ev.target.value;
+      schedulePersistViewFilters();
       if (state.streamSummary) renderBookshelf(state.streamSummary);
     };
   }
@@ -5684,6 +5859,7 @@ function bindEvents() {
   if ($("stream-entry-sort")) {
     $("stream-entry-sort").onchange = (ev) => {
       state.streamEntrySort = ev.target.value;
+      schedulePersistViewFilters();
       if (state.streamStage === "reader") loadStreamPage(true);
     };
   }
@@ -5715,6 +5891,7 @@ function bindEvents() {
       state.analyticsStartDate = null;
       state.analyticsEndDate = null;
       highlightActiveWindowButtons();
+      schedulePersistViewFilters();
       refreshActiveAnalyticsView();
     };
   });
@@ -5736,6 +5913,7 @@ function bindEvents() {
     state.analyticsStartDate = s;
     state.analyticsEndDate = e;
     highlightActiveWindowButtons();
+    schedulePersistViewFilters();
     refreshActiveAnalyticsView();
   };
 
@@ -5874,6 +6052,7 @@ function bindEvents() {
     btn.onclick = () => {
       state.bizTimelineFilter = btn.dataset.bfilter;
       document.querySelectorAll("#biz-timeline-filter .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      schedulePersistViewFilters();
       renderBusinessTimeline();
     };
   });

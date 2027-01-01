@@ -1069,11 +1069,12 @@ async def extract_capture_signals_on_demand(
 async def update_capture(
     capture_id: str,
     payload: CaptureUpdateRequest,
+    background_tasks: BackgroundTasks,
     response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> CaptureOut:
-    """Update an existing Daily Stream entry and refresh its extracted signals."""
+    """Update an existing Daily Stream or Journal Stream entry swiftly and refresh its extracted signals."""
     vault = get_user_vault(user)
     res = await db.execute(
         select(Capture).where(Capture.id == capture_id, Capture.user_id == user.id)
@@ -1083,6 +1084,9 @@ async def update_capture(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Entry not found.")
 
     cleaned_text = payload.raw_text.strip()
+    if not cleaned_text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Entry text cannot be empty.")
+
     if payload.domain is not None:
         capture.domain = payload.domain
     if payload.visibility is not None:
@@ -1090,19 +1094,26 @@ async def update_capture(
     if payload.is_pinned is not None:
         capture.is_pinned = payload.is_pinned
 
+    is_instant_mode = payload.extraction_mode == "instant"
     allow_ai = is_external_ai_allowed(
         user.privacy_config,
         domain=capture.domain,
         visibility=capture.visibility,
     )
+    # Include both active and archived Life Themes so editing an entry in any theme preserves its pillar cleanly
+    active_pillars = list(user.pillars_config or load_default_pillars())
+    archived_pillars = list((user.studio_config or {}).get("archived_pillars") or [])
+    known_ids = {p.get("id") for p in active_pillars}
+    combined_pillars = active_pillars + [a for a in archived_pillars if a.get("id") not in known_ids]
+
     extracted = await extract_intelligence(
         cleaned_text,
         requested_domain=capture.domain,
         pillar_hint=payload.pillar_hint,
-        user_pillars=user.pillars_config or load_default_pillars(),
-        allow_external_ai=False if payload.extraction_mode == "instant" else allow_ai,
+        user_pillars=combined_pillars,
+        allow_external_ai=False if is_instant_mode else allow_ai,
     )
-    if payload.extraction_mode == "instant":
+    if is_instant_mode:
         capture.enrichment_status = "local"
     elif extracted.provider != "local":
         capture.enrichment_status = "ai_enriched"
@@ -1118,11 +1129,12 @@ async def update_capture(
 
     refreshed_signals: list[LifeSignal] = []
     for sig in extracted.signals:
+        target_pillar = payload.pillar_hint or sig.pillar
         row = LifeSignal(
             user_id=user.id,
             capture_id=capture.id,
             entry_date=capture.entry_date,
-            pillar=sig.pillar,
+            pillar=target_pillar,
             domain=sig.domain,
             signal_type=sig.signal_type,
             title_encrypted=vault.encrypt(sig.title) or "",
@@ -1135,34 +1147,67 @@ async def update_capture(
         db.add(row)
         refreshed_signals.append(row)
 
-    chapter_res = await db.execute(
-        select(DailyChapter).where(DailyChapter.id == capture.chapter_id, DailyChapter.user_id == user.id)
-    )
-    chapter = chapter_res.scalar_one_or_none()
-    if chapter is not None:
-        sent_res = await db.execute(
-            select(Capture.sentiment_score).where(
-                Capture.chapter_id == chapter.id, Capture.sentiment_score.is_not(None)
-            )
+    if not refreshed_signals:
+        fallback_pillar = payload.pillar_hint or extracted.dominant_pillar or ("work_business" if capture.domain == "business" else "mind")
+        fallback_row = LifeSignal(
+            user_id=user.id,
+            capture_id=capture.id,
+            entry_date=capture.entry_date,
+            pillar=fallback_pillar,
+            domain=capture.domain,
+            signal_type="reflection",
+            title_encrypted=vault.encrypt(cleaned_text[:110]) or "",
+            detail_encrypted=vault.encrypt(cleaned_text[:500]),
+            sentiment=float(extracted.overall_sentiment or 0.0),
+            energy_impact=0,
+            business_value_score=0,
+            tags=[fallback_pillar],
         )
-        scores = [s for s in sent_res.scalars().all() if s is not None]
-        if scores:
-            chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
-        chapter.dominant_pillar = extracted.dominant_pillar
+        db.add(fallback_row)
+        refreshed_signals.append(fallback_row)
 
-    await upsert_capture_embedding(
-        db,
-        user_id=user.id,
-        capture_id=capture.id,
-        entry_date=capture.entry_date,
-        domain=capture.domain,
-        raw_text=cleaned_text,
-        allow_external_ai=allow_ai,
-    )
+    if capture.chapter_id:
+        chapter_res = await db.execute(
+            select(DailyChapter).where(DailyChapter.id == capture.chapter_id, DailyChapter.user_id == user.id)
+        )
+        chapter = chapter_res.scalar_one_or_none()
+        if chapter is not None:
+            sent_res = await db.execute(
+                select(Capture.sentiment_score).where(
+                    Capture.chapter_id == chapter.id, Capture.sentiment_score.is_not(None)
+                )
+            )
+            scores = [s for s in sent_res.scalars().all() if s is not None]
+            if scores:
+                chapter.sentiment_avg = round(sum(scores) / len(scores), 3)
+            chapter.dominant_pillar = payload.pillar_hint or extracted.dominant_pillar
+
+    if not is_instant_mode:
+        try:
+            await upsert_capture_embedding(
+                db,
+                user_id=user.id,
+                capture_id=capture.id,
+                entry_date=capture.entry_date,
+                domain=capture.domain,
+                raw_text=cleaned_text,
+                allow_external_ai=allow_ai,
+            )
+        except Exception:
+            pass
 
     txid = await get_pg_txid(db)
     await db.commit()
     invalidate_user_cache(user.id)
+    if is_instant_mode:
+        background_tasks.add_task(
+            _index_capture_local_embedding,
+            capture_id=capture.id,
+            user_id=user.id,
+            entry_date=capture.entry_date,
+            domain=capture.domain,
+            source_text=cleaned_text,
+        )
     if txid:
         response.headers["X-Neon-Txid"] = txid
     return _serialize_capture(capture, signals_override=refreshed_signals, vault=vault)
