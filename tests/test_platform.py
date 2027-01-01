@@ -2600,6 +2600,160 @@ def test_v026_single_header_insights_scripture_settings_and_season_toggle(isolat
         assert "lent" in cfg["festive_season"]["disabled_seasons"]
 
 
+def test_v028_multi_version_scripture_reader_parser_compare_and_versions(isolated_env: Path, monkeypatch) -> None:
+    import httpx
+    from app.config import get_settings
+    from app.services import scripture as scr_mod
+
+    scr_mod._PASSAGE_CACHE.clear()
+    scr_mod._API_BIBLE_MAP_CACHE = None
+
+    # 1. Canonical 66-book parser tests
+    p1 = scr_mod.parse_scripture_reference("Joh 16:2")
+    assert p1 is not None
+    assert p1.canonical_display == "John 16:2"
+    assert p1.usfm_passage_id == "JHN.16.2"
+
+    p2 = scr_mod.parse_scripture_reference("Joh 16:2-5")
+    assert p2 is not None
+    assert p2.canonical_display == "John 16:2-5"
+    assert p2.verses == [2, 3, 4, 5]
+    assert p2.usfm_passage_id == "JHN.16.2-JHN.16.5"
+
+    p3 = scr_mod.parse_scripture_reference("1 Cor 13:4-7")
+    assert p3 is not None
+    assert p3.book_name == "1 Corinthians"
+    assert p3.usfm_book == "1CO"
+
+    assert scr_mod.parse_scripture_reference("not a verse") is None
+
+    # Mock outbound HTTP calls deterministically for HelloAO, API.Bible, and ESV API
+    class _FakeResponse:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url: str, params=None, headers=None):
+            if "bible.helloao.org/api/BSB/JHN/16.json" in url:
+                return _FakeResponse(
+                    200,
+                    {
+                        "chapter": {
+                            "content": [
+                                {"type": "verse", "number": 2, "content": ["They will put you out of the synagogues."]},
+                                {"type": "verse", "number": 3, "content": ["They will do these things because they have not known the Father or Me."]},
+                            ]
+                        }
+                    },
+                )
+            if "bible.helloao.org/api/eng_kjv/JHN/16.json" in url:
+                return _FakeResponse(
+                    200,
+                    {
+                        "chapter": {
+                            "content": [
+                                {"type": "verse", "number": 2, "content": ["They shall put you out of the synagogues."]},
+                                {"type": "verse", "number": 3, "content": ["And these things will they do unto you."]},
+                            ]
+                        }
+                    },
+                )
+            if "api.scripture.api.bible/v1/bibles" in url and "/passages/" not in url:
+                return _FakeResponse(
+                    200,
+                    {
+                        "data": [
+                            {"id": "niv-bible-id", "abbreviationLocal": "NIV"},
+                            {"id": "nlt-bible-id", "abbreviationLocal": "NLT"},
+                            {"id": "nkjv-bible-id", "abbreviationLocal": "NKJV"},
+                            {"id": "isv-bible-id", "abbreviationLocal": "ISV"},
+                        ]
+                    },
+                )
+            if "api.scripture.api.bible/v1/bibles/niv-bible-id/passages/" in url:
+                return _FakeResponse(
+                    200,
+                    {
+                        "data": {
+                            "content": "[2] They will put you out of the synagogue (NIV).",
+                            "copyright": "NIV Copyright",
+                        }
+                    },
+                )
+            if "api.esv.org/v3/passage/text/" in url:
+                return _FakeResponse(
+                    200,
+                    {"passages": ["[2] They will put you out of the synagogues (ESV)."]},
+                )
+            return _FakeResponse(404, {})
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+
+    app = create_app()
+    with TestClient(app) as client:
+        html = client.get("/").text
+        assert 'id="scripture-modal"' in html
+        assert 'id="scripture-default-version"' in html
+
+        _register_user(client, "bibleversions@example.com", "Verse Explorer")
+
+        # 2. Verify full 14-version catalog including NIV, NLT, NKJV, ISV, ESV, BSB, KJV, WEB, ASV, AMP, CSB, GNT, YLT, BBE
+        vers = client.get("/api/journal/scripture/versions").json()["versions"]
+        codes = {v["code"] for v in vers}
+        for required in ("BSB", "NIV", "NLT", "NKJV", "ESV", "ISV", "KJV", "WEB", "ASV", "AMP", "CSB", "GNT", "YLT", "BBE"):
+            assert required in codes
+
+        # 3. Verify side-by-side comparison fetch (BSB + KJV)
+        cmp_res = client.get("/api/journal/scripture?ref=Joh+16:2-3&version=BSB&compare_version=KJV")
+        assert cmp_res.status_code == 200
+        cmp_data = cmp_res.json()
+        assert cmp_data["primary"]["available_inline"] is True
+        assert cmp_data["primary"]["reference"] == "John 16:2-3"
+        assert len(cmp_data["primary"]["verses"]) == 2
+        assert cmp_data["comparison"]["version"] == "KJV"
+        assert len(cmp_data["comparison"]["verses"]) == 2
+
+        # 4. Without API_BIBLE_KEY, licensed versions (NIV, ISV) return exact Bible Gateway link + instant BSB inline fallback
+        niv_no_key = client.get("/api/journal/scripture?ref=Joh+16:2&version=NIV").json()["primary"]
+        assert niv_no_key["available_inline"] is False
+        assert niv_no_key["requires_api_key"] is True
+        assert "biblegateway.com/passage/?search=John+16%3A2&version=NIV" in niv_no_key["bible_gateway_url"]
+        assert niv_no_key["fallback_passage"]["version"] == "BSB"
+
+        isv_no_key = client.get("/api/journal/scripture?ref=Joh+16:2&version=ISV").json()["primary"]
+        assert "version=ISV" in isv_no_key["bible_gateway_url"]
+
+        # 5. With API_BIBLE_KEY and ESV_API_KEY configured, NIV and ESV load directly inline
+        monkeypatch.setenv("API_BIBLE_KEY", "test-api-bible-key")
+        monkeypatch.setenv("ESV_API_KEY", "test-esv-key")
+        get_settings.cache_clear()
+        scr_mod._PASSAGE_CACHE.clear()
+        scr_mod._API_BIBLE_MAP_CACHE = None
+
+        niv_live = client.get("/api/journal/scripture?ref=Joh+16:2&version=NIV").json()["primary"]
+        assert niv_live["available_inline"] is True
+        assert niv_live["provider"] == "api-bible"
+        assert "NIV" in niv_live["verses"][0]["text"]
+
+        esv_live = client.get("/api/journal/scripture?ref=Joh+16:2&version=ESV").json()["primary"]
+        assert esv_live["available_inline"] is True
+        assert esv_live["provider"] == "esv-api"
+        assert "ESV" in esv_live["verses"][0]["text"]
+
+
 
 
 

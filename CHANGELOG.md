@@ -4,6 +4,14 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.28.0] - 2027-01-01
+
+### Added
+- **Multi-Version Tap-to-Read Scripture Pop-Up Reader (`app/services/scripture.py`, `app/config.py`, `app/routers/journal.py`, `templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Tapping any recognized scripture reference (such as `Joh 16:2`, `16:2-5`, or `1 Cor 13:4-7`) anywhere in Today, Daily Stream, Journal Stream, or Business Chronicle opens a frosted-glass **Scripture Reader** pop-up (`#scripture-modal`) with automatic book-context inheritance for standalone verse ranges.
+  - Supports **14 Bible versions** (`BSB`, `NIV`, `NLT`, `NKJV`, `ESV`, `ISV`, `KJV`, `WEB`, `ASV`, `AMP`, `CSB`, `GNT`, `YLT`, `BBE`): open translations load instantly inline out of the box via Free Use Bible API and `bible-api.com`; publisher-licensed translations unlock natively inline whenever `API_BIBLE_KEY` or `ESV_API_KEY` is configured and otherwise provide a direct **Open on Bible Gateway** deep link alongside an immediate inline BSB reading preview.
+  - Includes **Side-by-Side Compare** mode, **Copy Verse**, **Insert Into Entry**, **Default Bible Version** selection in Design Studio -> Scripture Design, 24-hour backend caching, and zero-PII isolation (only clean scripture citations leave the server; fetched verses are strictly read-only).
+
 ## [0.27.0] - 2027-01-01
 
 ### Added

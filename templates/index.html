@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.27.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.28.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -822,6 +822,26 @@
                 <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#1D4ED8">Deep Sapphire</button>
                 <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#166534">Forest Green</button>
               </div>
+
+              <label class="field">
+                <span>Default Bible Version for Tap-to-Read Pop-Up</span>
+                <select id="scripture-default-version">
+                  <option value="BSB">BSB ; Berean Standard Bible (Instant Inline)</option>
+                  <option value="NIV">NIV ; New International Version</option>
+                  <option value="NLT">NLT ; New Living Translation</option>
+                  <option value="NKJV">NKJV ; New King James Version</option>
+                  <option value="ESV">ESV ; English Standard Version</option>
+                  <option value="ISV">ISV ; International Standard Version</option>
+                  <option value="KJV">KJV ; King James Version (Instant Inline)</option>
+                  <option value="WEB">WEB ; World English Bible (Instant Inline)</option>
+                  <option value="ASV">ASV ; American Standard Version (Instant Inline)</option>
+                  <option value="AMP">AMP ; Amplified Bible</option>
+                  <option value="CSB">CSB ; Christian Standard Bible</option>
+                  <option value="GNT">GNT ; Good News Translation</option>
+                  <option value="YLT">YLT ; Young's Literal Translation (Instant Inline)</option>
+                  <option value="BBE">BBE ; Bible in Basic English (Instant Inline)</option>
+                </select>
+              </label>
             </div>
 
             <div class="stack-sm">
@@ -1470,6 +1490,45 @@ Meditated on 16:2-5 this morning at 7:30 am.
     </div>
   </div>
 
+  <!-- Multi-Version Tap-to-Read Scripture Pop-Up Modal -->
+  <div id="scripture-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="scripture-modal-title">
+    <div class="modal-card scripture-modal-card stack-sm">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="card-header">
+        <div>
+          <h3 id="scripture-modal-title">Scripture Reader</h3>
+          <p id="scripture-modal-subtitle" class="muted-label">Read and compare across Bible versions.</p>
+        </div>
+        <div class="btn-group">
+          <button type="button" id="btn-scripture-compare" class="btn btn-soft btn-sm">Compare</button>
+          <button type="button" id="btn-scripture-close" class="btn btn-ghost btn-sm">Done</button>
+        </div>
+      </div>
+
+      <form id="scripture-lookup-form" class="inline-add">
+        <input type="text" id="scripture-ref-input" maxlength="80" placeholder="e.g. John 16:2-5, Psalm 23:1-4, 1 Cor 13:4-7">
+        <button type="submit" class="btn btn-secondary btn-sm">Read</button>
+      </form>
+
+      <div id="scripture-version-pills" class="scripture-version-pills" role="tablist" aria-label="Bible versions"></div>
+
+      <div id="scripture-compare-bar" class="scripture-compare-bar hidden">
+        <span class="muted-label"><strong>Compare with:</strong></span>
+        <select id="scripture-compare-select" aria-label="Comparison Bible version"></select>
+      </div>
+
+      <div id="scripture-reader-body" class="scripture-reader-body">
+        <p class="muted-label">Loading passage...</p>
+      </div>
+
+      <div class="modal-actions scripture-modal-footer">
+        <button type="button" id="btn-scripture-copy" class="btn btn-soft btn-sm">Copy Verse</button>
+        <button type="button" id="btn-scripture-insert" class="btn btn-secondary btn-sm">Insert Into Entry</button>
+        <a id="scripture-bg-link" class="btn btn-primary btn-sm" href="https://www.biblegateway.com/" target="_blank" rel="noopener noreferrer">Open on Bible Gateway →</a>
+      </div>
+    </div>
+  </div>
+
   <!-- Quick Privacy Lock Full-Screen Glass Overlay (with Festive Season Atmosphere) -->
   <div id="privacy-lock-overlay" class="privacy-lock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="privacy-lock-title">
     <div id="lock-season-decor" class="hero-season-decor hidden" aria-hidden="true"></div>
@@ -1491,8 +1550,8 @@ Meditated on 16:2-5 this morning at 7:30 am.
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.27.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.27.0" defer></script>
-  <script src="/static/js/app.js?v=0.27.0" defer></script>
+  <script src="/static/js/offline.js?v=0.28.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.28.0" defer></script>
+  <script src="/static/js/app.js?v=0.28.0" defer></script>
 </body>
 </html>

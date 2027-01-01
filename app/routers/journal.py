@@ -47,6 +47,7 @@ from app.services.extractor import (
 )
 from app.services.fast_cache import cache_get, cache_set, invalidate_user_cache
 from app.services.memory import generate_living_theme_brief, upsert_capture_embedding
+from app.services.scripture import fetch_scripture_with_optional_compare, list_bible_versions
 from app.services.storage import put_user_media
 
 router = APIRouter(prefix="/api/journal", tags=["journal"])
@@ -136,6 +137,32 @@ async def _get_or_create_chapter(db: AsyncSession, user_id: str, entry_date: dat
         db.add(chapter)
         await db.flush()
     return chapter
+
+
+@router.get("/scripture/versions")
+async def get_scripture_versions(
+    _user: User = Depends(get_current_user),
+) -> dict:
+    """Return all supported Bible translations and whether each is ready for inline display."""
+    return {"versions": list_bible_versions()}
+
+
+@router.get("/scripture")
+async def lookup_scripture_passage(
+    ref: str = Query(min_length=2, max_length=80),
+    version: str = Query(default="BSB", max_length=16),
+    compare_version: Optional[str] = Query(default=None, max_length=16),
+    _user: User = Depends(get_current_user),
+) -> dict:
+    """Fetch a scripture passage in one or two Bible versions (zero journal text or PII ever sent externally)."""
+    try:
+        return await fetch_scripture_with_optional_compare(
+            ref,
+            version=version,
+            compare_version=compare_version,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
 @router.get("/rhythm-brief")

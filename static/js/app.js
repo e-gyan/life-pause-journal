@@ -113,6 +113,7 @@ function defaultScriptureStyle() {
     match_verse_ranges: true,
     match_wrapper: true,
     custom_triggers: "Verse:, Scripture:, Bible:, KJV, NIV, NKJV, ESV, NLT",
+    default_version: "BSB",
     bold: true,
     italic: false,
     soft_bg: false,
@@ -130,6 +131,7 @@ function getScriptureStyle(studioConfig) {
     match_verse_ranges: raw.match_verse_ranges !== false,
     match_wrapper: raw.match_wrapper !== false,
     custom_triggers: typeof raw.custom_triggers === "string" ? raw.custom_triggers : base.custom_triggers,
+    default_version: String(raw.default_version || base.default_version).toUpperCase(),
     bold: raw.bold !== false,
     italic: Boolean(raw.italic),
     soft_bg: Boolean(raw.soft_bg),
@@ -164,6 +166,7 @@ function applyScriptureStyle(studioConfig) {
   if ($("scripture-italic")) $("scripture-italic").checked = cfg.italic;
   if ($("scripture-soft-bg")) $("scripture-soft-bg").checked = cfg.soft_bg;
   if ($("scripture-color")) $("scripture-color").value = cfg.color;
+  if ($("scripture-default-version")) $("scripture-default-version").value = cfg.default_version;
   document.querySelectorAll("#scripture-scope-selector .seg-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.scriptureScope === cfg.scope);
   });
@@ -201,7 +204,29 @@ function lineMatchesScriptureRules(escapedText, cfg) {
   return false;
 }
 
-function highlightScriptureRefs(escapedText) {
+function extractFirstScriptureCitation(escapedText, inheritedBook = "") {
+  const namedMatch = escapedText.match(new RegExp(SCRIPTURE_NAMED_RE.source, "i"));
+  if (namedMatch && namedMatch[1]) return namedMatch[1].trim();
+  const rangeMatch = escapedText.match(new RegExp(SCRIPTURE_RANGE_RE.source));
+  if (rangeMatch && rangeMatch[1]) {
+    return inheritedBook ? `${inheritedBook} ${rangeMatch[1]}` : rangeMatch[1];
+  }
+  return "";
+}
+
+function extractBookNameFromCitation(citation) {
+  const m = String(citation || "").match(/^((?:[1-3]\s*)?[A-Za-z][A-Za-z\s\.]{1,22}?)\s+\d{1,3}:/);
+  return m && m[1] ? m[1].replace(/\.$/, "").trim() : "";
+}
+
+function wrapScriptureSpan(innerHtml, citation) {
+  if (!citation) {
+    return `<span class="scripture-ref">${innerHtml}</span>`;
+  }
+  return `<span class="scripture-ref scripture-tap" role="button" tabindex="0" data-open-scripture="${escapeHtml(citation)}" title="Tap to read ${escapeHtml(citation)} in multiple Bible versions">${innerHtml}</span>`;
+}
+
+function highlightScriptureRefs(escapedText, inheritedBook = "") {
   const cfg = getScriptureStyle(state.user && state.user.studio_config);
   if (!cfg.enabled) {
     return escapedText.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/^\s*&gt;&gt;\s+/, "");
@@ -210,14 +235,16 @@ function highlightScriptureRefs(escapedText) {
   // Handle explicit >> prefix as full scripture text
   if (cfg.match_wrapper && /^\s*&gt;&gt;\s+/.test(escapedText)) {
     const stripped = escapedText.replace(/^\s*&gt;&gt;\s+/, "");
-    return `<span class="scripture-ref">${stripped}</span>`;
+    const cite = extractFirstScriptureCitation(stripped, inheritedBook);
+    return wrapScriptureSpan(stripped, cite);
   }
 
   // Scope: full_line colors the entire scripture line/text completely when any configured scripture signal is present
   if (cfg.scope === "full_line") {
     if (lineMatchesScriptureRules(escapedText, cfg)) {
       const cleaned = cfg.match_wrapper ? escapedText.replace(/\[\[([^\]]+)\]\]/g, "$1") : escapedText;
-      return `<span class="scripture-ref">${cleaned}</span>`;
+      const cite = extractFirstScriptureCitation(cleaned, inheritedBook);
+      return wrapScriptureSpan(cleaned, cite);
     }
     return escapedText;
   }
@@ -230,10 +257,14 @@ function highlightScriptureRefs(escapedText) {
   };
 
   let out = escapedText;
+  let activeBook = inheritedBook;
 
   // Explicit [[...]] manual scripture wrapper always colors enclosed text completely
   if (cfg.match_wrapper) {
-    out = out.replace(/\[\[([^\]]+)\]\]/g, (_, inner) => stash(`<span class="scripture-ref">${inner}</span>`));
+    out = out.replace(/\[\[([^\]]+)\]\]/g, (_, inner) => {
+      const cite = extractFirstScriptureCitation(inner, activeBook);
+      return stash(wrapScriptureSpan(inner, cite));
+    });
   }
 
   // Named book + chapter:verse (plus optional following quoted verse if scope === 'verse_quote')
@@ -242,7 +273,12 @@ function highlightScriptureRefs(escapedText) {
       cfg.scope === "verse_quote"
         ? `\\b(${SCRIPTURE_BOOK_PATTERN}\\.?\\s+\\d{1,3}:\\d{1,3}(?:[-–]\\d{1,3})?(?:,\\s*\\d{1,3}(?:[-–]\\d{1,3})?)*(?:\\s*(?:&quot;[^&]+&quot;|&#39;[^&]+&#39;))?)`
         : SCRIPTURE_NAMED_RE.source;
-    out = out.replace(new RegExp(namedSource, "gi"), (match) => stash(`<span class="scripture-ref">${match}</span>`));
+    out = out.replace(new RegExp(namedSource, "gi"), (match) => {
+      const pureCite = extractFirstScriptureCitation(match, activeBook) || match;
+      const foundBook = extractBookNameFromCitation(pureCite);
+      if (foundBook) activeBook = foundBook;
+      return stash(wrapScriptureSpan(match, pureCite));
+    });
   }
 
   // Standalone verse range like 16:2-5 (plus optional quote if scope === 'verse_quote')
@@ -251,7 +287,11 @@ function highlightScriptureRefs(escapedText) {
       cfg.scope === "verse_quote"
         ? `\\b(\\d{1,3}:\\d{1,3}[-–]\\d{1,3}(?:\\s*(?:&quot;[^&]+&quot;|&#39;[^&]+&#39;))?)`
         : SCRIPTURE_RANGE_RE.source;
-    out = out.replace(new RegExp(rangeSource, "g"), (match) => stash(`<span class="scripture-ref">${match}</span>`));
+    out = out.replace(new RegExp(rangeSource, "g"), (match) => {
+      const pureRange = (match.match(/\d{1,3}:\d{1,3}[-–]\d{1,3}/) || [match])[0];
+      const fullCite = activeBook ? `${activeBook} ${pureRange}` : pureRange;
+      return stash(wrapScriptureSpan(match, fullCite));
+    });
   }
 
   // Custom trigger words/prefixes
@@ -259,18 +299,20 @@ function highlightScriptureRefs(escapedText) {
   for (const trig of customList) {
     const esc = escapeRegExpLiteral(trig);
     if (/:$/.test(trig)) {
-      // Prefix like "Verse:" or "Scripture:" colors from trigger to end of line
-      out = out.replace(new RegExp(`((?:^|\\s)${esc}.*)$`, "i"), (match) => stash(`<span class="scripture-ref">${match.trim()}</span>`));
+      out = out.replace(new RegExp(`((?:^|\\s)${esc}.*)$`, "i"), (match) => {
+        const cite = extractFirstScriptureCitation(match, activeBook);
+        return stash(wrapScriptureSpan(match.trim(), cite));
+      });
     } else {
-      out = out.replace(new RegExp(`\\b(${esc})\\b`, "gi"), (match) => stash(`<span class="scripture-ref">${match}</span>`));
+      out = out.replace(new RegExp(`\\b(${esc})\\b`, "gi"), (match) => stash(wrapScriptureSpan(match, "")));
     }
   }
 
   return out.replace(/@@SCR_(\d+)@@/g, (_, i) => tokens[parseInt(i, 10)] || "");
 }
 
-function formatInlineMarkdown(escapedLine) {
-  return highlightScriptureRefs(escapedLine)
+function formatInlineMarkdown(escapedLine, inheritedBook = "") {
+  return highlightScriptureRefs(escapedLine, inheritedBook)
     .replace(/\{color:(#[0-9a-fA-F]{6})\}([\s\S]*?)\{\/color\}/g, '<span class="fmt-text-color" style="color:$1">$2</span>')
     .replace(/==(yellow|mint|coral|sky|lavender):([^=]+)==/g, '<mark class="hl-mark hl-$1">$2</mark>')
     .replace(/==([^=]+)==/g, '<mark class="hl-mark hl-yellow">$1</mark>')
@@ -285,6 +327,7 @@ function renderFormattedText(raw) {
   const html = [];
   let inOl = false;
   let inUl = false;
+  let lastBookInEntry = "";
 
   const closeLists = () => {
     if (inOl) { html.push("</ol>"); inOl = false; }
@@ -298,6 +341,10 @@ function renderFormattedText(raw) {
       return;
     }
 
+    const foundCite = extractFirstScriptureCitation(escapeHtml(trimmed), "");
+    const foundBook = extractBookNameFromCitation(foundCite);
+    if (foundBook) lastBookInEntry = foundBook;
+
     const numMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
     const checkMatch = trimmed.match(/^-\s+\[([ xX])\]\s+(.*)$/);
     const bulletMatch = !checkMatch && trimmed.match(/^[-*]\s+(.*)$/);
@@ -307,25 +354,25 @@ function renderFormattedText(raw) {
     if (numMatch) {
       if (inUl) { html.push("</ul>"); inUl = false; }
       if (!inOl) { html.push("<ol>"); inOl = true; }
-      html.push(`<li>${formatInlineMarkdown(escapeHtml(numMatch[2]))}</li>`);
+      html.push(`<li>${formatInlineMarkdown(escapeHtml(numMatch[2]), lastBookInEntry)}</li>`);
     } else if (checkMatch) {
       if (inOl) { html.push("</ol>"); inOl = false; }
       if (!inUl) { html.push("<ul>"); inUl = true; }
       const checked = checkMatch[1].toLowerCase() === "x";
-      html.push(`<li class="fmt-check-item"><span class="fmt-check-box">${checked ? "✓" : ""}</span><span>${formatInlineMarkdown(escapeHtml(checkMatch[2]))}</span></li>`);
+      html.push(`<li class="fmt-check-item"><span class="fmt-check-box">${checked ? "✓" : ""}</span><span>${formatInlineMarkdown(escapeHtml(checkMatch[2]), lastBookInEntry)}</span></li>`);
     } else if (bulletMatch) {
       if (inOl) { html.push("</ol>"); inOl = false; }
       if (!inUl) { html.push("<ul>"); inUl = true; }
-      html.push(`<li>${formatInlineMarkdown(escapeHtml(bulletMatch[1]))}</li>`);
+      html.push(`<li>${formatInlineMarkdown(escapeHtml(bulletMatch[1]), lastBookInEntry)}</li>`);
     } else if (headingMatch) {
       closeLists();
-      html.push(`<h4>${formatInlineMarkdown(escapeHtml(headingMatch[1]))}</h4>`);
+      html.push(`<h4>${formatInlineMarkdown(escapeHtml(headingMatch[1]), lastBookInEntry)}</h4>`);
     } else if (quoteMatch) {
       closeLists();
-      html.push(`<blockquote>${formatInlineMarkdown(escapeHtml(quoteMatch[1]))}</blockquote>`);
+      html.push(`<blockquote>${formatInlineMarkdown(escapeHtml(quoteMatch[1]), lastBookInEntry)}</blockquote>`);
     } else {
       closeLists();
-      html.push(`<p>${formatInlineMarkdown(escapeHtml(trimmed))}</p>`);
+      html.push(`<p>${formatInlineMarkdown(escapeHtml(trimmed), lastBookInEntry)}</p>`);
     }
   });
 
@@ -1950,6 +1997,177 @@ async function openPersonDossier(rawName) {
   } catch (err) {
     $("person-history-list").innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
   }
+}
+
+/* Multi-Version Tap-to-Read Scripture Reader Modal */
+const DEFAULT_BIBLE_VERSIONS = [
+  { code: "BSB", name: "Berean Standard Bible", category: "open", inline_ready: true },
+  { code: "NIV", name: "New International Version", category: "licensed", inline_ready: false },
+  { code: "NLT", name: "New Living Translation", category: "licensed", inline_ready: false },
+  { code: "NKJV", name: "New King James Version", category: "licensed", inline_ready: false },
+  { code: "ESV", name: "English Standard Version", category: "licensed", inline_ready: false },
+  { code: "ISV", name: "International Standard Version", category: "licensed", inline_ready: false },
+  { code: "KJV", name: "King James Version", category: "open", inline_ready: true },
+  { code: "WEB", name: "World English Bible", category: "open", inline_ready: true },
+  { code: "ASV", name: "American Standard Version", category: "open", inline_ready: true },
+  { code: "AMP", name: "Amplified Bible", category: "licensed", inline_ready: false },
+  { code: "CSB", name: "Christian Standard Bible", category: "licensed", inline_ready: false },
+  { code: "GNT", name: "Good News Translation", category: "licensed", inline_ready: false },
+  { code: "YLT", name: "Young's Literal Translation", category: "open", inline_ready: true },
+  { code: "BBE", name: "Bible in Basic English", category: "open", inline_ready: true },
+];
+
+const scriptureReaderState = {
+  ref: "",
+  version: "BSB",
+  compareOn: false,
+  compareVersion: "KJV",
+  versions: DEFAULT_BIBLE_VERSIONS.slice(),
+  lastPrimary: null,
+};
+
+function renderScriptureVersionControls() {
+  const pillsHost = $("scripture-version-pills");
+  if (pillsHost) {
+    pillsHost.innerHTML = scriptureReaderState.versions
+      .map(
+        (v) => `
+        <button type="button" class="version-pill-btn ${v.code === scriptureReaderState.version ? "active" : ""}" data-scripture-ver="${escapeHtml(v.code)}" title="${escapeHtml(v.name)}${v.inline_ready ? " (Instant inline)" : " (Bible Gateway or API key)"}">
+          ${v.inline_ready ? '<span class="version-live-dot" aria-hidden="true"></span>' : ""}
+          <span>${escapeHtml(v.code)}</span>
+        </button>`
+      )
+      .join("");
+  }
+  const cmpSel = $("scripture-compare-select");
+  if (cmpSel) {
+    cmpSel.innerHTML = scriptureReaderState.versions
+      .map((v) => `<option value="${escapeHtml(v.code)}" ${v.code === scriptureReaderState.compareVersion ? "selected" : ""}>${escapeHtml(v.code)} ; ${escapeHtml(v.name)}</option>`)
+      .join("");
+  }
+  if ($("scripture-compare-bar")) {
+    $("scripture-compare-bar").classList.toggle("hidden", !scriptureReaderState.compareOn);
+  }
+  if ($("btn-scripture-compare")) {
+    $("btn-scripture-compare").classList.toggle("btn-primary", scriptureReaderState.compareOn);
+    $("btn-scripture-compare").classList.toggle("btn-soft", !scriptureReaderState.compareOn);
+  }
+}
+
+function renderSingleScripturePane(passage) {
+  if (!passage) return "";
+  const versesHtml = (passage.verses || [])
+    .map((v) => `<span><sup class="verse-num">${escapeHtml(v.number)}</sup>${escapeHtml(v.text)} </span>`)
+    .join("");
+
+  if (passage.available_inline && versesHtml) {
+    return `
+      <div class="scripture-passage-pane">
+        <div class="card-header">
+          <strong>${escapeHtml(passage.reference)} (${escapeHtml(passage.version)})</strong>
+          <span class="art-chip">${escapeHtml(passage.version_name || passage.version)}</span>
+        </div>
+        <div class="scripture-verses-text">${versesHtml}</div>
+        <div class="muted-label">${escapeHtml(passage.attribution || "")}</div>
+      </div>`;
+  }
+
+  const fb = passage.fallback_passage;
+  const fbVerses = fb && (fb.verses || []).length
+    ? fb.verses.map((v) => `<span><sup class="verse-num">${escapeHtml(v.number)}</sup>${escapeHtml(v.text)} </span>`).join("")
+    : "";
+
+  return `
+    <div class="scripture-passage-pane">
+      <div class="card-header">
+        <strong>${escapeHtml(passage.reference)} (${escapeHtml(passage.version)})</strong>
+        <span class="art-chip">${escapeHtml(passage.version_name || passage.version)}</span>
+      </div>
+      <div class="scripture-licensed-box">
+        <div>${escapeHtml(passage.message || "Open on Bible Gateway to read this licensed translation.")}</div>
+        <div class="btn-group">
+          <a class="btn btn-primary btn-sm" href="${escapeHtml(passage.bible_gateway_url || "https://www.biblegateway.com/")}" target="_blank" rel="noopener noreferrer">Read ${escapeHtml(passage.version)} on Bible Gateway →</a>
+          <button type="button" class="btn btn-soft btn-sm" data-scripture-ver="BSB">Switch to BSB Inline</button>
+        </div>
+      </div>
+      ${fbVerses ? `
+        <div class="stack-sm">
+          <div class="muted-label"><strong>Immediate Inline Reading (${escapeHtml(fb.version)} ; ${escapeHtml(fb.version_name)}):</strong></div>
+          <div class="scripture-verses-text">${fbVerses}</div>
+        </div>` : ""}
+    </div>`;
+}
+
+async function fetchAndRenderScriptureReader() {
+  const body = $("scripture-reader-body");
+  if (!body) return;
+  const ref = String(scriptureReaderState.ref || "").trim();
+  renderScriptureVersionControls();
+
+  if (!ref || /^\d{1,3}:\d{1,3}/.test(ref)) {
+    $("scripture-modal-title").textContent = ref ? `Select Book for ${ref}` : "Scripture Reader";
+    $("scripture-modal-subtitle").textContent = "Add a book name (for example John " + (ref || "16:2-5") + ") and tap Read.";
+    body.classList.remove("compare-active");
+    body.innerHTML = `<p class="muted-label">Tip: include the book name above (such as <strong>John ${escapeHtml(ref || "16:2-5")}</strong> or <strong>Psalm 23:1-4</strong>) to read across versions.</p>`;
+    if ($("scripture-ref-input")) {
+      $("scripture-ref-input").value = ref ? `John ${ref}` : "";
+      $("scripture-ref-input").focus();
+    }
+    return;
+  }
+
+  $("scripture-modal-title").textContent = `${ref} (${scriptureReaderState.version})`;
+  $("scripture-modal-subtitle").textContent = scriptureReaderState.compareOn
+    ? `Comparing ${scriptureReaderState.version} and ${scriptureReaderState.compareVersion}`
+    : "Tap any version pill to switch translations instantly.";
+  body.classList.toggle("compare-active", Boolean(scriptureReaderState.compareOn));
+  body.innerHTML = '<p class="muted-label">Loading scripture passage...</p>';
+
+  const cmpParam = scriptureReaderState.compareOn
+    ? `&compare_version=${encodeURIComponent(scriptureReaderState.compareVersion)}`
+    : "";
+  const path = `/api/journal/scripture?ref=${encodeURIComponent(ref)}&version=${encodeURIComponent(scriptureReaderState.version)}${cmpParam}`;
+
+  try {
+    const data = await api(path);
+    if (Array.isArray(data.versions) && data.versions.length) {
+      scriptureReaderState.versions = data.versions;
+      renderScriptureVersionControls();
+    }
+    const primary = data.primary;
+    const comparison = data.comparison;
+    scriptureReaderState.lastPrimary = primary;
+    if (primary && primary.reference) {
+      $("scripture-modal-title").textContent = `${primary.reference} (${primary.version})`;
+      if ($("scripture-ref-input")) $("scripture-ref-input").value = primary.reference;
+      if ($("scripture-bg-link") && primary.bible_gateway_url) {
+        $("scripture-bg-link").href = primary.bible_gateway_url;
+        $("scripture-bg-link").textContent = `Open ${primary.version} on Bible Gateway →`;
+      }
+    }
+    body.classList.toggle("compare-active", Boolean(scriptureReaderState.compareOn && comparison));
+    body.innerHTML = renderSingleScripturePane(primary) + (comparison ? renderSingleScripturePane(comparison) : "");
+  } catch (err) {
+    body.classList.remove("compare-active");
+    body.innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function openScriptureModal(rawCitation) {
+  const modal = $("scripture-modal");
+  if (!modal) return;
+  const scrCfg = getScriptureStyle(state.user && state.user.studio_config);
+  scriptureReaderState.ref = String(rawCitation || "").trim();
+  scriptureReaderState.version = scrCfg.default_version || "BSB";
+  scriptureReaderState.compareVersion = scriptureReaderState.version === "KJV" ? "BSB" : "KJV";
+  if ($("scripture-ref-input")) $("scripture-ref-input").value = scriptureReaderState.ref;
+  modal.classList.remove("hidden");
+  fetchAndRenderScriptureReader();
+}
+
+function closeScriptureModal() {
+  const modal = $("scripture-modal");
+  if (modal) modal.classList.add("hidden");
 }
 
 function closePersonModal() {
@@ -6724,8 +6942,92 @@ function bindEvents() {
       updateScriptureSettings({ color: col, enabled: true }, "Scripture color updated.");
     };
   });
+  if ($("scripture-default-version")) {
+    $("scripture-default-version").onchange = () =>
+      updateScriptureSettings({ default_version: $("scripture-default-version").value }, `Default Bible version set to ${$("scripture-default-version").value}.`);
+  }
   if ($("scripture-test-input")) {
     $("scripture-test-input").oninput = renderScriptureLiveTester;
+  }
+
+  /* Tap-to-Read Multi-Version Scripture Reader Modal Events */
+  document.addEventListener("click", (ev) => {
+    const scrTap = ev.target.closest("[data-open-scripture]");
+    if (scrTap) {
+      ev.stopPropagation();
+      openScriptureModal(scrTap.dataset.openScripture);
+      return;
+    }
+    const verBtn = ev.target.closest("[data-scripture-ver]");
+    if (verBtn && $("scripture-modal") && !$("scripture-modal").classList.contains("hidden")) {
+      scriptureReaderState.version = verBtn.dataset.scriptureVer;
+      fetchAndRenderScriptureReader();
+    }
+  });
+  if ($("btn-scripture-close")) $("btn-scripture-close").onclick = closeScriptureModal;
+  if ($("scripture-modal")) {
+    $("scripture-modal").onclick = (ev) => {
+      if (ev.target === $("scripture-modal")) closeScriptureModal();
+    };
+  }
+  if ($("scripture-lookup-form")) {
+    $("scripture-lookup-form").onsubmit = (ev) => {
+      ev.preventDefault();
+      const val = ($("scripture-ref-input") && $("scripture-ref-input").value.trim()) || "";
+      if (!val) return;
+      scriptureReaderState.ref = val;
+      fetchAndRenderScriptureReader();
+    };
+  }
+  if ($("btn-scripture-compare")) {
+    $("btn-scripture-compare").onclick = () => {
+      scriptureReaderState.compareOn = !scriptureReaderState.compareOn;
+      fetchAndRenderScriptureReader();
+    };
+  }
+  if ($("scripture-compare-select")) {
+    $("scripture-compare-select").onchange = () => {
+      scriptureReaderState.compareVersion = $("scripture-compare-select").value;
+      fetchAndRenderScriptureReader();
+    };
+  }
+  if ($("btn-scripture-copy")) {
+    $("btn-scripture-copy").onclick = async () => {
+      const p = scriptureReaderState.lastPrimary;
+      const src = (p && p.available_inline && p.text) ? p : (p && p.fallback_passage);
+      if (!src || !src.text) {
+        toast("Open on Bible Gateway to copy licensed text.");
+        return;
+      }
+      const formatted = `${src.reference} (${src.version}): ${src.text}`;
+      try {
+        await navigator.clipboard.writeText(formatted);
+        toast("Scripture copied to clipboard.");
+      } catch (_) {
+        toast("Unable to access clipboard.");
+      }
+    };
+  }
+  if ($("btn-scripture-insert")) {
+    $("btn-scripture-insert").onclick = () => {
+      const p = scriptureReaderState.lastPrimary;
+      const src = (p && p.available_inline && p.text) ? p : (p && p.fallback_passage);
+      if (!src || !src.text) {
+        toast("Switch to an inline version (such as BSB or KJV) to insert text.");
+        return;
+      }
+      const snippet = `[[${src.reference} (${src.version}) "${src.text}"]]`;
+      const activeEditTa = document.querySelector(".edit-capture-textarea");
+      const targetTa = activeEditTa || $("capture-input");
+      if (targetTa) {
+        const cur = targetTa.value.trimEnd();
+        targetTa.value = cur ? `${cur}\n${snippet}` : snippet;
+        targetTa.dispatchEvent(new Event("input"));
+        closeScriptureModal();
+        targetTa.focus();
+        toast(`Inserted ${src.reference} (${src.version}).`);
+      }
+    };
   }
 
   if ($("season-apply-colors")) {

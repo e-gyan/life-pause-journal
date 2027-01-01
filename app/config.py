@@ -26,6 +26,8 @@ PLATFORM_SECRET_FIELDS: dict[str, str] = {
     "NEON_AI_GATEWAY_TOKEN": "neon_ai_gateway_token",
     "AWS_ACCESS_KEY_ID": "aws_access_key_id",
     "AWS_SECRET_ACCESS_KEY": "aws_secret_access_key",
+    "API_BIBLE_KEY": "api_bible_key",
+    "ESV_API_KEY": "esv_api_key",
 }
 
 
@@ -118,6 +120,8 @@ class Settings(BaseSettings):
     neon_function_slug: str = "pulse"
 
     # Neon Realtime
+    api_bible_key: str = ""
+    esv_api_key: str = ""
     neon_realtime_url: str = ""
     neon_realtime_secret: str = ""
 
