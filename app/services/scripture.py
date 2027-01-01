@@ -115,7 +115,7 @@ _PASSAGE_CACHE_TTL = 86400.0
 _API_BIBLE_MAP_CACHE: tuple[float, dict[str, str]] | None = None
 
 _REF_PARSE_RE = re.compile(
-    r"^\s*(?P<book>(?:[1-3]\s+|I{1,3}\s+)?[A-Za-z][A-Za-z\s\.]{1,24}?)\s+"
+    r"^\s*(?P<book>(?:[1-3]\s*|I{1,3}\s+)?[A-Za-z][A-Za-z\s\.]{1,24}?)\s+"
     r"(?P<chapter>\d{1,3})"
     r"(?::(?P<verses>\d{1,3}(?:[\-–]\d{1,3})?(?:,\s*\d{1,3}(?:[\-–]\d{1,3})?)*))?\s*$"
 )
@@ -152,7 +152,7 @@ def _expand_verse_spec(spec: str | None) -> list[int]:
 
 def parse_scripture_reference(raw_ref: str) -> ParsedScriptureRef | None:
     """Parse flexible scripture strings such as 'Joh 16:2', '1 Cor 13:4-7', or 'Ps 23' into canonical form."""
-    cleaned = re.sub(r"\s+", " ", str(raw_ref or "").strip().strip(".,;()[]"))
+    cleaned = re.sub(r"\s+", " ", str(raw_ref or "").strip().strip(".,;:()[]"))
     if not cleaned:
         return None
     m = _REF_PARSE_RE.match(cleaned)

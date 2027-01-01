@@ -2625,6 +2625,27 @@ def test_v028_multi_version_scripture_reader_parser_compare_and_versions(isolate
     assert p3.book_name == "1 Corinthians"
     assert p3.usfm_book == "1CO"
 
+    p4 = scr_mod.parse_scripture_reference("Job 33:4;")
+    assert p4 is not None
+    assert p4.canonical_display == "Job 33:4"
+    assert p4.usfm_passage_id == "JOB.33.4"
+
+    p5 = scr_mod.parse_scripture_reference("Job 26:13")
+    assert p5 is not None
+    assert p5.canonical_display == "Job 26:13"
+    assert p5.usfm_passage_id == "JOB.26.13"
+
+    p6 = scr_mod.parse_scripture_reference("John 14:12, 13")
+    assert p6 is not None
+    assert p6.book_name == "John"
+    assert p6.verses == [12, 13]
+    assert p6.usfm_passage_id == "JHN.14.12-JHN.14.13"
+
+    p7 = scr_mod.parse_scripture_reference("1Cor 16:13-14")
+    assert p7 is not None
+    assert p7.book_name == "1 Corinthians"
+    assert p7.verses == [13, 14]
+
     assert scr_mod.parse_scripture_reference("not a verse") is None
 
     # Mock outbound HTTP calls deterministically for HelloAO, API.Bible, and ESV API

@@ -98,12 +98,27 @@ function escapeHtml(value) {
 const SCRIPTURE_BOOK_PATTERN =
   "(?:[1-3]\\s*)?(?:Genesis|Gen|Exodus|Exod|Ex|Leviticus|Lev|Numbers|Num|Deuteronomy|Deut|Dt|Joshua|Josh|Judges|Judg|Ruth|Samuel|Sam|Kings|Kgs|Chronicles|Chr|Ezra|Nehemiah|Neh|Esther|Esth|Job|Psalms?|Psa|Ps|Proverbs?|Prov|Pr|Ecclesiastes|Eccl|Ecc|Song(?:\\s+of\\s+Solomon)?|Isaiah|Isa|Jeremiah|Jer|Lamentations|Lam|Ezekiel|Ezek|Daniel|Dan|Hosea|Hos|Joel|Amos|Obadiah|Obad|Jonah|Jon|Micah|Mic|Nahum|Nah|Habakkuk|Hab|Zephaniah|Zeph|Haggai|Hag|Zechariah|Zech|Malachi|Mal|Matthew|Matt|Mt|Mark|Mk|Luke|Lk|John|Joh|Jn|Acts|Romans|Rom|Corinthians|Cor|Galatians|Gal|Ephesians|Eph|Philippians|Phil|Colossians|Col|Thessalonians|Thess|Th|Timothy|Tim|Titus|Tit|Philemon|Phlm|Hebrews|Heb|James|Jas|Peter|Pet|Pt|Jude|Revelation|Rev)";
 
+const SCRIPTURE_VERSE_SPEC_PATTERN =
+  "[1-9]\\d{0,2}:[1-9]\\d{0,2}(?:[-–][1-9]\\d{0,2})?(?:,\\s*[1-9]\\d{0,2}(?:[-–][1-9]\\d{0,2})?)*";
+
 const SCRIPTURE_NAMED_RE = new RegExp(
-  `\\b(${SCRIPTURE_BOOK_PATTERN}\\.?\\s+\\d{1,3}:\\d{1,3}(?:[-–]\\d{1,3})?(?:,\\s*\\d{1,3}(?:[-–]\\d{1,3})?)*)`,
+  `\\b(${SCRIPTURE_BOOK_PATTERN}\\.?\\s+${SCRIPTURE_VERSE_SPEC_PATTERN})`,
   "gi"
 );
 
-const SCRIPTURE_RANGE_RE = /\b(\d{1,3}:\d{1,3}[-–]\d{1,3})\b/g;
+const SCRIPTURE_RANGE_RE = /\b([1-9]\d{0,2}:[1-9]\d{0,2}[-–][1-9]\d{0,2})\b/g;
+
+// Single-pass left-to-right matcher for named citations ("Job 33:4", "John 14:12, 13")
+// and standalone chapter:verse citations ("26:13", "23:12", "16:2-5").
+const SCRIPTURE_COMBINED_RE = new RegExp(
+  `\\b((${SCRIPTURE_BOOK_PATTERN})\\.?\\s+(${SCRIPTURE_VERSE_SPEC_PATTERN}))|\\b(${SCRIPTURE_VERSE_SPEC_PATTERN})`,
+  "gi"
+);
+
+const SCRIPTURE_QUOTE_AFTER_RE = /^\s*(?:&quot;(?:(?!&quot;).)+&quot;|&#39;(?:(?!&#39;).)+&#39;)/;
+const CLOCK_PREFIX_RE = /(?:^|[\s(;,])(?:at|by|around|before|after|until|till|from|since|between|meeting|call|alarm|wake|woke|slept|sleep|time)\s+$/i;
+const ISO_DATE_PREFIX_RE = /\d{4}-\d{2}-\d{2}[T\s]$/;
+const CLOCK_SUFFIX_RE = /^\s*(?:a\.?m\.?|p\.?m\.?)\b/i;
 
 function defaultScriptureStyle() {
   return {
@@ -189,12 +204,28 @@ function parseCustomScriptureTriggers(triggerCsv) {
     .filter((s) => s.length >= 2);
 }
 
-function lineMatchesScriptureRules(escapedText, cfg) {
-  if (cfg.match_wrapper) {
-    if (/^\s*&gt;&gt;\s+/.test(escapedText) || /\[\[[^\]]+\]\]/.test(escapedText)) return true;
-  }
-  if (cfg.match_books && new RegExp(SCRIPTURE_NAMED_RE.source, "i").test(escapedText)) return true;
-  if (cfg.match_verse_ranges && new RegExp(SCRIPTURE_RANGE_RE.source).test(escapedText)) return true;
+function isValidScriptureNumbers(verseSpec) {
+  const m = String(verseSpec || "").match(/^(\d{1,3}):(\d{1,3})/);
+  if (!m) return false;
+  const chap = parseInt(m[1], 10);
+  const verse = parseInt(m[2], 10);
+  return chap >= 1 && chap <= 150 && verse >= 1 && verse <= 176;
+}
+
+function isLikelyClockOrTimestamp(fullText, matchStart, matchEnd) {
+  const before = fullText.slice(Math.max(0, matchStart - 24), matchStart);
+  const after = fullText.slice(matchEnd, matchEnd + 16);
+  if (CLOCK_SUFFIX_RE.test(after)) return true;
+  if (/^:\d/.test(after)) return true;
+  if (/^[-–]\s*\d{1,3}:\d{2}\b/.test(after)) return true;
+  if (/^\d{1,3}:\d{2}\s*[-–]\s*$/.test(before)) return true;
+  if (ISO_DATE_PREFIX_RE.test(before)) return true;
+  if (CLOCK_PREFIX_RE.test(before)) return true;
+  if (/@\s*$/.test(before)) return true;
+  return false;
+}
+
+function hasCustomScriptureTrigger(escapedText, cfg) {
   const customList = parseCustomScriptureTriggers(cfg.custom_triggers);
   for (const trig of customList) {
     const esc = escapeRegExpLiteral(trig);
@@ -204,21 +235,6 @@ function lineMatchesScriptureRules(escapedText, cfg) {
   return false;
 }
 
-function extractFirstScriptureCitation(escapedText, inheritedBook = "") {
-  const namedMatch = escapedText.match(new RegExp(SCRIPTURE_NAMED_RE.source, "i"));
-  if (namedMatch && namedMatch[1]) return namedMatch[1].trim();
-  const rangeMatch = escapedText.match(new RegExp(SCRIPTURE_RANGE_RE.source));
-  if (rangeMatch && rangeMatch[1]) {
-    return inheritedBook ? `${inheritedBook} ${rangeMatch[1]}` : rangeMatch[1];
-  }
-  return "";
-}
-
-function extractBookNameFromCitation(citation) {
-  const m = String(citation || "").match(/^((?:[1-3]\s*)?[A-Za-z][A-Za-z\s\.]{1,22}?)\s+\d{1,3}:/);
-  return m && m[1] ? m[1].replace(/\.$/, "").trim() : "";
-}
-
 function wrapScriptureSpan(innerHtml, citation) {
   if (!citation) {
     return `<span class="scripture-ref">${innerHtml}</span>`;
@@ -226,27 +242,106 @@ function wrapScriptureSpan(innerHtml, citation) {
   return `<span class="scripture-ref scripture-tap" role="button" tabindex="0" data-open-scripture="${escapeHtml(citation)}" title="Tap to read ${escapeHtml(citation)} in multiple Bible versions">${innerHtml}</span>`;
 }
 
-function highlightScriptureRefs(escapedText, inheritedBook = "") {
-  const cfg = getScriptureStyle(state.user && state.user.studio_config);
-  if (!cfg.enabled) {
-    return escapedText.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/^\s*&gt;&gt;\s+/, "");
+function wrapScriptureTapInner(innerHtml, citation) {
+  if (!citation) return innerHtml;
+  return `<span class="scripture-tap" role="button" tabindex="0" data-open-scripture="${escapeHtml(citation)}" title="Tap to read ${escapeHtml(citation)} in multiple Bible versions">${innerHtml}</span>`;
+}
+
+function annotateScriptureCitations(escapedText, inheritedBook = "", cfg = null, options = {}) {
+  const styleCfg = cfg || getScriptureStyle(state.user && state.user.studio_config);
+  const re = new RegExp(SCRIPTURE_COMBINED_RE.source, "gi");
+  const innerOnly = Boolean(options.innerOnly);
+  const includeQuote = Boolean(options.includeQuote);
+  const stashFn = typeof options.stash === "function" ? options.stash : null;
+
+  let activeBook = String(inheritedBook || "").trim();
+  const citations = [];
+  let out = "";
+  let cursor = 0;
+  let m;
+
+  while ((m = re.exec(escapedText)) !== null) {
+    const matchStart = m.index;
+    let matchEnd = matchStart + m[0].length;
+    if (matchStart < cursor) continue;
+
+    let resolvedCite = "";
+    if (m[1]) {
+      // Named book citation (e.g. "Job 33:4", "John 14:12, 13", "1 Cor 13:4-7")
+      if (styleCfg.match_books && isValidScriptureNumbers(m[3])) {
+        const bookClean = String(m[2] || "").replace(/\.$/, "").trim();
+        if (bookClean) activeBook = bookClean;
+        resolvedCite = m[1].trim();
+      }
+    } else if (m[4]) {
+      // Standalone chapter:verse (e.g. "26:13", "23:12", "16:2-5")
+      const spec = m[4].trim();
+      if (isValidScriptureNumbers(spec) && !isLikelyClockOrTimestamp(escapedText, matchStart, matchEnd)) {
+        if (activeBook && styleCfg.match_books) {
+          resolvedCite = `${activeBook} ${spec}`;
+        } else if (!activeBook && styleCfg.match_verse_ranges && /[-–]/.test(spec)) {
+          resolvedCite = spec;
+        }
+      }
+    }
+
+    if (!resolvedCite) continue;
+
+    if (includeQuote) {
+      const rest = escapedText.slice(matchEnd);
+      const qm = rest.match(SCRIPTURE_QUOTE_AFTER_RE);
+      if (qm) matchEnd += qm[0].length;
+    }
+
+    const displayText = escapedText.slice(matchStart, matchEnd);
+    const wrapped = innerOnly
+      ? wrapScriptureTapInner(displayText, resolvedCite)
+      : wrapScriptureSpan(displayText, resolvedCite);
+
+    out += escapedText.slice(cursor, matchStart);
+    out += stashFn ? stashFn(wrapped) : wrapped;
+    citations.push(resolvedCite);
+    cursor = matchEnd;
+    re.lastIndex = matchEnd;
   }
 
-  // Handle explicit >> prefix as full scripture text
+  out += escapedText.slice(cursor);
+  return { html: out, lastBook: activeBook, citations };
+}
+
+function highlightScriptureLine(escapedText, inheritedBook = "") {
+  const cfg = getScriptureStyle(state.user && state.user.studio_config);
+  const startBook = String(inheritedBook || "").trim();
+  if (!cfg.enabled) {
+    return {
+      html: escapedText.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/^\s*&gt;&gt;\s+/, ""),
+      lastBook: startBook,
+    };
+  }
+
+  // Handle explicit >> prefix as full scripture text with individually tappable citations
   if (cfg.match_wrapper && /^\s*&gt;&gt;\s+/.test(escapedText)) {
     const stripped = escapedText.replace(/^\s*&gt;&gt;\s+/, "");
-    const cite = extractFirstScriptureCitation(stripped, inheritedBook);
-    return wrapScriptureSpan(stripped, cite);
+    const scanned = annotateScriptureCitations(stripped, startBook, cfg, { innerOnly: true });
+    if (scanned.citations.length === 1) {
+      return { html: wrapScriptureSpan(stripped, scanned.citations[0]), lastBook: scanned.lastBook };
+    }
+    return { html: `<span class="scripture-ref">${scanned.html}</span>`, lastBook: scanned.lastBook };
   }
 
-  // Scope: full_line colors the entire scripture line/text completely when any configured scripture signal is present
+  // Scope: full_line colors the entire scripture line completely while keeping every citation individually tappable
   if (cfg.scope === "full_line") {
-    if (lineMatchesScriptureRules(escapedText, cfg)) {
-      const cleaned = cfg.match_wrapper ? escapedText.replace(/\[\[([^\]]+)\]\]/g, "$1") : escapedText;
-      const cite = extractFirstScriptureCitation(cleaned, inheritedBook);
-      return wrapScriptureSpan(cleaned, cite);
+    const hasManualWrap = cfg.match_wrapper && /\[\[[^\]]+\]\]/.test(escapedText);
+    const cleaned = cfg.match_wrapper ? escapedText.replace(/\[\[([^\]]+)\]\]/g, "$1") : escapedText;
+    const scanned = annotateScriptureCitations(cleaned, startBook, cfg, { innerOnly: true });
+    const hasTrigger = hasCustomScriptureTrigger(cleaned, cfg);
+    if (hasManualWrap || scanned.citations.length > 0 || hasTrigger) {
+      if (scanned.citations.length === 1) {
+        return { html: wrapScriptureSpan(cleaned, scanned.citations[0]), lastBook: scanned.lastBook };
+      }
+      return { html: `<span class="scripture-ref">${scanned.html}</span>`, lastBook: scanned.lastBook };
     }
-    return escapedText;
+    return { html: escapedText, lastBook: startBook };
   }
 
   const tokens = [];
@@ -257,42 +352,27 @@ function highlightScriptureRefs(escapedText, inheritedBook = "") {
   };
 
   let out = escapedText;
-  let activeBook = inheritedBook;
+  let activeBook = startBook;
 
   // Explicit [[...]] manual scripture wrapper always colors enclosed text completely
   if (cfg.match_wrapper) {
     out = out.replace(/\[\[([^\]]+)\]\]/g, (_, inner) => {
-      const cite = extractFirstScriptureCitation(inner, activeBook);
-      return stash(wrapScriptureSpan(inner, cite));
+      const innerScan = annotateScriptureCitations(inner, activeBook, cfg, { innerOnly: true });
+      activeBook = innerScan.lastBook;
+      if (innerScan.citations.length === 1) {
+        return stash(wrapScriptureSpan(inner, innerScan.citations[0]));
+      }
+      return stash(`<span class="scripture-ref">${innerScan.html}</span>`);
     });
   }
 
-  // Named book + chapter:verse (plus optional following quoted verse if scope === 'verse_quote')
-  if (cfg.match_books) {
-    const namedSource =
-      cfg.scope === "verse_quote"
-        ? `\\b(${SCRIPTURE_BOOK_PATTERN}\\.?\\s+\\d{1,3}:\\d{1,3}(?:[-–]\\d{1,3})?(?:,\\s*\\d{1,3}(?:[-–]\\d{1,3})?)*(?:\\s*(?:&quot;[^&]+&quot;|&#39;[^&]+&#39;))?)`
-        : SCRIPTURE_NAMED_RE.source;
-    out = out.replace(new RegExp(namedSource, "gi"), (match) => {
-      const pureCite = extractFirstScriptureCitation(match, activeBook) || match;
-      const foundBook = extractBookNameFromCitation(pureCite);
-      if (foundBook) activeBook = foundBook;
-      return stash(wrapScriptureSpan(match, pureCite));
-    });
-  }
-
-  // Standalone verse range like 16:2-5 (plus optional quote if scope === 'verse_quote')
-  if (cfg.match_verse_ranges) {
-    const rangeSource =
-      cfg.scope === "verse_quote"
-        ? `\\b(\\d{1,3}:\\d{1,3}[-–]\\d{1,3}(?:\\s*(?:&quot;[^&]+&quot;|&#39;[^&]+&#39;))?)`
-        : SCRIPTURE_RANGE_RE.source;
-    out = out.replace(new RegExp(rangeSource, "g"), (match) => {
-      const pureRange = (match.match(/\d{1,3}:\d{1,3}[-–]\d{1,3}/) || [match])[0];
-      const fullCite = activeBook ? `${activeBook} ${pureRange}` : pureRange;
-      return stash(wrapScriptureSpan(match, fullCite));
-    });
-  }
+  // Sequential single-pass citation scan supporting book-inherited chains (e.g. "Job 33:4; 26:13;" and "John 14:12, 13; ... 23:12")
+  const scanned = annotateScriptureCitations(out, activeBook, cfg, {
+    includeQuote: cfg.scope === "verse_quote",
+    stash,
+  });
+  out = scanned.html;
+  activeBook = scanned.lastBook;
 
   // Custom trigger words/prefixes
   const customList = parseCustomScriptureTriggers(cfg.custom_triggers);
@@ -300,19 +380,42 @@ function highlightScriptureRefs(escapedText, inheritedBook = "") {
     const esc = escapeRegExpLiteral(trig);
     if (/:$/.test(trig)) {
       out = out.replace(new RegExp(`((?:^|\\s)${esc}.*)$`, "i"), (match) => {
-        const cite = extractFirstScriptureCitation(match, activeBook);
-        return stash(wrapScriptureSpan(match.trim(), cite));
+        const leadingWs = (match.match(/^\s*/) || [""])[0];
+        const body = match.trim();
+        return leadingWs + stash(`<span class="scripture-ref">${body}</span>`);
       });
     } else {
       out = out.replace(new RegExp(`\\b(${esc})\\b`, "gi"), (match) => stash(wrapScriptureSpan(match, "")));
     }
   }
 
-  return out.replace(/@@SCR_(\d+)@@/g, (_, i) => tokens[parseInt(i, 10)] || "");
+  return {
+    html: out.replace(/@@SCR_(\d+)@@/g, (_, i) => tokens[parseInt(i, 10)] || ""),
+    lastBook: activeBook,
+  };
 }
 
-function formatInlineMarkdown(escapedLine, inheritedBook = "") {
-  return highlightScriptureRefs(escapedLine, inheritedBook)
+function highlightScriptureRefs(escapedText, inheritedBook = "") {
+  return highlightScriptureLine(escapedText, inheritedBook).html;
+}
+
+function highlightScripturePreview(rawSnippet) {
+  const lines = String(rawSnippet || "").split(/\r?\n/);
+  let runningBook = "";
+  const parts = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const res = highlightScriptureLine(escapeHtml(trimmed), runningBook);
+    runningBook = res.lastBook;
+    parts.push(res.html);
+  }
+  return parts.join(" ");
+}
+
+function formatInlineMarkdownWithBook(escapedLine, inheritedBook = "") {
+  const scr = highlightScriptureLine(escapedLine, inheritedBook);
+  const html = scr.html
     .replace(/\{color:(#[0-9a-fA-F]{6})\}([\s\S]*?)\{\/color\}/g, '<span class="fmt-text-color" style="color:$1">$2</span>')
     .replace(/==(yellow|mint|coral|sky|lavender):([^=]+)==/g, '<mark class="hl-mark hl-$1">$2</mark>')
     .replace(/==([^=]+)==/g, '<mark class="hl-mark hl-yellow">$1</mark>')
@@ -320,6 +423,11 @@ function formatInlineMarkdown(escapedLine, inheritedBook = "") {
     .replace(/\*([^*]+)\*/g, "<em>$1</em>")
     .replace(/(^|\s)(#[A-Za-z][A-Za-z0-9_-]{1,30})/g, '$1<span class="fmt-tag">$2</span>')
     .replace(/(^|\s)(@[A-Z][A-Za-z0-9_-]{1,30})/g, '$1<button type="button" class="fmt-mention fmt-mention-btn" data-open-person="$2" title="Open Relationship Memory Card">$2</button>');
+  return { html, lastBook: scr.lastBook };
+}
+
+function formatInlineMarkdown(escapedLine, inheritedBook = "") {
+  return formatInlineMarkdownWithBook(escapedLine, inheritedBook).html;
 }
 
 function renderFormattedText(raw) {
@@ -334,16 +442,18 @@ function renderFormattedText(raw) {
     if (inUl) { html.push("</ul>"); inUl = false; }
   };
 
+  const renderInline = (plainText) => {
+    const res = formatInlineMarkdownWithBook(escapeHtml(plainText), lastBookInEntry);
+    lastBookInEntry = res.lastBook;
+    return res.html;
+  };
+
   lines.forEach((line) => {
     const trimmed = line.trim();
     if (!trimmed) {
       closeLists();
       return;
     }
-
-    const foundCite = extractFirstScriptureCitation(escapeHtml(trimmed), "");
-    const foundBook = extractBookNameFromCitation(foundCite);
-    if (foundBook) lastBookInEntry = foundBook;
 
     const numMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
     const checkMatch = trimmed.match(/^-\s+\[([ xX])\]\s+(.*)$/);
@@ -354,25 +464,25 @@ function renderFormattedText(raw) {
     if (numMatch) {
       if (inUl) { html.push("</ul>"); inUl = false; }
       if (!inOl) { html.push("<ol>"); inOl = true; }
-      html.push(`<li>${formatInlineMarkdown(escapeHtml(numMatch[2]), lastBookInEntry)}</li>`);
+      html.push(`<li>${renderInline(numMatch[2])}</li>`);
     } else if (checkMatch) {
       if (inOl) { html.push("</ol>"); inOl = false; }
       if (!inUl) { html.push("<ul>"); inUl = true; }
       const checked = checkMatch[1].toLowerCase() === "x";
-      html.push(`<li class="fmt-check-item"><span class="fmt-check-box">${checked ? "✓" : ""}</span><span>${formatInlineMarkdown(escapeHtml(checkMatch[2]), lastBookInEntry)}</span></li>`);
+      html.push(`<li class="fmt-check-item"><span class="fmt-check-box">${checked ? "✓" : ""}</span><span>${renderInline(checkMatch[2])}</span></li>`);
     } else if (bulletMatch) {
       if (inOl) { html.push("</ol>"); inOl = false; }
       if (!inUl) { html.push("<ul>"); inUl = true; }
-      html.push(`<li>${formatInlineMarkdown(escapeHtml(bulletMatch[1]), lastBookInEntry)}</li>`);
+      html.push(`<li>${renderInline(bulletMatch[1])}</li>`);
     } else if (headingMatch) {
       closeLists();
-      html.push(`<h4>${formatInlineMarkdown(escapeHtml(headingMatch[1]), lastBookInEntry)}</h4>`);
+      html.push(`<h4>${renderInline(headingMatch[1])}</h4>`);
     } else if (quoteMatch) {
       closeLists();
-      html.push(`<blockquote>${formatInlineMarkdown(escapeHtml(quoteMatch[1]), lastBookInEntry)}</blockquote>`);
+      html.push(`<blockquote>${renderInline(quoteMatch[1])}</blockquote>`);
     } else {
       closeLists();
-      html.push(`<p>${formatInlineMarkdown(escapeHtml(trimmed), lastBookInEntry)}</p>`);
+      html.push(`<p>${renderInline(trimmed)}</p>`);
     }
   });
 
@@ -2702,7 +2812,7 @@ function renderSingleCaptureCard(cap, options = {}) {
             <button type="button" class="btn btn-secondary btn-sm" data-toggle-expand="${escapeHtml(cap.id)}">Expand</button>
           </div>
         </div>
-        <div class="capture-body-preview" data-toggle-expand="${escapeHtml(cap.id)}" title="Tap to expand full entry">${highlightScriptureRefs(escapeHtml(rawTextPlain.slice(0, 180)))}${rawTextPlain.length > 180 ? "..." : ""}</div>
+        <div class="capture-body-preview" data-toggle-expand="${escapeHtml(cap.id)}" title="Tap to expand full entry">${highlightScripturePreview(rawTextPlain.slice(0, 180))}${rawTextPlain.length > 180 ? "..." : ""}</div>
         ${chips ? `<div class="chip-row">${chips}</div>` : ""}
       </article>`;
   }
@@ -5988,6 +6098,8 @@ function bindEvents() {
         }
         return;
       }
+
+      if (ev.target.closest("[data-open-scripture]")) return;
 
       const toggleExpandBtn = ev.target.closest("[data-toggle-expand]");
       if (toggleExpandBtn) {

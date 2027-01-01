@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.28.0`  
+**Version:** `0.28.1`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -71,7 +71,7 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `app/services/automation.py` | Phase 3 executive automation engine: Burnout Early Warning, Due Decision Review Reminders, encrypted Weekly Executive Reviews, and Neon cron batch runner. |
 | `app/services/seasons.py` | Gregorian Computus liturgical calendar service computing exact annual Christian festive season windows (`New Year and Watchnight`, `Advent`, `Christmas`, `Epiphany`, `Lent`, `Holy Week`, `Easter (Resurrection)`, `Pentecost`, `Harvest`, `Ordinary Time`) plus AI and liturgical color and celebration guidance (`POST /api/studio/seasons/guide`). |
 | `app/services/companion.py` | 2027 Human-Intelligent Companion engine: time-of-day rhythm, data-grounded adaptive prompts, 3+ day Outcome Carryover Intelligence, Reflection Flashbacks, Sabbath-safe Graceful Streaks, People and Relationship Memory Cards, and Chapters of 2027 Book compiler. |
-| `app/services/scripture.py` | Multi-version Scripture lookup proxy supporting 66-book canonical parsing, open inline translations (`BSB`, `KJV`, `WEB`, `ASV`, `YLT`, `BBE`), optional `API.Bible` and `ESV API` licensed versions (`NIV`, `NLT`, `NKJV`, `ESV`, `ISV`, `AMP`, `CSB`, `GNT`), side-by-side comparison, 24h caching, and Bible Gateway deep links. |
+| `app/services/scripture.py` | Multi-version Scripture lookup proxy supporting 66-book canonical parsing (including chained semicolon and running-book inherited citations), open inline translations (`BSB`, `KJV`, `WEB`, `ASV`, `YLT`, `BBE`), optional `API.Bible` and `ESV API` licensed versions (`NIV`, `NLT`, `NKJV`, `ESV`, `ISV`, `AMP`, `CSB`, `GNT`), side-by-side comparison, 24h caching, and Bible Gateway deep links. |
 | `app/services/fast_cache.py` | Tenant-scoped in-memory read cache invalidated immediately on every write for sub-millisecond repeated view and filter loads. |
 | `app/services/analytics.py` | Computes date-scoped Life Themes balance, period summaries, drift alerts, trends, correlations, burnout guard, business cockpit, executive digest, and Ask My Year search. |
 | `app/services/compliance.py` | Redacted audit trail, GDPR Article 20 portable JSON export, and GDPR Article 17 account erasure. |

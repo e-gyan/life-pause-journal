@@ -4,6 +4,16 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.28.1] - 2027-01-01
+
+### Fixed
+- **Semicolon-Chained and Entry-Wide Running-Book Scripture Detection (`static/js/app.js`, `app/services/scripture.py`, `templates/index.html`):**
+  - Replaced separate regex passes with a single-pass left-to-right citation scanner (`annotateScriptureCitations` and `highlightScriptureLine`) so chained citations like `Job 33:4; 26:13;` detect both `Job 33:4` and `26:13` (resolving `26:13` to `Job 26:13`).
+  - Added entry-wide running-book context across sentences, paragraphs, and collapsed previews: after writing a named reference such as `John 14:12, 13;`, any subsequent standalone `chapter:verse` citation (such as `23:12` or `15:5-8`) inherits `John` automatically until another Bible book citation is introduced.
+  - Enabled individually tappable scripture spans inside **Entire Scripture Text** (`full_line`) lines containing multiple citations, and prioritized scripture taps inside collapsed entry previews so tapping a verse opens the Scripture Reader directly.
+  - Added strict Bible chapter/verse bounds (`1..150` / `1..176`, no leading zeros) and clock/date guards so timestamps like `7:30 am`, `9:30-10:30`, `by 8:15`, and `2027-01-01 14:30` are never misclassified as scripture.
+  - Updated `parse_scripture_reference()` to accept compact numbered books (`1Cor 16:13-14`) and strip trailing semicolons or colons cleanly.
+
 ## [0.28.0] - 2027-01-01
 
 ### Added
