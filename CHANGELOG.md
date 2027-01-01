@@ -4,6 +4,16 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.27.0] - 2027-01-01
+
+### Added
+- **Dedicated Scripture Design and Recognition Studio Panel (`templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Promoted **Scripture Design** to its own top-level Bento card and sub-tab inside Design Studio so users can visually define how scriptures are recognized and colored completely across all existing and new entries.
+  - Added **Color Scope** selector: **Entire Scripture Text** (default, coloring the complete scripture line/passage), **Reference and Quoted Verse**, or **Reference Only**.
+  - Added user-configurable recognition signals: Bible Books and Chapter:Verse citations (`Joh 16:2`, `1 Cor 13:4-7`), standalone verse ranges (`16:2-5`), manual markers (`[[...]]` and `>> ` prefix), user-editable comma-separated **Custom Trigger Words** (e.g. `Verse:, Scripture:, KJV, NIV, NKJV`), bold/italic/soft-backdrop style toggles, custom color picker, and a **Live Scripture Tester**.
+- **Rich Text Color Picker on Today and Stream (`templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Added a Rich Text Color (`A`) toolbar group (5 curated editorial ink colors plus a custom color picker) and a 1-tap `Scripture` (`[[...]]`) button to both **Today Quick Capture**, **Daily Stream Edit**, and **Journal Stream Edit** toolbars using XSS-safe portable `{color:#HEX}...{/color}` markup.
+
 ## [0.26.0] - 2027-01-01
 
 ### Added

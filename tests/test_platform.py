@@ -2540,14 +2540,19 @@ def test_v0251_stream_theme_entry_edit_and_cross_device_filter_persistence(isola
 def test_v026_single_header_insights_scripture_settings_and_season_toggle(isolated_env: Path) -> None:
     app = create_app()
     with TestClient(app) as client:
-        # 1. Confirm single header Insights button (no duplicate floating Insights FAB) and Scripture controls in shell
+        # 1. Confirm single header Insights button (no duplicate floating Insights FAB), Scripture Design tab, and text color controls in shell
         html = client.get("/").text
         assert 'id="btn-today-insights-nav"' in html
         assert 'id="fab-today-insights"' not in html
+        assert 'data-studio-panel="scripture"' in html
+        assert 'data-studio-view="scripture"' in html
+        assert 'id="scripture-scope-selector"' in html
+        assert 'id="scripture-custom-triggers"' in html
         assert 'id="scripture-enabled"' in html
+        assert 'id="capture-custom-tc"' in html
         assert 'id="season-master-enabled"' in html
 
-        # 2. Verify scripture_style and festive_season disable/activate preferences persist cleanly across devices
+        # 2. Verify full scripture_style rules (scope, triggers, color) and festive_season disable/activate persist cleanly
         user = _register_user(client, "scripture2027@example.com", "Scripture Reader")
         headers = {"X-CSRF-Token": user["csrf_token"]}
 
@@ -2558,8 +2563,14 @@ def test_v026_single_header_insights_scripture_settings_and_season_toggle(isolat
                 "studio_config": {
                     "scripture_style": {
                         "enabled": True,
+                        "scope": "full_line",
+                        "match_books": True,
+                        "match_verse_ranges": True,
+                        "match_wrapper": True,
+                        "custom_triggers": "Verse:, Scripture:, KJV, NIV",
                         "bold": True,
                         "italic": True,
+                        "soft_bg": True,
                         "color": "#8C1D40",
                     }
                 }
@@ -2567,6 +2578,8 @@ def test_v026_single_header_insights_scripture_settings_and_season_toggle(isolat
         )
         assert res_scr.status_code == 200
         assert res_scr.json()["studio_config"]["scripture_style"]["color"] == "#8C1D40"
+        assert res_scr.json()["studio_config"]["scripture_style"]["scope"] == "full_line"
+        assert "NIV" in res_scr.json()["studio_config"]["scripture_style"]["custom_triggers"]
 
         res_seas = client.patch(
             "/api/studio/preferences",

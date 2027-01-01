@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.26.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.27.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -217,6 +217,19 @@
               <button type="button" class="fmt-btn" data-fmt="bullet" title="Bullet list">• List</button>
               <button type="button" class="fmt-btn" data-fmt="check" title="Checklist">Task</button>
               <button type="button" class="fmt-btn" data-fmt="quote" title="Quote">Quote</button>
+              <button type="button" class="fmt-btn fmt-scripture-btn" data-fmt="scripture" title="Mark selected text as Scripture ([[...]])">Scripture</button>
+              <div class="textcolor-picker-group" role="group" aria-label="Rich text colors">
+                <span class="hl-label" title="Select text and choose a text color">A</span>
+                <button type="button" class="tc-swatch" data-tc="#C92A2A" style="--tc:#C92A2A" title="Red text" aria-label="Red text">A</button>
+                <button type="button" class="tc-swatch" data-tc="#1D4ED8" style="--tc:#1D4ED8" title="Blue text" aria-label="Blue text">A</button>
+                <button type="button" class="tc-swatch" data-tc="#15803D" style="--tc:#15803D" title="Green text" aria-label="Green text">A</button>
+                <button type="button" class="tc-swatch" data-tc="#7C3AED" style="--tc:#7C3AED" title="Purple text" aria-label="Purple text">A</button>
+                <button type="button" class="tc-swatch" data-tc="#B45309" style="--tc:#B45309" title="Amber text" aria-label="Amber text">A</button>
+                <label class="tc-custom-label" title="Pick custom text color">
+                  <span>+</span>
+                  <input type="color" id="capture-custom-tc" class="tc-custom-input" value="#C92A2A" aria-label="Custom text color">
+                </label>
+              </div>
               <div class="highlight-picker-group" role="group" aria-label="Highlight text colors">
                 <span class="hl-label" title="Select text and choose a highlight color">HL</span>
                 <button type="button" class="hl-swatch hl-yellow" data-hl="yellow" title="Highlight Sunlit Yellow" aria-label="Highlight yellow"></button>
@@ -679,6 +692,7 @@
             <div class="segmented hub-switcher" id="studio-sub-tabs">
               <button type="button" class="seg-btn" data-studio-panel="colors">Colors and Fonts</button>
               <button type="button" class="seg-btn" data-studio-panel="surfaces">Textures and Art</button>
+              <button type="button" class="seg-btn" data-studio-panel="scripture">Scripture Design</button>
               <button type="button" class="seg-btn" data-studio-panel="seasons">Festive Seasons</button>
               <button type="button" class="seg-btn" data-studio-panel="themes">Life Themes</button>
               <button type="button" class="seg-btn" data-studio-panel="privacy">Privacy Vault</button>
@@ -711,48 +725,114 @@
                 <textarea id="studio-subtitle" rows="1" class="auto-wrap-field" maxlength="100"></textarea>
               </label>
             </div>
+          </article>
 
-            <div class="privacy-section stack-sm">
-              <div class="card-header">
-                <div>
-                  <h4>Scripture Reference Styling</h4>
-                  <p class="muted-label">Automatically emphasize Bible verses such as Joh 16:2 or 16:2-5 across all existing and new entries.</p>
-                </div>
-                <span id="scripture-status-pill" class="art-chip">Active</span>
+          <article class="card stack-md hub-panel hidden" data-studio-view="scripture">
+            <div class="card-header">
+              <div>
+                <h3>Scripture Design and Recognition</h3>
+                <p class="muted-label">Define exactly how the app recognizes scriptures (like Joh 16:2, 16:2-5, custom triggers, or [[...]] markers) and how it colors existing and new entries.</p>
               </div>
+              <span id="scripture-status-pill" class="art-chip">Active</span>
+            </div>
+
+            <div class="privacy-toggle-list">
+              <label class="privacy-toggle-row">
+                <div>
+                  <strong>Enable Automatic Scripture Coloring</strong>
+                  <div class="muted-label">Automatically applies across all existing saved entries and newly written entries on Today, Stream, and Business Chronicle.</div>
+                </div>
+                <input type="checkbox" id="scripture-enabled" checked>
+              </label>
+            </div>
+
+            <div class="stack-sm">
+              <h4>1. How Much Text to Color</h4>
+              <p class="muted-label">Choose whether to color the entire scripture line/text completely, the verse quote, or only the chapter and verse citation.</p>
+              <div class="segmented" id="scripture-scope-selector">
+                <button type="button" class="seg-btn active" data-scripture-scope="full_line">Entire Scripture Text</button>
+                <button type="button" class="seg-btn" data-scripture-scope="verse_quote">Reference and Quoted Verse</button>
+                <button type="button" class="seg-btn" data-scripture-scope="reference">Reference Only</button>
+              </div>
+            </div>
+
+            <div class="stack-sm">
+              <h4>2. What Signals a Scripture to the App</h4>
               <div class="privacy-toggle-list">
                 <label class="privacy-toggle-row">
                   <div>
-                    <strong>Enable Automatic Scripture Highlighting</strong>
-                    <div class="muted-label">Applies seamlessly to every saved and newly written entry across Today, Stream, and Business Chronicle.</div>
+                    <strong>Bible Books and Chapter:Verse Citations</strong>
+                    <div class="muted-label">Recognizes all 66 books and common abbreviations (e.g. Joh 16:2, John 3:16, Ps 23:1-4, 1 Cor 13:4-7, Rom 8:28).</div>
                   </div>
-                  <input type="checkbox" id="scripture-enabled" checked>
+                  <input type="checkbox" id="scripture-match-books" checked>
                 </label>
                 <label class="privacy-toggle-row">
                   <div>
+                    <strong>Standalone Verse Ranges (e.g. 16:2-5)</strong>
+                    <div class="muted-label">Recognizes chapter:verse ranges like 16:2-5 or 3:16-18 while safely ignoring ordinary clock times like 3:30 pm.</div>
+                  </div>
+                  <input type="checkbox" id="scripture-match-ranges" checked>
+                </label>
+                <label class="privacy-toggle-row">
+                  <div>
+                    <strong>Manual Scripture Markers ([[...]] and &gt;&gt; Prefix)</strong>
+                    <div class="muted-label">Wrap any passage in [[...]] (or tap the Scripture toolbar button) or start a line with &gt;&gt; to color it completely.</div>
+                  </div>
+                  <input type="checkbox" id="scripture-match-wrapper" checked>
+                </label>
+              </div>
+
+              <label class="field">
+                <span>Custom Trigger Words, Prefixes, or Translations (comma-separated)</span>
+                <textarea id="scripture-custom-triggers" rows="2" class="auto-wrap-field" maxlength="300" placeholder="Verse:, Scripture:, Bible:, KJV, NIV, NKJV, ESV, NLT"></textarea>
+              </label>
+            </div>
+
+            <div class="stack-sm">
+              <h4>3. Scripture Text Style and Color</h4>
+              <div class="privacy-toggle-list">
+                <label class="privacy-toggle-row">
+                  <div>
                     <strong>Bold Scripture Text</strong>
-                    <div class="muted-label">Render detected scripture references in bold weight for clear visual focus.</div>
+                    <div class="muted-label">Display recognized scripture text in bold weight.</div>
                   </div>
                   <input type="checkbox" id="scripture-bold" checked>
                 </label>
                 <label class="privacy-toggle-row">
                   <div>
                     <strong>Italicize Scripture Text</strong>
-                    <div class="muted-label">Optionally add an editorial italic accent to scripture references.</div>
+                    <div class="muted-label">Add an editorial italic emphasis to scripture passages.</div>
                   </div>
                   <input type="checkbox" id="scripture-italic">
                 </label>
+                <label class="privacy-toggle-row">
+                  <div>
+                    <strong>Subtle Highlight Backdrop</strong>
+                    <div class="muted-label">Add a whisper-soft tinted backdrop behind recognized scripture text.</div>
+                  </div>
+                  <input type="checkbox" id="scripture-soft-bg">
+                </label>
               </div>
+
               <div class="color-picker-row">
                 <label class="color-chip"><span>Scripture Color</span><input type="color" id="scripture-color" value="#C92A2A"></label>
                 <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#C92A2A">Crimson Red</button>
                 <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#8C1D40">Royal Burgundy</button>
                 <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#B87D14">Gold Ochre</button>
                 <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#1D4ED8">Deep Sapphire</button>
+                <button type="button" class="btn btn-soft btn-sm" data-scripture-preset="#166534">Forest Green</button>
               </div>
-              <div id="scripture-live-preview" class="season-guide-note">
-                Preview: Anchored today in <span class="scripture-ref">Joh 16:2</span> and <span class="scripture-ref">16:2-5</span> for calm clarity.
-              </div>
+            </div>
+
+            <div class="stack-sm">
+              <h4>4. Live Scripture Tester</h4>
+              <label class="field">
+                <span>Type or edit sample text to verify recognition live</span>
+                <textarea id="scripture-test-input" rows="3" class="auto-wrap-field">Joh 16:2 They will put you out of the synagogues; keep walking in faith.
+Meditated on 16:2-5 this morning at 7:30 am.
+[[The Lord is my shepherd; I shall not want.]]</textarea>
+              </label>
+              <div id="scripture-live-preview" class="season-guide-note formatted-body"></div>
             </div>
           </article>
 
@@ -1411,8 +1491,8 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.26.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.26.0" defer></script>
-  <script src="/static/js/app.js?v=0.26.0" defer></script>
+  <script src="/static/js/offline.js?v=0.27.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.27.0" defer></script>
+  <script src="/static/js/app.js?v=0.27.0" defer></script>
 </body>
 </html>

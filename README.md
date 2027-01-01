@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.26.0`  
+**Version:** `0.27.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -18,7 +18,7 @@ The platform separates private reflection from executive business signals, allow
 
 | Dimension | User and Business Value |
 | :--- | :--- |
-| **Daily Capture** | Focused single-stage Quick Capture with flexible long-form writing, movable sticky formatting toolbar, 5-color text highlighting, automatic Life Theme `#tag`/`@mention` suggestions, collapsible Timeline Daily Stream with floating Edit action bar, plain-English Signal Analytics bridges, and floating launchers for Today Intelligence, Daily Pulse, and Top 3 Outcomes. |
+| **Daily Capture** | Focused single-stage Quick Capture with flexible long-form writing, movable sticky formatting toolbar, rich **Text Color** picker (presets and custom hex), 5-color text highlighting, 1-tap `Scripture` wrapper, automatic Life Theme `#tag`/`@mention` suggestions, collapsible Timeline Daily Stream with floating Edit action bar, plain-English Signal Analytics bridges, and floating launchers for Daily Pulse and Top 3 Outcomes. |
 | **Journal Stream** | Apple-style Life Theme Bookshelf with Grid, Compact, and Gallery appearance options, Theme arrangement (`Most Entries`, `Recent Activity`, `A to Z`, `Studio Order`), entry sorting (`Pinned First`, `Newest`, `Oldest`, `Highest Value`), format/domain/pinned filters, Focused Master-Detail Reader, and inline modification. |
 | **Personal Analytics** | Interactive Life Themes balance radar with live Theme Spotlight and Stream drilldown, multi-metric Rhythm Explorer (Energy, Focus, Mood, Stress, Sleep, Deep Work), 2D Energy vs. Sentiment Quadrant with clickable People and Relationship Memory Cards, Chapters of 2027 Book export (PDF and Markdown), and peak-day correlations. |
 | **Business Cockpit** | Editorial Executive Briefing with live momentum score, clickable Signal Mix bar (Wins, Opportunities, Blockers), automated Weekly Executive Review (on-demand or Neon cron), Due Decision Review Reminders, Burnout Early Warning, interactive focus topics and stakeholders, formatted "What Has Been Happening" chronicle, Opportunity Radar, Wins and Friction Watch, dual-bar Decision Calibration Ledger, and 1-click executive digest. |

@@ -4112,10 +4112,88 @@ body[data-season-active="true"] .hero-banner::after {
   font-style: var(--scripture-style, normal);
 }
 
+body[data-scripture-soft-bg="true"] .scripture-ref {
+  background: color-mix(in srgb, var(--scripture-color, #C92A2A) 10%, transparent);
+  padding: 1px 5px;
+  border-radius: 6px;
+}
+
 body[data-scripture-enabled="false"] .scripture-ref {
   color: inherit;
   font-weight: inherit;
   font-style: inherit;
+  background: transparent;
+  padding: 0;
+}
+
+/* Rich Text Color Picker Swatches (Today and Stream Toolbars) */
+.textcolor-picker-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+}
+
+.tc-swatch {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--tc, #C92A2A) 45%, transparent);
+  background: color-mix(in srgb, var(--tc, #C92A2A) 12%, var(--surface));
+  color: var(--tc, #C92A2A);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.tc-swatch:hover {
+  transform: scale(1.14);
+  background: color-mix(in srgb, var(--tc, #C92A2A) 22%, var(--surface));
+}
+
+.tc-custom-label {
+  position: relative;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--border);
+  background: var(--surface);
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.tc-custom-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.fmt-scripture-btn {
+  color: var(--scripture-color, #C92A2A);
+  font-weight: 700;
+}
+
+.fmt-text-color {
+  font-weight: 500;
 }
 
 /* Disabled Individual Festive Season Card */

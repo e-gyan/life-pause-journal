@@ -108,8 +108,14 @@ const SCRIPTURE_RANGE_RE = /\b(\d{1,3}:\d{1,3}[-–]\d{1,3})\b/g;
 function defaultScriptureStyle() {
   return {
     enabled: true,
+    scope: "full_line",
+    match_books: true,
+    match_verse_ranges: true,
+    match_wrapper: true,
+    custom_triggers: "Verse:, Scripture:, Bible:, KJV, NIV, NKJV, ESV, NLT",
     bold: true,
     italic: false,
+    soft_bg: false,
     color: "#C92A2A",
   };
 }
@@ -119,46 +125,153 @@ function getScriptureStyle(studioConfig) {
   const raw = (studioConfig && studioConfig.scripture_style) || {};
   return {
     enabled: raw.enabled !== false,
+    scope: ["full_line", "verse_quote", "reference"].includes(raw.scope) ? raw.scope : base.scope,
+    match_books: raw.match_books !== false,
+    match_verse_ranges: raw.match_verse_ranges !== false,
+    match_wrapper: raw.match_wrapper !== false,
+    custom_triggers: typeof raw.custom_triggers === "string" ? raw.custom_triggers : base.custom_triggers,
     bold: raw.bold !== false,
     italic: Boolean(raw.italic),
+    soft_bg: Boolean(raw.soft_bg),
     color: /^#[0-9a-fA-F]{6}$/.test(String(raw.color || "")) ? raw.color : base.color,
   };
+}
+
+function renderScriptureLiveTester() {
+  const preview = $("scripture-live-preview");
+  const input = $("scripture-test-input");
+  if (!preview || !input) return;
+  preview.innerHTML = renderFormattedText(input.value || "");
 }
 
 function applyScriptureStyle(studioConfig) {
   const cfg = getScriptureStyle(studioConfig);
   const root = document.documentElement;
   document.body.dataset.scriptureEnabled = cfg.enabled ? "true" : "false";
+  document.body.dataset.scriptureSoftBg = cfg.soft_bg ? "true" : "false";
   root.style.setProperty("--scripture-color", cfg.color);
   root.style.setProperty("--scripture-weight", cfg.bold ? "700" : "500");
   root.style.setProperty("--scripture-style", cfg.italic ? "italic" : "normal");
 
   if ($("scripture-enabled")) $("scripture-enabled").checked = cfg.enabled;
+  if ($("scripture-match-books")) $("scripture-match-books").checked = cfg.match_books;
+  if ($("scripture-match-ranges")) $("scripture-match-ranges").checked = cfg.match_verse_ranges;
+  if ($("scripture-match-wrapper")) $("scripture-match-wrapper").checked = cfg.match_wrapper;
+  if ($("scripture-custom-triggers") && document.activeElement !== $("scripture-custom-triggers")) {
+    $("scripture-custom-triggers").value = cfg.custom_triggers;
+  }
   if ($("scripture-bold")) $("scripture-bold").checked = cfg.bold;
   if ($("scripture-italic")) $("scripture-italic").checked = cfg.italic;
+  if ($("scripture-soft-bg")) $("scripture-soft-bg").checked = cfg.soft_bg;
   if ($("scripture-color")) $("scripture-color").value = cfg.color;
+  document.querySelectorAll("#scripture-scope-selector .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.scriptureScope === cfg.scope);
+  });
   if ($("scripture-status-pill")) {
-    $("scripture-status-pill").textContent = cfg.enabled ? "Active" : "Disabled";
+    $("scripture-status-pill").textContent = cfg.enabled
+      ? (cfg.scope === "full_line" ? "Active ; Full Text" : cfg.scope === "verse_quote" ? "Active ; Ref + Quote" : "Active ; Ref Only")
+      : "Disabled";
   }
+  renderScriptureLiveTester();
+}
+
+function escapeRegExpLiteral(str) {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function parseCustomScriptureTriggers(triggerCsv) {
+  return String(triggerCsv || "")
+    .split(/[,;\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+}
+
+function lineMatchesScriptureRules(escapedText, cfg) {
+  if (cfg.match_wrapper) {
+    if (/^\s*&gt;&gt;\s+/.test(escapedText) || /\[\[[^\]]+\]\]/.test(escapedText)) return true;
+  }
+  if (cfg.match_books && new RegExp(SCRIPTURE_NAMED_RE.source, "i").test(escapedText)) return true;
+  if (cfg.match_verse_ranges && new RegExp(SCRIPTURE_RANGE_RE.source).test(escapedText)) return true;
+  const customList = parseCustomScriptureTriggers(cfg.custom_triggers);
+  for (const trig of customList) {
+    const esc = escapeRegExpLiteral(trig);
+    const pattern = /:$/.test(trig) ? new RegExp(`(?:^|\\s)${esc}`, "i") : new RegExp(`\\b${esc}\\b`, "i");
+    if (pattern.test(escapedText)) return true;
+  }
+  return false;
 }
 
 function highlightScriptureRefs(escapedText) {
   const cfg = getScriptureStyle(state.user && state.user.studio_config);
-  if (!cfg.enabled) return escapedText;
-  // Highlight named scriptures (e.g. Joh 16:2, 1 Cor 13:4-7) first using placeholder tokens so range pass never double-wraps
+  if (!cfg.enabled) {
+    return escapedText.replace(/\[\[([^\]]+)\]\]/g, "$1").replace(/^\s*&gt;&gt;\s+/, "");
+  }
+
+  // Handle explicit >> prefix as full scripture text
+  if (cfg.match_wrapper && /^\s*&gt;&gt;\s+/.test(escapedText)) {
+    const stripped = escapedText.replace(/^\s*&gt;&gt;\s+/, "");
+    return `<span class="scripture-ref">${stripped}</span>`;
+  }
+
+  // Scope: full_line colors the entire scripture line/text completely when any configured scripture signal is present
+  if (cfg.scope === "full_line") {
+    if (lineMatchesScriptureRules(escapedText, cfg)) {
+      const cleaned = cfg.match_wrapper ? escapedText.replace(/\[\[([^\]]+)\]\]/g, "$1") : escapedText;
+      return `<span class="scripture-ref">${cleaned}</span>`;
+    }
+    return escapedText;
+  }
+
   const tokens = [];
-  let out = escapedText.replace(SCRIPTURE_NAMED_RE, (match) => {
+  const stash = (html) => {
     const idx = tokens.length;
-    tokens.push(`<span class="scripture-ref">${match}</span>`);
+    tokens.push(html);
     return `@@SCR_${idx}@@`;
-  });
-  out = out.replace(SCRIPTURE_RANGE_RE, '<span class="scripture-ref">$1</span>');
-  out = out.replace(/@@SCR_(\d+)@@/g, (_, i) => tokens[parseInt(i, 10)] || "");
-  return out;
+  };
+
+  let out = escapedText;
+
+  // Explicit [[...]] manual scripture wrapper always colors enclosed text completely
+  if (cfg.match_wrapper) {
+    out = out.replace(/\[\[([^\]]+)\]\]/g, (_, inner) => stash(`<span class="scripture-ref">${inner}</span>`));
+  }
+
+  // Named book + chapter:verse (plus optional following quoted verse if scope === 'verse_quote')
+  if (cfg.match_books) {
+    const namedSource =
+      cfg.scope === "verse_quote"
+        ? `\\b(${SCRIPTURE_BOOK_PATTERN}\\.?\\s+\\d{1,3}:\\d{1,3}(?:[-–]\\d{1,3})?(?:,\\s*\\d{1,3}(?:[-–]\\d{1,3})?)*(?:\\s*(?:&quot;[^&]+&quot;|&#39;[^&]+&#39;))?)`
+        : SCRIPTURE_NAMED_RE.source;
+    out = out.replace(new RegExp(namedSource, "gi"), (match) => stash(`<span class="scripture-ref">${match}</span>`));
+  }
+
+  // Standalone verse range like 16:2-5 (plus optional quote if scope === 'verse_quote')
+  if (cfg.match_verse_ranges) {
+    const rangeSource =
+      cfg.scope === "verse_quote"
+        ? `\\b(\\d{1,3}:\\d{1,3}[-–]\\d{1,3}(?:\\s*(?:&quot;[^&]+&quot;|&#39;[^&]+&#39;))?)`
+        : SCRIPTURE_RANGE_RE.source;
+    out = out.replace(new RegExp(rangeSource, "g"), (match) => stash(`<span class="scripture-ref">${match}</span>`));
+  }
+
+  // Custom trigger words/prefixes
+  const customList = parseCustomScriptureTriggers(cfg.custom_triggers);
+  for (const trig of customList) {
+    const esc = escapeRegExpLiteral(trig);
+    if (/:$/.test(trig)) {
+      // Prefix like "Verse:" or "Scripture:" colors from trigger to end of line
+      out = out.replace(new RegExp(`((?:^|\\s)${esc}.*)$`, "i"), (match) => stash(`<span class="scripture-ref">${match.trim()}</span>`));
+    } else {
+      out = out.replace(new RegExp(`\\b(${esc})\\b`, "gi"), (match) => stash(`<span class="scripture-ref">${match}</span>`));
+    }
+  }
+
+  return out.replace(/@@SCR_(\d+)@@/g, (_, i) => tokens[parseInt(i, 10)] || "");
 }
 
 function formatInlineMarkdown(escapedLine) {
   return highlightScriptureRefs(escapedLine)
+    .replace(/\{color:(#[0-9a-fA-F]{6})\}([\s\S]*?)\{\/color\}/g, '<span class="fmt-text-color" style="color:$1">$2</span>')
     .replace(/==(yellow|mint|coral|sky|lavender):([^=]+)==/g, '<mark class="hl-mark hl-$1">$2</mark>')
     .replace(/==([^=]+)==/g, '<mark class="hl-mark hl-yellow">$1</mark>')
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -252,6 +365,19 @@ function applyFormat(textarea, action) {
   else if (action === "bullet") prefixLines((l) => `- ${l.replace(/^[-*]\s+/, "")}`);
   else if (action === "check") prefixLines((l) => `- [ ] ${l.replace(/^-\s+\[[ xX]\]\s+/, "")}`);
   else if (action === "quote") prefixLines((l) => `> ${l.replace(/^>\s+/, "")}`);
+  else if (action === "scripture") insertWrapped("[[", "]]", "Joh 16:2 Scripture verse");
+  textarea.dispatchEvent(new Event("input"));
+}
+
+function applyTextColor(textarea, hexColor = "#C92A2A") {
+  if (!textarea) return;
+  const safeHex = /^#[0-9a-fA-F]{6}$/.test(String(hexColor || "")) ? hexColor : "#C92A2A";
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const selected = textarea.value.slice(start, end) || "colored text";
+  const replacement = `{color:${safeHex}}${selected}{/color}`;
+  textarea.setRangeText(replacement, start, end, "select");
+  textarea.focus();
   textarea.dispatchEvent(new Event("input"));
 }
 
@@ -2184,6 +2310,19 @@ function renderSingleCaptureCard(cap, options = {}) {
             <button type="button" class="fmt-btn" data-edit-fmt="bullet">• List</button>
             <button type="button" class="fmt-btn" data-edit-fmt="check">Task</button>
             <button type="button" class="fmt-btn" data-edit-fmt="quote">Quote</button>
+            <button type="button" class="fmt-btn fmt-scripture-btn" data-edit-fmt="scripture" title="Mark selected text as Scripture">Scripture</button>
+            <div class="textcolor-picker-group" role="group" aria-label="Edit text colors">
+              <span class="hl-label">A</span>
+              <button type="button" class="tc-swatch" data-edit-tc="#C92A2A" style="--tc:#C92A2A" title="Red text">A</button>
+              <button type="button" class="tc-swatch" data-edit-tc="#1D4ED8" style="--tc:#1D4ED8" title="Blue text">A</button>
+              <button type="button" class="tc-swatch" data-edit-tc="#15803D" style="--tc:#15803D" title="Green text">A</button>
+              <button type="button" class="tc-swatch" data-edit-tc="#7C3AED" style="--tc:#7C3AED" title="Purple text">A</button>
+              <button type="button" class="tc-swatch" data-edit-tc="#B45309" style="--tc:#B45309" title="Amber text">A</button>
+              <label class="tc-custom-label" title="Pick custom text color">
+                <span>+</span>
+                <input type="color" class="tc-custom-input edit-custom-tc" value="#C92A2A" aria-label="Custom edit text color">
+              </label>
+            </div>
             <div class="highlight-picker-group">
               <span class="hl-label">HL</span>
               <button type="button" class="hl-swatch hl-yellow" data-edit-hl="yellow" title="Highlight yellow"></button>
@@ -2312,7 +2451,11 @@ function renderSingleCaptureCard(cap, options = {}) {
     ? '<svg class="sf-icon-xs" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>'
     : '<svg class="sf-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
 
-  const rawTextPlain = String(cap.raw_text || cap.transcript || "").replace(/==(yellow|mint|coral|sky|lavender):/g, "").replace(/==/g, "");
+  const rawTextPlain = String(cap.raw_text || cap.transcript || "")
+    .replace(/\{color:#[0-9a-fA-F]{6}\}/g, "")
+    .replace(/\{\/color\}/g, "")
+    .replace(/==(yellow|mint|coral|sky|lavender):/g, "")
+    .replace(/==/g, "");
   const actionsHtml = isPendingSync
     ? `
       <span class="pending-sync-badge">Pending Sync</span>
@@ -3298,6 +3441,9 @@ function setHubPanel(hub, panelKey) {
     if (hub === "studio" && panelKey === "privacy") {
       loadPrivacyVaultStatus();
     }
+    if (hub === "studio" && panelKey === "scripture") {
+      applyScriptureStyle(state.user && state.user.studio_config);
+    }
     if (hub === "analytics" && panelKey === "book") {
       if ($("book-year-select")) {
         const curY = String(new Date().getFullYear());
@@ -3532,6 +3678,23 @@ function renderStudioBentoHub() {
       <div class="book-snippet">Surface: ${escapeHtml(activePattern ? activePattern.name : "Warm Linen Paper")}. Choose from ${(state.catalog.themes.banners || []).length} minimalist and editorial covers or upload custom art.</div>
       <div class="book-card-foot"><span>Custom cover upload</span><span>Open →</span></div>
     </button>
+
+    ${(() => {
+      const scr = getScriptureStyle(studio);
+      const scopeName = scr.scope === "full_line" ? "Full Text" : scr.scope === "verse_quote" ? "Ref + Quote" : "Ref Only";
+      return `
+      <button type="button" class="theme-book-card" style="--book-color:${escapeHtml(scr.color)}" data-open-studio="scripture">
+        <div class="book-card-top">
+          <div class="book-card-title">Scripture Design</div>
+          <span class="book-count-pill">${scr.enabled ? `Active ; ${scopeName}` : "Disabled"}</span>
+        </div>
+        <div class="swatch-row">
+          <span class="swatch-dot" style="background:${escapeHtml(scr.color)}"></span>
+        </div>
+        <div class="book-snippet">Define how Bible verses (Joh 16:2, 16:2-5, custom words, or [[...]] markers) are recognized and colored completely across existing and new entries.</div>
+        <div class="book-card-foot"><span>Recognition and Color</span><span>Open →</span></div>
+      </button>`;
+    })()}
 
     ${(() => {
       const { prefs, season } = resolveActiveFestiveSeason(studio);
@@ -5303,8 +5466,13 @@ function bindEvents() {
     };
   }
 
-  /* Quick Capture Formatting Toolbar, Multi-Color Highlighting, Movable Bar, and Focus Mode */
+  /* Quick Capture Formatting Toolbar, Text Color, Multi-Color Highlighting, Movable Bar, and Focus Mode */
   $("capture-format-bar").onclick = (ev) => {
+    const tcBtn = ev.target.closest("[data-tc]");
+    if (tcBtn) {
+      applyTextColor($("capture-input"), tcBtn.dataset.tc);
+      return;
+    }
     const hlBtn = ev.target.closest("[data-hl]");
     if (hlBtn) {
       applyHighlight($("capture-input"), hlBtn.dataset.hl);
@@ -5315,6 +5483,11 @@ function bindEvents() {
       applyFormat($("capture-input"), fmtBtn.dataset.fmt);
     }
   };
+  if ($("capture-custom-tc")) {
+    $("capture-custom-tc").onchange = (ev) => {
+      applyTextColor($("capture-input"), ev.target.value);
+    };
+  }
 
   if ($("btn-float-toolbar")) {
     $("btn-float-toolbar").onclick = () => {
@@ -5565,6 +5738,14 @@ function bindEvents() {
   };
 
   const wireCaptureListInteractions = (containerEl, rerenderFn, reloadFn) => {
+    containerEl.addEventListener("change", (ev) => {
+      if (ev.target && ev.target.classList && ev.target.classList.contains("edit-custom-tc")) {
+        const card = ev.target.closest("[data-edit-card]");
+        const ta = card && card.querySelector(".edit-capture-textarea");
+        applyTextColor(ta, ev.target.value);
+      }
+    });
+
     containerEl.addEventListener("keydown", (ev) => {
       if (ev.target.classList.contains("edit-capture-textarea")) {
         handleFormattedKeydown(ev);
@@ -5751,6 +5932,14 @@ function bindEvents() {
       if (cancelBtn) {
         state.editingCaptureId = null;
         rerenderFn();
+        return;
+      }
+
+      const editTcBtn = ev.target.closest("[data-edit-tc]");
+      if (editTcBtn) {
+        const card = editTcBtn.closest("[data-edit-card]");
+        const ta = card && card.querySelector(".edit-capture-textarea");
+        applyTextColor(ta, editTcBtn.dataset.editTc);
         return;
       }
 
@@ -6450,13 +6639,14 @@ function bindEvents() {
     };
   }
 
-  /* Scripture Reference Styling Settings (Design Studio -> Colors and Fonts) */
+  /* Scripture Design and Recognition Settings (Design Studio -> Scripture Design) */
   const updateScriptureSettings = async (patch, toastMsg) => {
     if (!state.user) return;
     const cur = getScriptureStyle(state.user.studio_config);
     const next = Object.assign({}, cur, patch);
     state.user.studio_config = Object.assign({}, state.user.studio_config || {}, { scripture_style: next });
     applyScriptureStyle(state.user.studio_config);
+    renderStudioBentoHub();
     if (state.chapter) renderCaptures(state.chapter.captures || []);
     if (state.activeView === "stream" && state.streamStage === "reader") renderStreamReader();
     try {
@@ -6472,7 +6662,42 @@ function bindEvents() {
 
   if ($("scripture-enabled")) {
     $("scripture-enabled").onchange = () =>
-      updateScriptureSettings({ enabled: $("scripture-enabled").checked }, $("scripture-enabled").checked ? "Scripture highlighting enabled." : "Scripture highlighting disabled.");
+      updateScriptureSettings({ enabled: $("scripture-enabled").checked }, $("scripture-enabled").checked ? "Scripture coloring enabled." : "Scripture coloring disabled.");
+  }
+  if ($("scripture-scope-selector")) {
+    $("scripture-scope-selector").onclick = (ev) => {
+      const btn = ev.target.closest("[data-scripture-scope]");
+      if (!btn) return;
+      updateScriptureSettings({ scope: btn.dataset.scriptureScope }, "Scripture color scope updated.");
+    };
+  }
+  if ($("scripture-match-books")) {
+    $("scripture-match-books").onchange = () =>
+      updateScriptureSettings({ match_books: $("scripture-match-books").checked }, "Bible book detection updated.");
+  }
+  if ($("scripture-match-ranges")) {
+    $("scripture-match-ranges").onchange = () =>
+      updateScriptureSettings({ match_verse_ranges: $("scripture-match-ranges").checked }, "Verse range detection updated.");
+  }
+  if ($("scripture-match-wrapper")) {
+    $("scripture-match-wrapper").onchange = () =>
+      updateScriptureSettings({ match_wrapper: $("scripture-match-wrapper").checked }, "Manual marker setting updated.");
+  }
+  let scriptureTrigTimer = null;
+  if ($("scripture-custom-triggers")) {
+    $("scripture-custom-triggers").oninput = () => {
+      if (!state.user) return;
+      const val = $("scripture-custom-triggers").value;
+      const cur = getScriptureStyle(state.user.studio_config);
+      state.user.studio_config = Object.assign({}, state.user.studio_config || {}, {
+        scripture_style: Object.assign({}, cur, { custom_triggers: val }),
+      });
+      renderScriptureLiveTester();
+      if (scriptureTrigTimer) clearTimeout(scriptureTrigTimer);
+      scriptureTrigTimer = setTimeout(() => {
+        updateScriptureSettings({ custom_triggers: val }, "Custom scripture triggers saved.");
+      }, 650);
+    };
   }
   if ($("scripture-bold")) {
     $("scripture-bold").onchange = () =>
@@ -6481,6 +6706,10 @@ function bindEvents() {
   if ($("scripture-italic")) {
     $("scripture-italic").onchange = () =>
       updateScriptureSettings({ italic: $("scripture-italic").checked }, "Scripture style saved.");
+  }
+  if ($("scripture-soft-bg")) {
+    $("scripture-soft-bg").onchange = () =>
+      updateScriptureSettings({ soft_bg: $("scripture-soft-bg").checked }, "Scripture backdrop preference saved.");
   }
   if ($("scripture-color")) {
     $("scripture-color").oninput = () =>
@@ -6495,6 +6724,9 @@ function bindEvents() {
       updateScriptureSettings({ color: col, enabled: true }, "Scripture color updated.");
     };
   });
+  if ($("scripture-test-input")) {
+    $("scripture-test-input").oninput = renderScriptureLiveTester;
+  }
 
   if ($("season-apply-colors")) {
     $("season-apply-colors").onchange = () =>
