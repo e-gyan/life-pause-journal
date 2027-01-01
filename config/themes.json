@@ -227,6 +227,10 @@
     { "id": "clean-canvas", "name": "Pure Clean Canvas" }
   ],
   "banners": [
+    { "id": "origami-dawn", "name": "Origami Dawn", "url": "/static/assets/art/origami_dawn.jpg" },
+    { "id": "kinetic-ink", "name": "Kinetic Ink", "url": "/static/assets/art/kinetic_ink.jpg" },
+    { "id": "prism-horizon", "name": "Prism Horizon", "url": "/static/assets/art/prism_horizon.jpg" },
+    { "id": "luminous-contour", "name": "Luminous Contour", "url": "/static/assets/art/luminous_contour.jpg" },
     { "id": "sunlit-botanical", "name": "Sunlit Botanical", "url": "/static/assets/art/sunlit_botanical.jpg" },
     { "id": "coastal-horizon", "name": "Coastal Horizon", "url": "/static/assets/art/coastal_horizon.jpg" },
     { "id": "golden-desert", "name": "Golden Desert", "url": "/static/assets/art/golden_desert.jpg" },

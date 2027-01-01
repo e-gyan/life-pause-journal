@@ -16,12 +16,17 @@ const state = {
   activeDate: localIsoDate(),
   isSavingCapture: false,
   activeDomain: "personal",
-  streamGrouping: "pillar",
+  streamGrouping: "timeline",
   streamStage: "bookshelf",
   refStreamTheme: "all",
   refStreamDomain: "all",
+  refStreamModality: "all",
   refStreamQuery: "",
+  streamThemeLayout: "grid",
+  streamThemeSort: "count",
+  streamEntrySort: "pinned_first",
   streamPinnedOnly: false,
+  expandedCaptures: {},
   streamSummary: null,
   streamEntries: [],
   streamTotal: 0,
@@ -45,7 +50,7 @@ const state = {
   reviewingDecisionScore: 4,
   bizData: null,
   bizTimelineFilter: "all",
-  analyticsDays: 30,
+  analyticsDays: 3,
   analyticsRangeMode: "preset",
   analyticsStartDate: null,
   analyticsEndDate: null,
@@ -92,6 +97,8 @@ function escapeHtml(value) {
 
 function formatInlineMarkdown(escapedLine) {
   return escapedLine
+    .replace(/==(yellow|mint|coral|sky|lavender):([^=]+)==/g, '<mark class="hl-mark hl-$1">$2</mark>')
+    .replace(/==([^=]+)==/g, '<mark class="hl-mark hl-yellow">$1</mark>')
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>")
     .replace(/(^|\s)(#[A-Za-z][A-Za-z0-9_-]{1,30})/g, '$1<span class="fmt-tag">$2</span>')
@@ -183,6 +190,18 @@ function applyFormat(textarea, action) {
   else if (action === "bullet") prefixLines((l) => `- ${l.replace(/^[-*]\s+/, "")}`);
   else if (action === "check") prefixLines((l) => `- [ ] ${l.replace(/^-\s+\[[ xX]\]\s+/, "")}`);
   else if (action === "quote") prefixLines((l) => `> ${l.replace(/^>\s+/, "")}`);
+  textarea.dispatchEvent(new Event("input"));
+}
+
+function applyHighlight(textarea, color = "yellow") {
+  if (!textarea) return;
+  const safeColor = ["yellow", "mint", "coral", "sky", "lavender"].includes(color) ? color : "yellow";
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const selected = textarea.value.slice(start, end) || "highlighted note";
+  const replacement = `==${safeColor}:${selected}==`;
+  textarea.setRangeText(replacement, start, end, "select");
+  textarea.focus();
   textarea.dispatchEvent(new Event("input"));
 }
 
@@ -1208,17 +1227,25 @@ function applyFestiveSeasonOverlay(studioConfig) {
   const decorEl = $("hero-season-decor");
   const badgeEl = $("hero-season-badge");
   const promptEl = $("hero-season-prompt");
+  const authDecor = $("auth-season-decor");
+  const authBadge = $("auth-season-badge");
+  const authPrompt = $("auth-season-prompt");
+  const lockDecor = $("lock-season-decor");
+  const lockBadge = $("lock-season-badge");
 
   if (!season || prefs.mode === "off") {
     document.body.dataset.seasonActive = "false";
     document.body.dataset.seasonId = "";
     root.style.removeProperty("--season-tint");
-    if (decorEl) {
-      decorEl.innerHTML = "";
-      decorEl.classList.add("hidden");
-    }
-    if (badgeEl) badgeEl.classList.add("hidden");
-    if (promptEl) promptEl.classList.add("hidden");
+    [decorEl, authDecor, lockDecor].forEach((el) => {
+      if (el) {
+        el.innerHTML = "";
+        el.classList.add("hidden");
+      }
+    });
+    [badgeEl, promptEl, authBadge, authPrompt, lockBadge].forEach((el) => {
+      if (el) el.classList.add("hidden");
+    });
     return;
   }
 
@@ -1236,29 +1263,34 @@ function applyFestiveSeasonOverlay(studioConfig) {
     root.style.removeProperty("--season-tint");
   }
 
-  if (decorEl) {
-    if (prefs.show_decorations) {
-      decorEl.innerHTML = buildSeasonDecorationSvg(season);
-      decorEl.classList.remove("hidden");
+  const svgMarkup = prefs.show_decorations ? buildSeasonDecorationSvg(season) : "";
+  [decorEl, authDecor, lockDecor].forEach((el) => {
+    if (!el) return;
+    if (svgMarkup) {
+      el.innerHTML = svgMarkup;
+      el.classList.remove("hidden");
     } else {
-      decorEl.innerHTML = "";
-      decorEl.classList.add("hidden");
+      el.innerHTML = "";
+      el.classList.add("hidden");
     }
-  }
+  });
 
-  if (badgeEl) {
-    badgeEl.textContent = `✦ ${season.short_label || season.name}`;
-    badgeEl.classList.remove("hidden");
-  }
+  const labelText = season.short_label || season.name;
+  [badgeEl, authBadge, lockBadge].forEach((el) => {
+    if (!el) return;
+    el.textContent = labelText;
+    el.classList.remove("hidden");
+  });
 
-  if (promptEl) {
+  [promptEl, authPrompt].forEach((el) => {
+    if (!el) return;
     if (prefs.show_prompt && season.reflection_prompt) {
-      promptEl.textContent = season.reflection_prompt;
-      promptEl.classList.remove("hidden");
+      el.textContent = season.reflection_prompt;
+      el.classList.remove("hidden");
     } else {
-      promptEl.classList.add("hidden");
+      el.classList.add("hidden");
     }
-  }
+  });
 }
 
 /* Theme and Design Studio Application */
@@ -1487,6 +1519,10 @@ function renderDailyCompanionCard(brief) {
   const stalled = (brief.stalled_outcomes || []).filter((s) => !dismissedStalledOutcomes.has(s.title));
   const fb = brief.flashback || null;
 
+  const hasNotableIntel = Boolean(stalled.length || carryovers.length || fb || brief.highlight_closeout);
+  if ($("today-intel-dot")) $("today-intel-dot").classList.toggle("hidden", !hasNotableIntel);
+  if ($("fab-intel-dot")) $("fab-intel-dot").classList.toggle("hidden", !hasNotableIntel);
+
   const promptHtml = promptObj
     ? `
       <div class="companion-prompt-box">
@@ -1536,7 +1572,7 @@ function renderDailyCompanionCard(brief) {
     ? `
       <div class="flashback-box">
         <div class="card-header">
-          <strong>✦ Reflection Flashback ; ${escapeHtml(fb.label)} (${escapeHtml(fb.entry_date)})</strong>
+          <strong>Reflection Flashback ; ${escapeHtml(fb.label)} (${escapeHtml(fb.entry_date)})</strong>
           <button type="button" class="btn btn-soft btn-sm" data-flashback-date="${escapeHtml(fb.entry_date)}">Open Day →</button>
         </div>
         <div class="muted-label">${escapeHtml(fb.excerpt)}</div>
@@ -1567,8 +1603,12 @@ function renderDailyCompanionCard(brief) {
   host.onclick = async (ev) => {
     const promptBtn = ev.target.closest("[data-use-prompt-pillar]");
     if (promptBtn) {
+      if ($("today-intel-modal")) $("today-intel-modal").classList.add("hidden");
       const pid = promptBtn.dataset.usePromptPillar;
-      if (pid && $("pillar-hint")) $("pillar-hint").value = pid;
+      if (pid && $("pillar-hint")) {
+        $("pillar-hint").value = pid;
+        loadThemeTagSuggestions(pid);
+      }
       if ($("capture-input")) $("capture-input").focus();
       return;
     }
@@ -1588,6 +1628,7 @@ function renderDailyCompanionCard(brief) {
     }
     const delBtn = ev.target.closest("[data-stall-delegate]");
     if (delBtn) {
+      if ($("today-intel-modal")) $("today-intel-modal").classList.add("hidden");
       const orig = delBtn.dataset.stallDelegate;
       dismissedStalledOutcomes.add(orig);
       if ($("capture-input")) {
@@ -1608,12 +1649,14 @@ function renderDailyCompanionCard(brief) {
     }
     const fbBtn = ev.target.closest("[data-flashback-date]");
     if (fbBtn) {
+      if ($("today-intel-modal")) $("today-intel-modal").classList.add("hidden");
       state.activeDate = fbBtn.dataset.flashbackDate;
       updateHeroDate();
       loadChapter();
       return;
     }
     if (ev.target.closest("[data-companion-closeout]")) {
+      if ($("today-intel-modal")) $("today-intel-modal").classList.add("hidden");
       openEveningCloseoutModal();
     }
   };
@@ -1692,7 +1735,7 @@ async function openPersonDossier(rawName) {
             (h) => `
             <div class="person-history-item">
               <div class="card-header">
-                <span class="muted-label"><strong>${escapeHtml(h.entry_date)}</strong> ; ${escapeHtml(h.domain)}${h.is_pinned ? " ; ★ Pinned" : ""}</span>
+                <span class="muted-label"><strong>${escapeHtml(h.entry_date)}</strong> ; ${escapeHtml(h.domain)}${h.is_pinned ? " ; Pinned" : ""}</span>
                 <button type="button" class="btn btn-ghost btn-sm" data-person-jump="${escapeHtml(h.entry_date)}">Open Day</button>
               </div>
               <div>${escapeHtml(h.raw_text)}</div>
@@ -1827,7 +1870,9 @@ async function hashPinWithSalt(pin, salt) {
 function renderPinLockStatus() {
   const cfg = getPinLockConfig();
   const enabled = Boolean(cfg && cfg.pinHash);
-  if ($("btn-lock-app")) $("btn-lock-app").classList.toggle("hidden", !enabled);
+  if ($("lock-menu-label")) {
+    $("lock-menu-label").textContent = enabled ? "Lock Journal" : "Set Privacy Lock";
+  }
   if ($("btn-clear-pin-lock")) $("btn-clear-pin-lock").classList.toggle("hidden", !enabled);
   if ($("pin-autolock-toggle")) $("pin-autolock-toggle").checked = Boolean(cfg && cfg.autoLock);
   if ($("pin-lock-status-pill")) {
@@ -1839,7 +1884,12 @@ function renderPinLockStatus() {
 
 function lockAppScreen() {
   const cfg = getPinLockConfig();
-  if (!cfg || !cfg.pinHash) return;
+  if (!cfg || !cfg.pinHash) {
+    switchView("studio");
+    setHubPanel("studio", "privacy");
+    toast("Set a 4 to 6 digit PIN here to enable Quick Privacy Lock.");
+    return;
+  }
   const overlay = $("privacy-lock-overlay");
   if (!overlay) return;
   if ($("privacy-unlock-pin")) $("privacy-unlock-pin").value = "";
@@ -1847,6 +1897,7 @@ function lockAppScreen() {
   if ($("btn-unlock-biometric")) {
     $("btn-unlock-biometric").classList.toggle("hidden", !cfg.passkeyId);
   }
+  applyFestiveSeasonOverlay(state.user && state.user.studio_config);
   overlay.classList.remove("hidden");
   if ($("privacy-unlock-pin")) $("privacy-unlock-pin").focus();
 }
@@ -1969,6 +2020,10 @@ function renderChapter(chapter) {
 
 function renderOutcomes(outcomes) {
   const list = $("outcomes-list");
+  const doneCnt = (outcomes || []).filter((o) => o.done).length;
+  if ($("fab-outcomes-badge")) {
+    $("fab-outcomes-badge").textContent = `${doneCnt}/${Math.max(3, (outcomes || []).length)}`;
+  }
   if (!outcomes.length) {
     list.innerHTML = '<p class="muted-label">Add up to 3 high-leverage outcomes for today.</p>';
     return;
@@ -1997,8 +2052,25 @@ function getCapturePrimaryPillar(cap) {
   return cap.domain === "business" ? "work_business" : "mind";
 }
 
+function describeSignalAnalyticsBridge(sig) {
+  const sp = getPillarMeta(sig.pillar);
+  const parts = [`${sp.name} Balance`];
+  if (sig.energy_impact !== 0) parts.push("Energy and Rhythm");
+  if (sig.domain === "business" || sig.domain === "both") {
+    if (sig.signal_type === "business_idea" || sig.signal_type === "market_signal") {
+      parts.push("Opportunity Radar");
+    } else if (sig.signal_type === "win" || sig.signal_type === "blocker") {
+      parts.push("Wins and Friction");
+    } else {
+      parts.push("Business Cockpit");
+    }
+  }
+  return `Feeds ${parts.join(", ")}`;
+}
+
 function renderSingleCaptureCard(cap, options = {}) {
   const showDate = Boolean(options.showDate);
+  const alwaysExpanded = Boolean(options.alwaysExpanded);
   const timeStr = new Date(cap.captured_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const datePretty = showDate
     ? new Date(cap.entry_date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
@@ -2016,17 +2088,25 @@ function renderSingleCaptureCard(cap, options = {}) {
     return `
       <article class="capture-item" style="--card-pillar:${escapeHtml(cardColor)}" data-edit-card="${escapeHtml(cap.id)}">
         <div class="capture-edit-box">
-          <div class="format-toolbar" data-edit-toolbar="${escapeHtml(cap.id)}">
+          <div class="format-toolbar sticky-format-bar" data-edit-toolbar="${escapeHtml(cap.id)}">
             <button type="button" class="fmt-btn" data-edit-fmt="bold"><strong>B</strong></button>
             <button type="button" class="fmt-btn" data-edit-fmt="italic"><em>I</em></button>
             <button type="button" class="fmt-btn" data-edit-fmt="heading">H</button>
             <button type="button" class="fmt-btn" data-edit-fmt="number">1. List</button>
             <button type="button" class="fmt-btn" data-edit-fmt="bullet">• List</button>
-            <button type="button" class="fmt-btn" data-edit-fmt="check">☑ Task</button>
-            <button type="button" class="fmt-btn" data-edit-fmt="quote">” Quote</button>
+            <button type="button" class="fmt-btn" data-edit-fmt="check">Task</button>
+            <button type="button" class="fmt-btn" data-edit-fmt="quote">Quote</button>
+            <div class="highlight-picker-group">
+              <span class="hl-label">HL</span>
+              <button type="button" class="hl-swatch hl-yellow" data-edit-hl="yellow" title="Highlight yellow"></button>
+              <button type="button" class="hl-swatch hl-mint" data-edit-hl="mint" title="Highlight mint"></button>
+              <button type="button" class="hl-swatch hl-coral" data-edit-hl="coral" title="Highlight coral"></button>
+              <button type="button" class="hl-swatch hl-sky" data-edit-hl="sky" title="Highlight sky"></button>
+              <button type="button" class="hl-swatch hl-lavender" data-edit-hl="lavender" title="Highlight lavender"></button>
+            </div>
           </div>
-          <textarea class="edit-capture-textarea" rows="4">${escapeHtml(rawVal)}</textarea>
-          <div class="capture-edit-controls">
+          <textarea class="edit-capture-textarea capture-textarea-flex" rows="5">${escapeHtml(rawVal)}</textarea>
+          <div class="edit-floating-bar">
             <div class="composer-tools">
               <select class="edit-capture-pillar">${pillarOpts}</select>
               <select class="edit-capture-domain">
@@ -2052,15 +2132,17 @@ function renderSingleCaptureCard(cap, options = {}) {
   const signals = cap.signals || [];
   const activeSigId = state.expandedSignalByCapture[cap.id] || null;
   const activeSig = signals.find((s) => s.id === activeSigId) || null;
+  const isExpanded = alwaysExpanded || Boolean(state.expandedCaptures[cap.id]) || Boolean(activeSig);
 
   const chips = signals
     .map((s) => {
       const p = getPillarMeta(s.pillar);
       const isSelected = activeSig && activeSig.id === s.id;
-      const sentIcon = s.sentiment >= 0.2 ? "↗" : s.sentiment <= -0.2 ? "↘" : "•";
-      const valTag = s.business_value_score > 0 ? ` ; ${s.business_value_score}/5` : "";
+      const toneWord = s.sentiment >= 0.25 ? "Positive" : s.sentiment <= -0.25 ? "Friction" : "Steady";
+      const valTag = s.business_value_score > 0 ? ` ; Value ${s.business_value_score}/5` : "";
       const typeLabel = String(s.signal_type || "signal").replace(/_/g, " ");
-      return `<button type="button" class="signal-chip-btn ${isSelected ? "active" : ""}" style="--sig-color:${escapeHtml(p.color)}" data-inspect-signal="${escapeHtml(s.id)}" data-inspect-capture="${escapeHtml(cap.id)}" title="Click to inspect extracted signal details"><span class="signal-chip-dot"></span><span>${escapeHtml(p.short)}: ${escapeHtml(typeLabel)}</span><span class="signal-chip-tone">${sentIcon}${escapeHtml(valTag)}</span></button>`;
+      const capType = typeLabel.charAt(0).toUpperCase() + typeLabel.slice(1);
+      return `<button type="button" class="signal-summary-pill ${isSelected ? "active" : ""}" style="--sig-color:${escapeHtml(p.color)}" data-inspect-signal="${escapeHtml(s.id)}" data-inspect-capture="${escapeHtml(cap.id)}" title="Click to inspect how this signal links to Analytics and Intelligence"><span class="signal-chip-dot" style="background:${escapeHtml(p.color)}"></span><span>${escapeHtml(capType)} ; ${escapeHtml(toneWord)}${escapeHtml(valTag)}</span></button>`;
     })
     .join("");
 
@@ -2085,6 +2167,8 @@ function renderSingleCaptureCard(cap, options = {}) {
     const tagLinks = (activeSig.tags || [])
       .map((t) => `<button type="button" class="signal-tag-link" data-filter-tag="${escapeHtml(t)}">#${escapeHtml(t)}</button>`)
       .join("");
+    const bridgeLabel = describeSignalAnalyticsBridge(activeSig);
+    const isBizSig = activeSig.domain === "business" || activeSig.domain === "both";
     inspectorHtml = `
       <div class="signal-inspector-drawer" style="--card-pillar:${escapeHtml(sp.color)}">
         <div class="signal-inspector-head">
@@ -2095,6 +2179,13 @@ function renderSingleCaptureCard(cap, options = {}) {
           <div class="btn-group">
             <button type="button" class="btn btn-soft btn-sm" data-inline-signal-status="${escapeHtml(activeSig.id)}" data-inline-signal-capture="${escapeHtml(cap.id)}" title="Click to cycle signal status">${escapeHtml(activeSig.status || "active")}</button>
             <button type="button" class="btn btn-ghost btn-sm" data-inspect-signal="${escapeHtml(activeSig.id)}" data-inspect-capture="${escapeHtml(cap.id)}">Close</button>
+          </div>
+        </div>
+        <div class="signal-analytics-bridge">
+          <span><strong>Analytics Link:</strong> ${escapeHtml(bridgeLabel)}</span>
+          <div class="btn-group">
+            <button type="button" class="btn btn-soft btn-sm" data-signal-go-stats="${escapeHtml(activeSig.pillar)}">View in Stats →</button>
+            ${isBizSig ? '<button type="button" class="btn btn-secondary btn-sm" data-signal-go-biz="1">View in Business →</button>' : ""}
           </div>
         </div>
         ${activeSig.detail ? `<div class="signal-inspector-detail">${escapeHtml(activeSig.detail)}</div>` : ""}
@@ -2128,18 +2219,44 @@ function renderSingleCaptureCard(cap, options = {}) {
   const isPendingSync = Boolean(cap._offlineQueued);
   const isEnriching = cap.enrichment_status === "enriching";
   const isAiEnriched = cap.enrichment_status === "ai_enriched";
-  const extractLabel = isAiEnriched ? "✦ Re-analyze" : "✦ Extract";
+  const extractLabel = isAiEnriched ? "Re-analyze" : "Extract";
+  const pinSvg = cap.is_pinned
+    ? '<svg class="sf-icon-xs" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>'
+    : '<svg class="sf-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
+
+  const rawTextPlain = String(cap.raw_text || cap.transcript || "").replace(/==(yellow|mint|coral|sky|lavender):/g, "").replace(/==/g, "");
   const actionsHtml = isPendingSync
     ? `
       <span class="pending-sync-badge">Pending Sync</span>
       <button type="button" class="btn btn-secondary btn-sm" data-retry-pending="${escapeHtml(cap._pendingQueueId || "")}">Retry</button>
       <button type="button" class="btn btn-ghost btn-sm" data-discard-pending="${escapeHtml(cap._pendingQueueId || "")}">Discard</button>`
     : `
+      ${!alwaysExpanded ? `<button type="button" class="btn btn-soft btn-sm" data-toggle-expand="${escapeHtml(cap.id)}">${isExpanded ? "Collapse" : "Expand"}</button>` : ""}
       <button type="button" class="btn btn-soft btn-sm" data-extract-capture="${escapeHtml(cap.id)}" title="Run intentional AI signal extraction on this entry">${extractLabel}</button>
-      <button type="button" class="btn btn-soft btn-sm ${cap.is_pinned ? "btn-pin-active" : ""}" data-pin-capture="${escapeHtml(cap.id)}" title="${cap.is_pinned ? "Unpin entry" : "Pin entry"}">${cap.is_pinned ? "★ Pinned" : "☆ Pin"}</button>
+      <button type="button" class="btn btn-soft btn-sm ${cap.is_pinned ? "btn-pin-active" : ""}" data-pin-capture="${escapeHtml(cap.id)}" title="${cap.is_pinned ? "Unpin entry" : "Pin entry"}">${pinSvg}<span>${cap.is_pinned ? "Pinned" : "Pin"}</span></button>
       ${showDate ? `<button type="button" class="btn btn-ghost btn-sm" data-jump-date="${escapeHtml(cap.entry_date)}">Open Day</button>` : ""}
       <button type="button" class="btn btn-soft btn-sm" data-edit-capture="${escapeHtml(cap.id)}">Edit</button>
       <button type="button" class="btn btn-ghost btn-sm" data-del-capture="${escapeHtml(cap.id)}">Remove</button>`;
+
+  if (!isExpanded) {
+    return `
+      <article class="capture-item is-collapsed ${isPendingSync ? "capture-pending" : ""}" style="--card-pillar:${escapeHtml(cardColor)}" data-domain="${escapeHtml(cap.domain)}">
+        <div class="capture-vital-summary">
+          <div class="btn-group">
+            <span class="capture-pillar-pill">${escapeHtml(primaryPillar.name)}</span>
+            ${showDate ? `<span class="stream-date-pill">${escapeHtml(datePretty)}</span>` : ""}
+            <span class="muted-label">${escapeHtml(timeStr)} ; ${escapeHtml(cap.domain)}${cap.modality !== "text" ? ` ; ${escapeHtml(cap.modality)}` : ""}</span>
+            ${cap.is_pinned ? '<span class="art-chip">Pinned</span>' : ""}
+          </div>
+          <div class="btn-group">
+            ${!isPendingSync ? `<button type="button" class="btn btn-soft btn-sm" data-edit-capture="${escapeHtml(cap.id)}">Edit</button>` : ""}
+            <button type="button" class="btn btn-secondary btn-sm" data-toggle-expand="${escapeHtml(cap.id)}">Expand</button>
+          </div>
+        </div>
+        <div class="capture-body-preview" data-toggle-expand="${escapeHtml(cap.id)}" title="Tap to expand full entry">${escapeHtml(rawTextPlain.slice(0, 180))}${rawTextPlain.length > 180 ? "..." : ""}</div>
+        ${chips ? `<div class="chip-row">${chips}</div>` : ""}
+      </article>`;
+  }
 
   return `
     <article class="capture-item ${isPendingSync ? "capture-pending" : ""}" style="--card-pillar:${escapeHtml(cardColor)}" data-domain="${escapeHtml(cap.domain)}">
@@ -2148,7 +2265,7 @@ function renderSingleCaptureCard(cap, options = {}) {
           <span class="capture-pillar-pill">${escapeHtml(primaryPillar.name)}</span>
           ${showDate ? `<span class="stream-date-pill">${escapeHtml(datePretty)}</span>` : ""}
           <span>${escapeHtml(timeStr)} ; ${escapeHtml(cap.modality)} ; ${escapeHtml(cap.domain)}</span>
-          ${isEnriching ? '<span class="art-chip">✦ Refining AI...</span>' : isAiEnriched ? '<span class="art-chip">✦ AI Signals</span>' : ""}
+          ${isEnriching ? '<span class="art-chip">Refining AI...</span>' : isAiEnriched ? '<span class="art-chip">AI Signals</span>' : ""}
         </div>
         <div class="capture-actions">
           ${actionsHtml}
@@ -2364,13 +2481,12 @@ function renderBookshelf(summary) {
   if (gems.length) {
     pinnedStrip.classList.remove("hidden");
     pinnedStrip.innerHTML = `
-      <div class="pinned-strip-title">★ Pinned Reference Gems</div>
+      <div class="pinned-strip-title">Pinned Reference Gems</div>
       <div class="pinned-gems-row">
         ${gems
           .map(
             (g) => `
             <button type="button" class="pinned-gem-chip" style="--gem-color:${escapeHtml(g.pillar_color)}" data-open-gem="${escapeHtml(g.id)}" data-gem-pillar="${escapeHtml(g.pillar)}">
-              <span>★</span>
               <span>${escapeHtml(g.snippet || g.pillar_name)}</span>
             </button>`
           )
@@ -2379,6 +2495,13 @@ function renderBookshelf(summary) {
   } else {
     pinnedStrip.classList.add("hidden");
     pinnedStrip.innerHTML = "";
+  }
+
+  const gridEl = $("stream-bookshelf-grid");
+  if (gridEl) {
+    gridEl.classList.remove("layout-compact", "layout-gallery");
+    if (state.streamThemeLayout === "compact") gridEl.classList.add("layout-compact");
+    else if (state.streamThemeLayout === "gallery") gridEl.classList.add("layout-gallery");
   }
 
   const emptyCards = [];
@@ -2398,12 +2521,21 @@ function renderBookshelf(summary) {
       </div>
       <div class="book-snippet" ${summary.all_count === 0 ? 'data-ai-card-slot="journal:all"' : ""}>${escapeHtml(allSnippet)}</div>
       <div class="book-card-foot">
-        <span>${summary.pinned_count ? `★ ${summary.pinned_count} pinned` : "Complete archive"}</span>
+        <span>${summary.pinned_count ? `${summary.pinned_count} pinned` : "Complete archive"}</span>
         <span>Open →</span>
       </div>
     </button>`;
 
-  const bookCards = (summary.books || [])
+  const sortedBooks = (summary.books || []).slice();
+  if (state.streamThemeSort === "alpha") {
+    sortedBooks.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  } else if (state.streamThemeSort === "recent") {
+    sortedBooks.sort((a, b) => String(b.last_entry_date || "").localeCompare(String(a.last_entry_date || "")));
+  } else if (state.streamThemeSort === "count") {
+    sortedBooks.sort((a, b) => (b.count || 0) - (a.count || 0));
+  }
+
+  const bookCards = sortedBooks
     .map((b) => {
       const tagsHtml = (b.top_tags || [])
         .map((t) => `<span class="signal-chip">#${escapeHtml(t)}</span>`)
@@ -2428,7 +2560,7 @@ function renderBookshelf(summary) {
           <div class="book-snippet" ${isEmpty ? `data-ai-card-slot="${escapeHtml(`journal:${b.id}`)}"` : ""}>${escapeHtml(snippetText)}</div>
           ${tagsHtml ? `<div class="chip-row">${tagsHtml}</div>` : ""}
           <div class="book-card-foot">
-            <span>${b.pinned_count ? `★ ${b.pinned_count} pinned ; ` : ""}${escapeHtml(lastDate)}</span>
+            <span>${b.pinned_count ? `${b.pinned_count} pinned ; ` : ""}${escapeHtml(lastDate)}</span>
             <span>Open →</span>
           </div>
         </button>`;
@@ -2461,7 +2593,7 @@ async function loadLivingThemeBrief(themeId) {
     const patternsHtml = (brief.recurring_patterns || []).length
       ? `<ul class="theme-brief-list">${brief.recurring_patterns.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>`
       : "";
-    const srcBadge = brief.source === "gemini" ? `✦ ${brief.model}` : "Living Summary";
+    const srcBadge = brief.source === "gemini" ? `${brief.model}` : "Living Summary";
     card.innerHTML = `
       <div class="theme-brief-head">
         <div>
@@ -2492,12 +2624,15 @@ async function openThemeReader(themeId, options = {}) {
 
 async function loadStreamPage(reset = true, focusCaptureId = null) {
   const offset = reset ? 0 : state.streamNextOffset;
-  const params = [`limit=25`, `offset=${offset}`];
+  const params = [`limit=25`, `offset=${offset}`, `sort=${encodeURIComponent(state.streamEntrySort || "pinned_first")}`];
   if (state.refStreamTheme && state.refStreamTheme !== "all") {
     params.push(`pillar=${encodeURIComponent(state.refStreamTheme)}`);
   }
   if (state.refStreamDomain && state.refStreamDomain !== "all") {
     params.push(`domain=${encodeURIComponent(state.refStreamDomain)}`);
+  }
+  if (state.refStreamModality && state.refStreamModality !== "all") {
+    params.push(`modality=${encodeURIComponent(state.refStreamModality)}`);
   }
   if (state.refStreamQuery.trim()) {
     params.push(`q=${encodeURIComponent(state.refStreamQuery.trim())}`);
@@ -2534,7 +2669,7 @@ async function loadStreamPage(reset = true, focusCaptureId = null) {
 function renderStreamReader() {
   const badge = $("reader-theme-badge");
   if (state.refStreamTheme === "all") {
-    badge.textContent = state.streamPinnedOnly ? "★ All Pinned Entries" : "All Life Themes";
+    badge.textContent = state.streamPinnedOnly ? "All Pinned Entries" : "All Life Themes";
     badge.style.setProperty("--card-pillar", "var(--primary)");
   } else {
     const pMeta = getPillarMeta(state.refStreamTheme);
@@ -2565,7 +2700,7 @@ function renderStreamReader() {
       return `
         <button type="button" class="master-row ${cap.id === state.selectedCaptureId ? "active" : ""}" style="--row-color:${escapeHtml(pMeta.color || "#D95D39")}" data-select-entry="${escapeHtml(cap.id)}">
           <div class="master-row-head">
-            <span>${cap.is_pinned ? "★ " : ""}${escapeHtml(dateShort)}</span>
+            <span>${cap.is_pinned ? "Pinned ; " : ""}${escapeHtml(dateShort)}</span>
             <span>${escapeHtml(cap.domain)}</span>
           </div>
           <div class="master-row-snippet">${escapeHtml(firstLine)}</div>
@@ -2578,7 +2713,7 @@ function renderStreamReader() {
   const selected = state.streamEntries.find((c) => c.id === state.selectedCaptureId) || state.streamEntries[0];
   if (selected) {
     state.selectedCaptureId = selected.id;
-    $("stream-detail-content").innerHTML = renderSingleCaptureCard(selected, { showDate: true });
+    $("stream-detail-content").innerHTML = renderSingleCaptureCard(selected, { showDate: true, alwaysExpanded: true });
     refreshAutoWrapFields($("stream-detail-pane"));
   }
   updateMobileReaderSplit();
@@ -2732,7 +2867,7 @@ async function saveCapture() {
           ? "Entry saved; refining business AI signals in background."
           : isVoice && !wasTranscribed
             ? "Voice note saved."
-            : "Entry saved. Tap ✦ Extract anytime for AI signals."
+            : "Entry saved. Tap Extract anytime for AI signals."
       );
       if (saved && saved.enrichment_status === "enriching") {
         const savedDate = saved.entry_date || state.activeDate;
@@ -2860,7 +2995,7 @@ async function transcribePendingVoice() {
   } finally {
     if (transcribeBtn) {
       transcribeBtn.disabled = false;
-      transcribeBtn.textContent = "✦ Transcribe";
+      transcribeBtn.textContent = "Transcribe";
     }
   }
 }
@@ -2879,7 +3014,7 @@ function renderVoiceChoicePreview() {
       <audio class="voice-preview-audio" controls src="${escapeHtml(state.pendingAudioObjectUrl)}"></audio>
       <div class="voice-preview-actions">
         <button type="button" id="btn-voice-save-only" class="btn btn-secondary btn-sm">Save Audio Only</button>
-        <button type="button" id="btn-voice-transcribe" class="btn btn-primary btn-sm">✦ Transcribe</button>
+        <button type="button" id="btn-voice-transcribe" class="btn btn-primary btn-sm">Transcribe</button>
       </div>
     </div>`;
 
@@ -2993,15 +3128,43 @@ async function toggleVoiceCapture() {
   }
 }
 
-/* Personal Analytics Rendering */
+/* Personal Analytics Rendering (Default 3d; strictly anchored inside current calendar year) */
+function currentYearBounds() {
+  const y = new Date().getFullYear();
+  return { min: `${y}-01-01`, max: `${y}-12-31`, year: y };
+}
+
+function clampIsoToCurrentYear(iso) {
+  const { min, max } = currentYearBounds();
+  if (!iso) return localIsoDate();
+  if (iso < min) return min;
+  if (iso > max) return max;
+  return iso;
+}
+
 function buildAnalyticsQuery() {
+  const { min, max } = currentYearBounds();
   if (state.analyticsRangeMode === "custom" && state.analyticsStartDate && state.analyticsEndDate) {
-    return `start_date=${encodeURIComponent(state.analyticsStartDate)}&end_date=${encodeURIComponent(state.analyticsEndDate)}`;
+    const s = clampIsoToCurrentYear(state.analyticsStartDate);
+    const e = clampIsoToCurrentYear(state.analyticsEndDate);
+    return `start_date=${encodeURIComponent(s <= e ? s : e)}&end_date=${encodeURIComponent(s <= e ? e : s)}`;
   }
-  return `days=${state.analyticsDays}&end_date=${encodeURIComponent(localIsoDate())}`;
+  const todayStr = clampIsoToCurrentYear(localIsoDate());
+  const endObj = new Date(todayStr + "T12:00:00");
+  const startObj = new Date(endObj);
+  startObj.setDate(endObj.getDate() - (Math.max(1, state.analyticsDays || 3) - 1));
+  const startStr = clampIsoToCurrentYear(localIsoDate(startObj));
+  return `start_date=${encodeURIComponent(startStr < min ? min : startStr)}&end_date=${encodeURIComponent(todayStr > max ? max : todayStr)}`;
 }
 
 function syncFilterInputs(startDate, endDate) {
+  const { min, max } = currentYearBounds();
+  ["analytics-start", "analytics-end", "business-start", "business-end"].forEach((id) => {
+    if ($(id)) {
+      $(id).min = min;
+      $(id).max = max;
+    }
+  });
   if ($("analytics-start")) $("analytics-start").value = startDate;
   if ($("analytics-end")) $("analytics-end").value = endDate;
   if ($("business-start")) $("business-start").value = startDate;
@@ -3275,7 +3438,7 @@ function renderStudioBentoHub() {
         <span class="book-count-pill">12 textures</span>
       </div>
       <div class="studio-mini-banner" style="${bannerStyle}"></div>
-      <div class="book-snippet">Surface: ${escapeHtml(activePattern ? activePattern.name : "Warm Linen Paper")}. Choose from 8 covers or upload custom artwork.</div>
+      <div class="book-snippet">Surface: ${escapeHtml(activePattern ? activePattern.name : "Warm Linen Paper")}. Choose from ${(state.catalog.themes.banners || []).length} minimalist and editorial covers or upload custom art.</div>
       <div class="book-card-foot"><span>Custom cover upload</span><span>Open →</span></div>
     </button>
 
@@ -4552,10 +4715,36 @@ function renderDesignStudio() {
       <div class="pillar-edit-card">
         <input type="color" value="${escapeHtml(p.color)}" data-pillar-color="${idx}" aria-label="Life theme color">
         <textarea rows="1" class="auto-wrap-field" data-pillar-name="${idx}" maxlength="40" aria-label="Life theme name">${escapeHtml(p.name)}</textarea>
-        <button type="button" class="btn btn-ghost btn-sm" data-pillar-remove="${idx}" ${pillars.length <= 1 ? "disabled" : ""} title="Remove life theme">Remove</button>
+        <button type="button" class="btn btn-soft btn-sm" data-pillar-archive="${escapeHtml(p.id)}" ${pillars.length <= 1 ? "disabled" : ""} title="Archive life theme safely">Archive</button>
       </div>`
     )
     .join("");
+
+  const archived = Array.isArray(studio.archived_pillars) ? studio.archived_pillars : [];
+  const archSec = $("archived-pillars-section");
+  const archGrid = $("archived-pillars-grid");
+  if (archSec && archGrid) {
+    archSec.classList.toggle("hidden", !archived.length);
+    if ($("archived-pillar-count")) {
+      $("archived-pillar-count").textContent = `${archived.length} archived`;
+    }
+    archGrid.innerHTML = archived
+      .map(
+        (a) => `
+        <div class="archived-pillar-row">
+          <div class="btn-group">
+            <span class="swatch-dot" style="background:${escapeHtml(a.color || "#D95D39")}"></span>
+            <strong>${escapeHtml(a.name)}</strong>
+            ${a.archived_at ? `<span class="muted-label">Archived ${escapeHtml(new Date(a.archived_at).toLocaleDateString())}</span>` : ""}
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-sm" data-pillar-restore="${escapeHtml(a.id)}">Restore</button>
+            <button type="button" class="btn btn-danger btn-sm" data-pillar-perm-delete="${escapeHtml(a.id)}" data-pillar-perm-name="${escapeHtml(a.name)}">Delete Permanently</button>
+          </div>
+        </div>`
+      )
+      .join("");
+  }
   refreshAutoWrapFields($("view-studio"));
 }
 
@@ -4563,6 +4752,7 @@ function renderDesignStudio() {
 async function bootApp() {
   try {
     state.catalog = await api(`/api/studio/catalog?on_date=${encodeURIComponent(localIsoDate())}`);
+    applyFestiveSeasonOverlay(null);
   } catch (_) {}
 
   try {
@@ -4638,11 +4828,11 @@ async function loadAiEngineStatus() {
     pill.classList.toggle("ai-active", isGemini || isGateway);
     pill.classList.remove("hidden");
     if (isGemini) {
-      pill.textContent = `✦ ${status.gemini_model} ; ${status.gemini_thinking_level} thinking`;
+      pill.textContent = `${status.gemini_model} ; ${status.gemini_thinking_level} thinking`;
     } else if (isGateway) {
-      pill.textContent = "✦ Neon AI Gateway ; Local Fallback Ready";
+      pill.textContent = "Neon AI Gateway ; Local Fallback Ready";
     } else {
-      pill.textContent = "✦ Smart Local NLP";
+      pill.textContent = "Smart Local NLP";
     }
     if (info) {
       info.innerHTML = `
@@ -4854,28 +5044,148 @@ function bindEvents() {
     $("btn-suggest-draft").onclick = async () => {
       const text = $("capture-input").value.trim();
       if (text.length < 4) {
-        toast("Write a few words first, then tap ✦ Suggest.");
+        toast("Write a few words first, then tap Suggest.");
         return;
       }
       const btn = $("btn-suggest-draft");
       btn.disabled = true;
+      const origHtml = btn.innerHTML;
       btn.textContent = "Suggesting...";
       try {
         await fetchDraftSuggestions();
       } finally {
         btn.disabled = false;
-        btn.textContent = "✦ Suggest";
+        btn.innerHTML = origHtml;
       }
     };
   }
 
-  /* Quick Capture Formatting Toolbar and Preview */
+  /* Quick Capture: Theme Selection -> Most-Used #tags and @mentions Suggestions */
+  const loadThemeTagSuggestions = async (pillarId) => {
+    const bar = $("capture-suggestions");
+    if (!bar || !pillarId) return;
+    try {
+      const data = await api(`/api/journal/theme-suggestions?pillar_id=${encodeURIComponent(pillarId)}`);
+      const pMeta = getPillarMeta(pillarId);
+      const chips = [];
+      (data.tags || []).forEach((t) => {
+        const cntNote = t.count > 0 ? ` (${t.count})` : "";
+        chips.push(`<button type="button" class="suggest-chip tag-chip" data-add-tag="${escapeHtml(t.tag)}">+ #${escapeHtml(t.tag)}${escapeHtml(cntNote)}</button>`);
+      });
+      (data.mentions || []).forEach((m) => {
+        chips.push(`<button type="button" class="suggest-chip mention-chip" data-add-mention="${escapeHtml(m.name)}">+ @${escapeHtml(m.name)} (${m.count})</button>`);
+      });
+      if (chips.length) {
+        bar.innerHTML = `<span class="suggest-label">Most used in ${escapeHtml(pMeta.short || pMeta.name)}:</span>${chips.join("")}`;
+        bar.classList.remove("hidden");
+      }
+    } catch (_) {}
+  };
+  window.loadThemeTagSuggestions = loadThemeTagSuggestions;
+
+  if ($("pillar-hint")) {
+    $("pillar-hint").onchange = () => {
+      const pid = $("pillar-hint").value;
+      if (pid) {
+        loadThemeTagSuggestions(pid);
+      } else if ($("capture-suggestions") && !$("capture-input").value.trim()) {
+        $("capture-suggestions").classList.add("hidden");
+      }
+    };
+  }
+
+  /* Quick Capture Formatting Toolbar, Multi-Color Highlighting, Movable Bar, and Focus Mode */
   $("capture-format-bar").onclick = (ev) => {
+    const hlBtn = ev.target.closest("[data-hl]");
+    if (hlBtn) {
+      applyHighlight($("capture-input"), hlBtn.dataset.hl);
+      return;
+    }
     const fmtBtn = ev.target.closest("[data-fmt]");
     if (fmtBtn) {
       applyFormat($("capture-input"), fmtBtn.dataset.fmt);
     }
   };
+
+  if ($("btn-float-toolbar")) {
+    $("btn-float-toolbar").onclick = () => {
+      const bar = $("capture-format-bar");
+      if (!bar) return;
+      const isFloating = bar.classList.toggle("floating-pinned");
+      $("btn-float-toolbar").classList.toggle("active", isFloating);
+      toast(isFloating ? "Rich toolbar floating for long writing." : "Rich toolbar docked above editor.");
+    };
+  }
+
+  if ($("btn-expand-composer")) {
+    $("btn-expand-composer").onclick = () => {
+      const card = $("composer-card");
+      if (!card) return;
+      const expanded = card.classList.toggle("expanded-focus");
+      $("btn-expand-composer").textContent = expanded ? "Standard" : "Focus";
+      if ($("capture-input")) $("capture-input").focus();
+    };
+  }
+
+  /* Header 3-Dots Overflow Menu + Today FAB Sheet Modals */
+  const closeHeaderMenu = () => {
+    if ($("header-overflow-menu")) $("header-overflow-menu").classList.add("hidden");
+    if ($("btn-header-menu")) $("btn-header-menu").setAttribute("aria-expanded", "false");
+  };
+
+  if ($("btn-header-menu")) {
+    $("btn-header-menu").onclick = (ev) => {
+      ev.stopPropagation();
+      const menu = $("header-overflow-menu");
+      if (!menu) return;
+      const opening = menu.classList.contains("hidden");
+      menu.classList.toggle("hidden", !opening);
+      $("btn-header-menu").setAttribute("aria-expanded", opening ? "true" : "false");
+    };
+  }
+  document.addEventListener("click", (ev) => {
+    const wrap = ev.target.closest(".header-menu-wrap");
+    if (!wrap) closeHeaderMenu();
+  });
+
+  const openTodayIntelModal = () => {
+    closeHeaderMenu();
+    if ($("today-intel-modal")) $("today-intel-modal").classList.remove("hidden");
+    loadDailyCompanionBrief();
+  };
+  const openPulseModal = () => {
+    if ($("pulse-modal")) $("pulse-modal").classList.remove("hidden");
+    refreshAutoWrapFields($("pulse-modal"));
+  };
+  const openOutcomesModal = () => {
+    if ($("outcomes-modal")) $("outcomes-modal").classList.remove("hidden");
+    refreshAutoWrapFields($("outcomes-modal"));
+  };
+
+  if ($("btn-today-insights-nav")) $("btn-today-insights-nav").onclick = openTodayIntelModal;
+  if ($("fab-today-insights")) $("fab-today-insights").onclick = openTodayIntelModal;
+  if ($("menu-open-insights")) $("menu-open-insights").onclick = openTodayIntelModal;
+  if ($("menu-open-sync")) {
+    $("menu-open-sync").onclick = () => {
+      closeHeaderMenu();
+      openSyncModal();
+    };
+  }
+  if ($("fab-daily-pulse")) $("fab-daily-pulse").onclick = openPulseModal;
+  if ($("fab-top-outcomes")) $("fab-top-outcomes").onclick = openOutcomesModal;
+
+  [
+    ["today-intel-modal", "btn-today-intel-close"],
+    ["pulse-modal", "btn-pulse-close"],
+    ["outcomes-modal", "btn-outcomes-close"],
+  ].forEach(([modalId, closeId]) => {
+    if ($(closeId)) $(closeId).onclick = () => $(modalId).classList.add("hidden");
+    if ($(modalId)) {
+      $(modalId).onclick = (ev) => {
+        if (ev.target === $(modalId)) $(modalId).classList.add("hidden");
+      };
+    }
+  });
 
   $("capture-input").addEventListener("keydown", handleFormattedKeydown);
   $("capture-input").addEventListener("input", () => {
@@ -5071,6 +5381,27 @@ function bindEvents() {
         return;
       }
 
+      const toggleExpandBtn = ev.target.closest("[data-toggle-expand]");
+      if (toggleExpandBtn) {
+        const capId = toggleExpandBtn.dataset.toggleExpand;
+        state.expandedCaptures[capId] = !state.expandedCaptures[capId];
+        rerenderFn();
+        return;
+      }
+
+      const goStatsBtn = ev.target.closest("[data-signal-go-stats]");
+      if (goStatsBtn) {
+        switchView("analytics");
+        setHubPanel("analytics", "balance");
+        return;
+      }
+
+      const goBizBtn = ev.target.closest("[data-signal-go-biz]");
+      if (goBizBtn) {
+        switchView("business");
+        return;
+      }
+
       const inspectBtn = ev.target.closest("[data-inspect-signal]");
       if (inspectBtn) {
         const capId = inspectBtn.dataset.inspectCapture;
@@ -5079,6 +5410,7 @@ function bindEvents() {
           delete state.expandedSignalByCapture[capId];
         } else {
           state.expandedSignalByCapture[capId] = sigId;
+          state.expandedCaptures[capId] = true;
         }
         rerenderFn();
         return;
@@ -5203,6 +5535,14 @@ function bindEvents() {
         return;
       }
 
+      const editHlBtn = ev.target.closest("[data-edit-hl]");
+      if (editHlBtn) {
+        const card = editHlBtn.closest("[data-edit-card]");
+        const ta = card && card.querySelector(".edit-capture-textarea");
+        applyHighlight(ta, editHlBtn.dataset.editHl);
+        return;
+      }
+
       const fmtBtn = ev.target.closest("[data-edit-fmt]");
       if (fmtBtn) {
         const card = fmtBtn.closest("[data-edit-card]");
@@ -5314,6 +5654,40 @@ function bindEvents() {
     else loadBookshelfSummary();
   };
 
+  if ($("stream-modality-filter")) {
+    $("stream-modality-filter").onchange = (ev) => {
+      state.refStreamModality = ev.target.value;
+      if (state.streamStage === "reader") loadStreamPage(true);
+      else openThemeReader(state.refStreamTheme || "all");
+    };
+  }
+
+  if ($("stream-theme-layout")) {
+    $("stream-theme-layout").onclick = (ev) => {
+      const btn = ev.target.closest("[data-slayout]");
+      if (!btn) return;
+      state.streamThemeLayout = btn.dataset.slayout;
+      document.querySelectorAll("#stream-theme-layout .seg-btn").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      if (state.streamSummary) renderBookshelf(state.streamSummary);
+    };
+  }
+
+  if ($("stream-theme-sort")) {
+    $("stream-theme-sort").onchange = (ev) => {
+      state.streamThemeSort = ev.target.value;
+      if (state.streamSummary) renderBookshelf(state.streamSummary);
+    };
+  }
+
+  if ($("stream-entry-sort")) {
+    $("stream-entry-sort").onchange = (ev) => {
+      state.streamEntrySort = ev.target.value;
+      if (state.streamStage === "reader") loadStreamPage(true);
+    };
+  }
+
   let streamSearchTimer = null;
   $("stream-search-input").oninput = (ev) => {
     state.refStreamQuery = ev.target.value;
@@ -5346,9 +5720,14 @@ function bindEvents() {
   });
 
   const applyCustomDateRange = (startEl, endEl) => {
-    const s = startEl.value;
-    const e = endEl.value;
+    const s = clampIsoToCurrentYear(startEl.value);
+    const e = clampIsoToCurrentYear(endEl.value);
     if (!s || !e) return;
+    if (s !== startEl.value || e !== endEl.value) {
+      startEl.value = s;
+      endEl.value = e;
+      toast(`Date ranges stay within ${currentYearBounds().year}.`);
+    }
     if (s > e) {
       toast("Start date must be on or before end date.");
       return;
@@ -5377,7 +5756,7 @@ function bindEvents() {
         body: JSON.stringify({ query: q, limit: 8 }),
       });
       const badges = [
-        res.answer_source === "gemini" ? "✦ Gemini 4 Carbon" : "Smart Local Answer",
+        res.answer_source === "gemini" ? "Gemini 4 Carbon" : "Smart Local Answer",
         res.pgvector_used ? "pgvector" : (res.embedding_source || "semantic"),
         res.pii_redacted_count ? `${res.pii_redacted_count} PII masked` : null,
       ]
@@ -5585,7 +5964,7 @@ function bindEvents() {
           ? ` ; ${draft.pii_redacted_count} PII masked`
           : "";
         $("closeout-source-pill").textContent = draft.source === "gemini"
-          ? `✦ ${draft.model}${redactedNote}`
+          ? `${draft.model}${redactedNote}`
           : "Smart Local Closeout";
 
         const sp = draft.suggested_pulse || {};
@@ -6101,28 +6480,120 @@ function bindEvents() {
     }
   };
 
+  let pendingPermDeleteTheme = null;
+  const openSecureDeleteThemeModal = (pillarId, pillarName) => {
+    pendingPermDeleteTheme = { id: pillarId, name: pillarName };
+    if ($("secure-del-title")) $("secure-del-title").textContent = `Delete "${pillarName}" Permanently`;
+    if ($("secure-del-name-input")) $("secure-del-name-input").value = "";
+    if ($("secure-del-password-input")) $("secure-del-password-input").value = "";
+    if ($("secure-del-error")) $("secure-del-error").classList.add("hidden");
+    if ($("secure-delete-theme-modal")) $("secure-delete-theme-modal").classList.remove("hidden");
+  };
+  const closeSecureDeleteThemeModal = () => {
+    pendingPermDeleteTheme = null;
+    if ($("secure-delete-theme-modal")) $("secure-delete-theme-modal").classList.add("hidden");
+  };
+  if ($("btn-secure-del-cancel")) $("btn-secure-del-cancel").onclick = closeSecureDeleteThemeModal;
+  if ($("secure-delete-theme-modal")) {
+    $("secure-delete-theme-modal").onclick = (ev) => {
+      if (ev.target === $("secure-delete-theme-modal")) closeSecureDeleteThemeModal();
+    };
+  }
+  if ($("btn-secure-del-confirm")) {
+    $("btn-secure-del-confirm").onclick = async () => {
+      if (!pendingPermDeleteTheme) return;
+      const typedName = ($("secure-del-name-input") && $("secure-del-name-input").value.trim()) || "";
+      const pwd = ($("secure-del-password-input") && $("secure-del-password-input").value) || "";
+      if (!typedName) {
+        if ($("secure-del-error")) {
+          $("secure-del-error").textContent = `Type "${pendingPermDeleteTheme.name}" to confirm permanent deletion.`;
+          $("secure-del-error").classList.remove("hidden");
+        }
+        return;
+      }
+      try {
+        const res = await api("/api/studio/themes/permanent-delete", {
+          method: "POST",
+          body: JSON.stringify({
+            pillar_id: pendingPermDeleteTheme.id,
+            confirm_name: typedName,
+            password: pwd || null,
+          }),
+        });
+        state.user.pillars_config = res.pillars_config;
+        state.user.studio_config = res.studio_config;
+        populatePillarSelect();
+        renderDesignStudio();
+        toast(`Permanently deleted "${pendingPermDeleteTheme.name}".`);
+        closeSecureDeleteThemeModal();
+      } catch (err) {
+        if ($("secure-del-error")) {
+          $("secure-del-error").textContent = err.message;
+          $("secure-del-error").classList.remove("hidden");
+        }
+      }
+    };
+  }
+
   $("pillar-editor-grid").onclick = (ev) => {
-    const removeBtn = ev.target.closest("[data-pillar-remove]");
-    if (!removeBtn) return;
-    const idx = parseInt(removeBtn.dataset.pillarRemove, 10);
+    const archiveBtn = ev.target.closest("[data-pillar-archive]");
+    if (!archiveBtn) return;
+    const pid = archiveBtn.dataset.pillarArchive;
     const list = (state.user.pillars_config || []).slice();
     if (list.length <= 1) {
       toast("Keep at least 1 active life theme.");
       return;
     }
-    const target = list[idx];
+    const target = list.find((p) => p.id === pid);
     if (!target) return;
     openConfirmModal({
-      title: "Remove Life Theme",
-      message: `Remove "${target.name}" from your Life Themes? Existing journal entries remain safe and can be reassigned anytime.`,
-      confirmLabel: "Remove Life Theme",
+      title: "Archive Life Theme",
+      message: `Archive "${target.name}"? All existing journal entries stay safe; you can restore this theme anytime or delete it permanently later.`,
+      confirmLabel: "Archive Theme",
       onConfirm: async () => {
-        const nextList = (state.user.pillars_config || []).slice();
-        nextList.splice(idx, 1);
-        await persistPillarsNow(nextList, `Removed "${target.name}".`);
+        try {
+          const res = await api("/api/studio/themes/archive", {
+            method: "POST",
+            body: JSON.stringify({ pillar_id: pid }),
+          });
+          state.user.pillars_config = res.pillars_config;
+          state.user.studio_config = res.studio_config;
+          populatePillarSelect();
+          renderDesignStudio();
+          toast(`Archived "${target.name}".`);
+        } catch (err) {
+          toast(err.message);
+        }
       },
     });
   };
+
+  if ($("archived-pillars-grid")) {
+    $("archived-pillars-grid").onclick = async (ev) => {
+      const restoreBtn = ev.target.closest("[data-pillar-restore]");
+      if (restoreBtn) {
+        const pid = restoreBtn.dataset.pillarRestore;
+        try {
+          const res = await api("/api/studio/themes/restore", {
+            method: "POST",
+            body: JSON.stringify({ pillar_id: pid }),
+          });
+          state.user.pillars_config = res.pillars_config;
+          state.user.studio_config = res.studio_config;
+          populatePillarSelect();
+          renderDesignStudio();
+          toast("Life theme restored.");
+        } catch (err) {
+          toast(err.message);
+        }
+        return;
+      }
+      const permBtn = ev.target.closest("[data-pillar-perm-delete]");
+      if (permBtn) {
+        openSecureDeleteThemeModal(permBtn.dataset.pillarPermDelete, permBtn.dataset.pillarPermName);
+      }
+    };
+  }
 
   $("btn-add-pillar").onclick = () => {
     const list = (state.user.pillars_config || []).slice();
@@ -6361,7 +6832,12 @@ function bindEvents() {
   }
 
   /* Quick Privacy Lock (PIN and Biometric Passkey) */
-  if ($("btn-lock-app")) $("btn-lock-app").onclick = lockAppScreen;
+  if ($("btn-lock-app")) {
+    $("btn-lock-app").onclick = () => {
+      if ($("header-overflow-menu")) $("header-overflow-menu").classList.add("hidden");
+      lockAppScreen();
+    };
+  }
   if ($("btn-save-pin-lock")) {
     $("btn-save-pin-lock").onclick = async () => {
       const pin = ($("pin-lock-input") && $("pin-lock-input").value.trim()) || "";

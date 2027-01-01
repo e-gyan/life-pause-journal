@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -208,6 +208,10 @@ def test_pwa_shell_artistic_assets_and_catalog(isolated_env: Path) -> None:
             "/static/js/offline.js",
             "/static/js/app.js",
             "/static/assets/art/icon.svg",
+            "/static/assets/art/origami_dawn.jpg",
+            "/static/assets/art/kinetic_ink.jpg",
+            "/static/assets/art/prism_horizon.jpg",
+            "/static/assets/art/luminous_contour.jpg",
             "/static/assets/art/sunlit_botanical.jpg",
             "/static/assets/art/coastal_horizon.jpg",
             "/static/assets/art/golden_desert.jpg",
@@ -221,7 +225,7 @@ def test_pwa_shell_artistic_assets_and_catalog(isolated_env: Path) -> None:
         catalog = client.get("/api/studio/catalog").json()
         assert len(catalog["themes"]["themes"]) == 10
         assert len(catalog["themes"]["patterns"]) == 12
-        assert len(catalog["themes"]["banners"]) == 8
+        assert len(catalog["themes"]["banners"]) == 12
         assert len(catalog["themes"]["fonts"]) == 5
         assert len(catalog["default_pillars"]) == 7
 
@@ -854,7 +858,7 @@ def test_gemini_empty_card_descriptions_for_journal_analytics_and_business(isola
 
 def test_phase1_pii_proxy_voice_transcribe_and_evening_closeout(isolated_env: Path, monkeypatch) -> None:
     import json
-    from datetime import date
+    from datetime import date, timedelta
     from types import SimpleNamespace
 
     import google.genai as genai
@@ -1031,7 +1035,7 @@ def test_phase1_pii_proxy_voice_transcribe_and_evening_closeout(isolated_env: Pa
 
 def test_phase2_semantic_ask_my_year_living_theme_brief_and_typography_stacks(isolated_env: Path, monkeypatch) -> None:
     import json
-    from datetime import date
+    from datetime import date, timedelta
     from types import SimpleNamespace
 
     import google.genai as genai
@@ -2323,6 +2327,112 @@ def test_2027_human_intelligent_suite_companion_book_dossier_restore_and_health(
         assert imp2.status_code == 200
         assert imp2.json()["captures_restored"] == 0
         assert imp2.json()["skipped_duplicates"] >= 2
+
+
+def test_v025_theme_suggestions_archive_security_stream_sort_and_covers(isolated_env: Path) -> None:
+    app = create_app()
+    with TestClient(app) as client:
+        # 1. Verify all 4 new minimalist creative covers are cataloged and present on disk
+        catalog = client.get("/api/studio/catalog").json()
+        banner_urls = {b["url"] for b in catalog["themes"]["banners"]}
+        for fname in ("origami_dawn.jpg", "kinetic_ink.jpg", "prism_horizon.jpg", "luminous_contour.jpg"):
+            assert f"/static/assets/art/{fname}" in banner_urls
+            assert (Path("static/assets/art") / fname).exists()
+
+        user = _register_user(client, "ux2027@example.com", "Focused Builder")
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+        today = date.today()
+
+        # 2. Seed captures with repeated #tags and @mentions under work_business, then verify theme suggestions
+        for idx, body in enumerate(
+            [
+                "Finalized ==yellow:Q1 roadmap== with @Marcus #roadmap #enterprise",
+                "Client onboarding win with @Marcus and @Amina #roadmap #launch",
+            ]
+        ):
+            r = client.post(
+                "/api/journal/captures",
+                headers=headers,
+                json={
+                    "entry_date": (today - timedelta(days=idx)).isoformat(),
+                    "raw_text": body,
+                    "domain": "business",
+                    "visibility": "business_workspace",
+                    "pillar_hint": "work_business",
+                    "extraction_mode": "instant",
+                },
+            )
+            assert r.status_code == 201
+
+        sug = client.get("/api/journal/theme-suggestions?pillar_id=work_business").json()
+        assert sug["pillar_id"] == "work_business"
+        tag_names = [t["tag"] for t in sug["tags"]]
+        mention_names = [m["name"] for m in sug["mentions"]]
+        assert "roadmap" in tag_names
+        assert "Marcus" in mention_names
+
+        # 3. Verify Journal Stream sort (oldest vs newest) and modality filter
+        s_oldest = client.get("/api/journal/stream?sort=oldest&modality=text").json()
+        s_newest = client.get("/api/journal/stream?sort=newest&modality=text").json()
+        assert s_oldest["total"] == 2
+        assert s_oldest["captures"][0]["entry_date"] <= s_oldest["captures"][1]["entry_date"]
+        assert s_newest["captures"][0]["entry_date"] >= s_newest["captures"][1]["entry_date"]
+        s_voice = client.get("/api/journal/stream?modality=voice").json()
+        assert s_voice["total"] == 0
+
+        # 4. Verify Life Theme Archive -> Restore -> Re-Archive -> Permanent Delete with security checks
+        arch = client.post("/api/studio/themes/archive", headers=headers, json={"pillar_id": "story"})
+        assert arch.status_code == 200
+        active_ids = [p["id"] for p in arch.json()["pillars_config"]]
+        archived_ids = [a["id"] for a in arch.json()["studio_config"]["archived_pillars"]]
+        assert "story" not in active_ids
+        assert "story" in archived_ids
+
+        # Restore back to active cleanly
+        rest = client.post("/api/studio/themes/restore", headers=headers, json={"pillar_id": "story"})
+        assert rest.status_code == 200
+        assert "story" in [p["id"] for p in rest.json()["pillars_config"]]
+        assert "story" not in [a["id"] for a in rest.json()["studio_config"]["archived_pillars"]]
+
+        # Permanent delete blocked if not archived
+        bad_unarchived = client.post(
+            "/api/studio/themes/permanent-delete",
+            headers=headers,
+            json={"pillar_id": "story", "confirm_name": "Story and Meaning"},
+        )
+        assert bad_unarchived.status_code == 400
+
+        # Archive again, verify wrong name rejected (400), wrong password rejected (403), exact match + password succeeds (200)
+        arch2 = client.post("/api/studio/themes/archive", headers=headers, json={"pillar_id": "story"})
+        assert arch2.status_code == 200
+        target_name = arch2.json()["studio_config"]["archived_pillars"][0]["name"]
+
+        wrong_name = client.post(
+            "/api/studio/themes/permanent-delete",
+            headers=headers,
+            json={"pillar_id": "story", "confirm_name": "Wrong Name"},
+        )
+        assert wrong_name.status_code == 400
+
+        wrong_pwd = client.post(
+            "/api/studio/themes/permanent-delete",
+            headers=headers,
+            json={"pillar_id": "story", "confirm_name": target_name, "password": "WrongPassword!"},
+        )
+        assert wrong_pwd.status_code == 403
+
+        ok_del = client.post(
+            "/api/studio/themes/permanent-delete",
+            headers=headers,
+            json={"pillar_id": "story", "confirm_name": target_name, "password": "StrongPassword2027!"},
+        )
+        assert ok_del.status_code == 200
+        assert "story" not in [a["id"] for a in ok_del.json()["studio_config"]["archived_pillars"]]
+
+        # Verify security audit event recorded
+        priv = client.get("/api/auth/privacy-status").json()
+        actions = [a["action"] for a in priv["audit_logs"]]
+        assert "permanent_delete_theme" in actions
 
 
 

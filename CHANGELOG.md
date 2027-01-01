@@ -4,6 +4,22 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.25.0] - 2027-01-01
+
+### Added
+- **Focused Quick Capture, Floating Rich Editing, Multi-Color Text Highlighting, and Collapsible Timeline Stream (`templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Centered Today on **Quick Capture** and **Daily Stream** (defaulting to **Timeline**); moved **Today Intelligence**, **Daily Pulse**, and **Top 3 Outcomes** into responsive floating action buttons and pop-up glass sheets on mobile and desktop.
+  - Added collapsible saved entry cards (vital summary by default; tap **Expand** for full text and media), a **floating Save and Edit bar** during editing, a **Focus** long-form writing expansion mode, a **movable floating rich toolbar**, and **5 editorial text highlight colors** (`yellow`, `mint`, `coral`, `sky`, `lavender`).
+- **Life Theme `#tag` and `@mention` Auto-Suggestions (`GET /api/journal/theme-suggestions`, `app/routers/journal.py`):** Selecting any Life Theme immediately surfaces its most-used `#tags` and `@mentions` for 1-tap insertion.
+- **Stream Arrange, Appearance, Sort, and Modality Filtering (`GET /api/journal/stream`, `templates/index.html`, `static/js/app.js`):** Added Grid, Compact, and Gallery appearance modes, Theme ordering (`Most Entries`, `Recent Activity`, `A to Z`, `Studio Order`), entry sorting (`Pinned First`, `Newest`, `Oldest`, `Highest Value`), and format filtering (`Text`, `Voice`, `Photo`).
+- **Safe Life Theme Archive, Restore, and Security-Verified Permanent Deletion (`POST /api/studio/themes/archive`, `/restore`, `/permanent-delete`, `app/routers/studio.py`):** Themes archive first with full restore capability; permanent deletion requires exact theme name match, optional account password verification, and writes a security audit event.
+- **Minimalist Editorial Cover Artworks (`static/assets/art/`, `config/themes.json`, `static/sw.js`):** Added 4 new minimalist, creative covers: *Origami Dawn*, *Kinetic Ink*, *Prism Horizon*, and *Luminous Contour*.
+
+### Changed
+- **Stats Default to 3 Days Anchored in Current Year (`static/js/app.js`, `templates/index.html`):** Analytics and Business Cockpit default to `3d` with date pickers and presets constrained within the current calendar year.
+- **Festive Seasons on Login and Lock Screens (`templates/index.html`, `static/css/app.css`, `static/js/app.js`):** Active Christian Festive Season colors, artwork motifs, and cues now illuminate the Login screen and Quick Privacy Lock screen as well.
+- **Header 3-Dots Overflow Menu, Semantic Icons, and Clearer Signal Intelligence Bridges:** Consolidated Lock Journal and Sign Out inside a compact 3-dots header menu, replaced all star icons with relevant semantic icons, and upgraded attached entry signals with plain-English summaries plus 1-click **View in Stats** and **View in Business** navigation.
+
 ## [0.24.0] - 2026-12-24
 
 ### Added

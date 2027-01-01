@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections import Counter
 from datetime import date, timedelta
@@ -386,10 +387,87 @@ async def journal_stream_summary(
     return result
 
 
+@router.get("/theme-suggestions")
+async def get_theme_tag_mention_suggestions(
+    pillar_id: str = Query(min_length=1, max_length=40),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Return most-used #tags and @mentions for a selected Life Theme so users can insert them with one tap."""
+    ckey = f"theme_suggestions:{pillar_id}"
+    cached = cache_get(user.id, ckey)
+    if cached is not None:
+        return cached
+
+    vault = get_user_vault(user)
+    rows = (
+        await db.execute(
+            select(Capture)
+            .options(selectinload(Capture.signals))
+            .where(Capture.user_id == user.id)
+            .order_by(Capture.entry_date.desc())
+            .limit(400)
+        )
+    ).scalars().all()
+
+    tag_counts: Counter[str] = Counter()
+    mention_counts: Counter[str] = Counter()
+    skip_generic = {
+        "work_business", "finances", "mind", "body", "relationships", "growth",
+        "story", "lesson", "win", "blocker", "idea", "market_signal", "habit",
+        "reflection", "queued", "offline-queued", "pending-sync",
+    }
+
+    for cap in rows:
+        primary_pid = (
+            cap.signals[0].pillar
+            if cap.signals
+            else ("work_business" if cap.domain == "business" else "mind")
+        )
+        if primary_pid != pillar_id:
+            continue
+        raw = (vault.decrypt(cap.raw_text_encrypted) or vault.decrypt(cap.transcript_encrypted) or "")
+        for tag_m in re.findall(r"#([A-Za-z][A-Za-z0-9_-]{1,30})", raw):
+            t = tag_m.lower()
+            if t not in skip_generic:
+                tag_counts[t] += 1
+        for sig in cap.signals or []:
+            for t_raw in sig.tags or []:
+                t = str(t_raw).strip().lower().lstrip("#")
+                if t and t not in skip_generic:
+                    tag_counts[t] += 1
+        for ment in re.findall(r"@([A-Z][A-Za-z0-9_-]{1,30})", raw):
+            mention_counts[ment] += 1
+
+    # Helpful starter suggestions if a Life Theme has few entries yet
+    starter_map = {
+        "work_business": ["strategy", "client", "launch", "milestone", "pipeline"],
+        "finances": ["budget", "savings", "revenue", "investing", "stewardship"],
+        "mind": ["clarity", "focus", "gratitude", "reading", "calm"],
+        "body": ["sleep", "walk", "workout", "nutrition", "recovery"],
+        "relationships": ["family", "mentorship", "encouragement", "community", "care"],
+        "growth": ["learning", "craft", "lesson", "habit", "vision"],
+        "story": ["milestone", "memory", "faith", "joy", "reflection"],
+    }
+    tags_out = [{"tag": t, "count": c} for t, c in tag_counts.most_common(8)]
+    if len(tags_out) < 4:
+        existing_tags = {x["tag"] for x in tags_out}
+        for fallback_t in starter_map.get(pillar_id, ["reflection", "focus", "progress", "gratitude"]):
+            if fallback_t not in existing_tags and len(tags_out) < 6:
+                tags_out.append({"tag": fallback_t, "count": 0})
+
+    mentions_out = [{"name": m, "count": c} for m, c in mention_counts.most_common(6)]
+    result = {"pillar_id": pillar_id, "tags": tags_out, "mentions": mentions_out}
+    cache_set(user.id, ckey, result, ttl_sec=25.0)
+    return result
+
+
 @router.get("/stream")
 async def list_journal_stream(
     pillar: Optional[str] = Query(default=None),
     domain: Optional[str] = Query(default=None),
+    modality: Optional[str] = Query(default=None),
+    sort: str = Query(default="pinned_first"),
     q: Optional[str] = Query(default=None, max_length=120),
     pinned_only: bool = Query(default=False),
     limit: int = Query(default=25, ge=1, le=200),
@@ -397,15 +475,17 @@ async def list_journal_stream(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Return paginated documented entries across all dates, pinned first and filterable by Life Theme."""
+    """Return paginated documented entries across all dates with sort, modality, domain, and Life Theme filters."""
     stmt = (
         select(Capture)
         .options(selectinload(Capture.signals))
         .where(Capture.user_id == user.id)
-        .order_by(Capture.is_pinned.desc(), Capture.entry_date.desc(), Capture.captured_at.desc())
+        .order_by(Capture.entry_date.desc(), Capture.captured_at.desc())
     )
     if domain in {"personal", "business", "both"}:
         stmt = stmt.where(Capture.domain == domain)
+    if modality in {"text", "voice", "photo"}:
+        stmt = stmt.where(Capture.modality == modality)
     if pinned_only:
         stmt = stmt.where(Capture.is_pinned.is_(True))
 
@@ -432,6 +512,26 @@ async def list_journal_stream(
             if q_low not in haystack:
                 continue
         matched.append(cap_out.model_dump(mode="json"))
+
+    sort_key = (sort or "pinned_first").strip().lower()
+    if sort_key == "oldest":
+        matched.sort(key=lambda item: (item["entry_date"], item["captured_at"]))
+    elif sort_key == "newest":
+        matched.sort(key=lambda item: (item["entry_date"], item["captured_at"]), reverse=True)
+    elif sort_key == "highest_value":
+        matched.sort(
+            key=lambda item: (
+                max((int(s.get("business_value_score", 0)) for s in (item.get("signals") or [])), default=0),
+                item["entry_date"],
+                item["captured_at"],
+            ),
+            reverse=True,
+        )
+    else:
+        matched.sort(
+            key=lambda item: (1 if item.get("is_pinned") else 0, item["entry_date"], item["captured_at"]),
+            reverse=True,
+        )
 
     page = matched[offset : offset + limit]
     has_more = (offset + len(page)) < len(matched)

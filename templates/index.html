@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.24.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.25.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -23,13 +23,16 @@
   <!-- Authentication View -->
   <section id="auth-screen" class="auth-screen hidden">
     <div class="auth-art-panel">
+      <div id="auth-season-decor" class="hero-season-decor hidden" aria-hidden="true"></div>
       <div class="auth-art-overlay">
         <div class="brand-badge">
           <img src="/static/assets/art/icon.svg" alt="Life Pause" width="32" height="32">
           <span>Life Pause Journal</span>
         </div>
+        <span id="auth-season-badge" class="art-chip season-auth-chip hidden"></span>
         <h1>Pause daily.<br>Build a clear year.</h1>
         <p>Personal reflection paired with quiet business intelligence. Encrypted at rest; swift on every device.</p>
+        <p id="auth-season-prompt" class="auth-season-prompt hidden"></p>
         <div class="auth-pill-row">
           <span class="art-chip">Life Themes</span>
           <span class="art-chip">Voice and Text</span>
@@ -122,9 +125,39 @@
 
       <div class="top-nav-right">
         <button type="button" id="btn-sync-status" class="sync-pill hidden" title="Offline sync status"></button>
-        <button type="button" id="btn-lock-app" class="btn btn-soft btn-sm hidden" title="Lock private journal screen">🔒 Lock</button>
-        <span id="user-greeting" class="user-pill"></span>
-        <button type="button" id="btn-logout" class="btn btn-ghost btn-sm">Sign Out</button>
+        <button type="button" id="btn-today-insights-nav" class="btn btn-soft btn-sm today-intel-pill" title="Open Today Intelligence, Flashback, and Rhythm">
+          <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+          <span>Insights</span>
+          <span id="today-intel-dot" class="intel-dot hidden" aria-hidden="true"></span>
+        </button>
+        <div class="header-menu-wrap">
+          <button type="button" id="btn-header-menu" class="icon-btn header-dots-btn" aria-label="Account and security menu" aria-haspopup="true" aria-expanded="false" title="Account, Lock, and Sign Out">
+            <svg class="sf-icon" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+          </button>
+          <div id="header-overflow-menu" class="header-dropdown hidden" role="menu">
+            <div class="header-dropdown-user">
+              <strong id="user-greeting">Account</strong>
+              <span class="muted-label">Private Encrypted Vault</span>
+            </div>
+            <button type="button" id="menu-open-insights" class="header-dropdown-item" role="menuitem">
+              <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+              <span>Today Intelligence</span>
+            </button>
+            <button type="button" id="menu-open-sync" class="header-dropdown-item" role="menuitem">
+              <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              <span>Sync Center</span>
+            </button>
+            <button type="button" id="btn-lock-app" class="header-dropdown-item" role="menuitem">
+              <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <span id="lock-menu-label">Lock Journal</span>
+            </button>
+            <div class="header-dropdown-divider"></div>
+            <button type="button" id="btn-logout" class="header-dropdown-item danger" role="menuitem">
+              <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -153,153 +186,111 @@
         </div>
       </section>
 
-      <!-- VIEW 1: TODAY / DAILY PAUSE -->
+      <!-- VIEW 1: TODAY / DAILY PAUSE (Focused Single-Stage Writing and Collapsible Stream) -->
       <section id="view-today" class="view-section">
-        <div class="today-grid">
-          <!-- Left Column: Capture Composer and Stream -->
-          <div class="stack-lg">
-            <!-- 2027 Human-Intelligent Companion Card (Adaptive Rhythm, Grounded Prompt, Carryovers, Flashback) -->
-            <article id="today-companion-card" class="card companion-card hidden"></article>
-
-            <article class="card composer-card">
-              <div class="card-header">
-                <div class="composer-title-group">
-                  <h3>Quick Capture</h3>
-                  <button type="button" id="ai-engine-pill" class="ai-engine-pill hidden" title="Inspect active AI extraction engine"></button>
-                </div>
+        <div class="today-focus-stage stack-lg">
+          <article id="composer-card" class="card composer-card">
+            <div class="card-header">
+              <div class="composer-title-group">
+                <h3>Quick Capture</h3>
+                <button type="button" id="ai-engine-pill" class="ai-engine-pill hidden" title="Inspect active AI extraction engine"></button>
+              </div>
+              <div class="btn-group">
                 <div class="segmented" id="domain-selector">
                   <button type="button" class="seg-btn active" data-domain="personal">Personal</button>
                   <button type="button" class="seg-btn" data-domain="business">Business</button>
                   <button type="button" class="seg-btn" data-domain="both">Both</button>
                 </div>
-              </div>
-              <div id="ai-engine-info" class="ai-engine-info hidden"></div>
-
-              <div class="format-toolbar" id="capture-format-bar" role="toolbar" aria-label="Text formatting">
-                <button type="button" class="fmt-btn" data-fmt="bold" title="Bold (Ctrl+B)"><strong>B</strong></button>
-                <button type="button" class="fmt-btn" data-fmt="italic" title="Italic (Ctrl+I)"><em>I</em></button>
-                <button type="button" class="fmt-btn" data-fmt="heading" title="Heading">H</button>
-                <button type="button" class="fmt-btn" data-fmt="number" title="Numbered list">1. List</button>
-                <button type="button" class="fmt-btn" data-fmt="bullet" title="Bullet list">• List</button>
-                <button type="button" class="fmt-btn" data-fmt="check" title="Checklist">☑ Task</button>
-                <button type="button" class="fmt-btn" data-fmt="quote" title="Quote">” Quote</button>
-                <button type="button" class="fmt-btn fmt-preview-toggle" id="btn-toggle-preview" title="Preview formatted text">Preview</button>
-              </div>
-
-              <textarea id="capture-input" rows="4" placeholder="Write a thought, numbered list, decision, or win. Use #tags or @Name to build your year graph."></textarea>
-              <div id="capture-preview" class="capture-preview formatted-body hidden"></div>
-              <div id="capture-suggestions" class="suggest-bar hidden" aria-label="Smart tag and mention suggestions"></div>
-
-              <div class="composer-bar">
-                <div class="composer-tools">
-                  <select id="pillar-hint" aria-label="Optional life theme">
-                    <option value="">Auto Life Theme</option>
-                  </select>
-                  <select id="visibility-select" aria-label="Privacy visibility">
-                    <option value="private">Private</option>
-                    <option value="business_workspace">Business View</option>
-                    <option value="shareable">Shareable</option>
-                  </select>
-                  <button type="button" id="btn-voice" class="btn btn-soft btn-sm">
-                    <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-                    <span>Voice</span>
-                  </button>
-                  <label class="btn btn-soft btn-sm file-btn">
-                    <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
-                    <span>Photo</span>
-                    <input type="file" id="capture-photo-input" accept="image/*" hidden>
-                  </label>
-                  <button type="button" id="btn-suggest-draft" class="btn btn-soft btn-sm" title="Suggest #tags, @mentions, and Life Theme on demand">✦ Suggest</button>
-                </div>
-                <button type="button" id="btn-save-capture" class="btn btn-primary">Save Entry</button>
-              </div>
-              <div id="capture-media-preview" class="media-preview hidden"></div>
-            </article>
-
-            <div class="section-row">
-              <div class="stream-header-left">
-                <h3>Daily Stream</h3>
-                <span id="stream-count" class="muted-label">0 entries</span>
-              </div>
-              <div class="segmented" id="stream-group-toggle">
-                <button type="button" class="seg-btn active" data-group="pillar">By Life Theme</button>
-                <button type="button" class="seg-btn" data-group="timeline">Timeline</button>
+                <button type="button" id="btn-expand-composer" class="btn btn-soft btn-sm" title="Expand writing canvas for long reflections">Focus</button>
               </div>
             </div>
+            <div id="ai-engine-info" class="ai-engine-info hidden"></div>
 
-            <div id="captures-list" class="stack-md"></div>
+            <div class="format-toolbar sticky-format-bar" id="capture-format-bar" role="toolbar" aria-label="Text formatting and highlighting">
+              <button type="button" class="fmt-btn fmt-drag-handle" id="btn-float-toolbar" title="Keep toolbar floating while writing long entries" aria-label="Toggle floating toolbar">
+                <svg class="sf-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>
+              </button>
+              <button type="button" class="fmt-btn" data-fmt="bold" title="Bold (Ctrl+B)"><strong>B</strong></button>
+              <button type="button" class="fmt-btn" data-fmt="italic" title="Italic (Ctrl+I)"><em>I</em></button>
+              <button type="button" class="fmt-btn" data-fmt="heading" title="Heading">H</button>
+              <button type="button" class="fmt-btn" data-fmt="number" title="Numbered list">1. List</button>
+              <button type="button" class="fmt-btn" data-fmt="bullet" title="Bullet list">• List</button>
+              <button type="button" class="fmt-btn" data-fmt="check" title="Checklist">Task</button>
+              <button type="button" class="fmt-btn" data-fmt="quote" title="Quote">Quote</button>
+              <div class="highlight-picker-group" role="group" aria-label="Highlight text colors">
+                <span class="hl-label" title="Select text and choose a highlight color">HL</span>
+                <button type="button" class="hl-swatch hl-yellow" data-hl="yellow" title="Highlight Sunlit Yellow" aria-label="Highlight yellow"></button>
+                <button type="button" class="hl-swatch hl-mint" data-hl="mint" title="Highlight Mint Sage" aria-label="Highlight mint"></button>
+                <button type="button" class="hl-swatch hl-coral" data-hl="coral" title="Highlight Warm Coral" aria-label="Highlight coral"></button>
+                <button type="button" class="hl-swatch hl-sky" data-hl="sky" title="Highlight Sky Azure" aria-label="Highlight sky"></button>
+                <button type="button" class="hl-swatch hl-lavender" data-hl="lavender" title="Highlight Soft Lavender" aria-label="Highlight lavender"></button>
+              </div>
+              <button type="button" class="fmt-btn fmt-preview-toggle" id="btn-toggle-preview" title="Preview formatted text">Preview</button>
+            </div>
+
+            <textarea id="capture-input" class="capture-textarea-flex" rows="4" placeholder="Write freely: thoughts, numbered lists, decisions, or wins. Select text to highlight; choose a Life Theme for instant #tag and @Name suggestions."></textarea>
+            <div id="capture-preview" class="capture-preview formatted-body hidden"></div>
+            <div id="capture-suggestions" class="suggest-bar hidden" aria-label="Smart tag and mention suggestions"></div>
+
+            <div class="composer-bar">
+              <div class="composer-tools">
+                <select id="pillar-hint" aria-label="Optional life theme">
+                  <option value="">Auto Life Theme</option>
+                </select>
+                <select id="visibility-select" aria-label="Privacy visibility">
+                  <option value="private">Private</option>
+                  <option value="business_workspace">Business View</option>
+                  <option value="shareable">Shareable</option>
+                </select>
+                <button type="button" id="btn-voice" class="btn btn-soft btn-sm">
+                  <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                  <span>Voice</span>
+                </button>
+                <label class="btn btn-soft btn-sm file-btn">
+                  <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                  <span>Photo</span>
+                  <input type="file" id="capture-photo-input" accept="image/*" hidden>
+                </label>
+                <button type="button" id="btn-suggest-draft" class="btn btn-soft btn-sm" title="Suggest #tags, @mentions, and Life Theme on demand">
+                  <svg class="sf-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>
+                  <span>Suggest</span>
+                </button>
+              </div>
+              <button type="button" id="btn-save-capture" class="btn btn-primary">Save Entry</button>
+            </div>
+            <div id="capture-media-preview" class="media-preview hidden"></div>
+          </article>
+
+          <div class="section-row">
+            <div class="stream-header-left">
+              <h3>Daily Stream</h3>
+              <span id="stream-count" class="muted-label">0 entries</span>
+            </div>
+            <div class="segmented" id="stream-group-toggle">
+              <button type="button" class="seg-btn active" data-group="timeline">Timeline</button>
+              <button type="button" class="seg-btn" data-group="pillar">By Life Theme</button>
+            </div>
           </div>
 
-          <!-- Right Column: 60-Second Daily Pulse and Outcomes -->
-          <aside class="stack-lg">
-            <article class="card pulse-card">
-              <div class="card-header">
-                <h3>Daily Pulse</h3>
-                <div class="btn-group">
-                  <button type="button" id="btn-evening-closeout" class="btn btn-soft btn-sm" title="30-second AI guided evening closeout">✦ 30s Closeout</button>
-                  <button type="button" id="btn-save-pulse" class="btn btn-secondary btn-sm">Save Pulse</button>
-                </div>
-              </div>
+          <div id="captures-list" class="stack-md"></div>
+        </div>
 
-              <label class="field">
-                <span>Chapter Headline</span>
-                <textarea id="pulse-headline" rows="1" class="auto-wrap-field" maxlength="200" placeholder="One line that defines today"></textarea>
-              </label>
-
-              <div class="metric-grid">
-                <label class="metric-box">
-                  <span>Sleep (hrs)</span>
-                  <input type="number" id="m-sleep" min="0" max="24" step="0.5" placeholder="7.5">
-                </label>
-                <label class="metric-box">
-                  <span>Deep Work (hrs)</span>
-                  <input type="number" id="m-deep" min="0" max="24" step="0.5" placeholder="3.5">
-                </label>
-              </div>
-
-              <div class="slider-stack">
-                <label class="slider-row">
-                  <span class="slider-head"><span>Morning Energy</span><span class="slider-val-pill"><strong id="v-energy">3</strong>/5 ; <em id="l-energy">Steady</em></span></span>
-                  <input type="range" id="m-energy" min="1" max="5" value="3">
-                </label>
-                <label class="slider-row">
-                  <span class="slider-head"><span>Clarity</span><span class="slider-val-pill"><strong id="v-clarity">3</strong>/5 ; <em id="l-clarity">Steady</em></span></span>
-                  <input type="range" id="m-clarity" min="1" max="5" value="3">
-                </label>
-                <label class="slider-row">
-                  <span class="slider-head"><span>Evening Mood</span><span class="slider-val-pill"><strong id="v-mood">3</strong>/5 ; <em id="l-mood">Steady</em></span></span>
-                  <input type="range" id="m-mood" min="1" max="5" value="3">
-                </label>
-                <label class="slider-row">
-                  <span class="slider-head"><span>Focus</span><span class="slider-val-pill"><strong id="v-focus">3</strong>/5 ; <em id="l-focus">Steady</em></span></span>
-                  <input type="range" id="m-focus" min="1" max="5" value="3">
-                </label>
-                <label class="slider-row">
-                  <span class="slider-head"><span>Stress</span><span class="slider-val-pill"><strong id="v-stress">2</strong>/5 ; <em id="l-stress">Light</em></span></span>
-                  <input type="range" id="m-stress" min="1" max="5" value="2">
-                </label>
-                <label class="slider-row">
-                  <span class="slider-head"><span>Fulfillment</span><span class="slider-val-pill"><strong id="v-fulfillment">3</strong>/5 ; <em id="l-fulfillment">Steady</em></span></span>
-                  <input type="range" id="m-fulfillment" min="1" max="5" value="3">
-                </label>
-              </div>
-            </article>
-
-            <article class="card">
-              <div class="card-header">
-                <h3>Top 3 Outcomes</h3>
-              </div>
-              <div id="outcomes-list" class="stack-sm"></div>
-              <div class="inline-add">
-                <textarea id="new-outcome-title" rows="1" class="auto-wrap-field" maxlength="200" placeholder="Add key outcome"></textarea>
-                <select id="new-outcome-domain" aria-label="Outcome domain">
-                  <option value="business">Business</option>
-                  <option value="personal">Personal</option>
-                </select>
-                <button type="button" id="btn-add-outcome" class="btn btn-soft btn-sm">Add</button>
-              </div>
-            </article>
-          </aside>
+        <!-- Floating Action Buttons for Collapsed Daily Pulse, Top 3 Outcomes, and Today Intelligence -->
+        <div id="today-fab-dock" class="today-fab-dock" aria-label="Quick daily check-in launchers">
+          <button type="button" id="fab-today-insights" class="fab-pill fab-intel" title="Today Intelligence, Adaptive Cue, and Flashback">
+            <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span>Insights</span>
+            <span id="fab-intel-dot" class="intel-dot hidden" aria-hidden="true"></span>
+          </button>
+          <button type="button" id="fab-daily-pulse" class="fab-pill" title="Open 60-Second Daily Pulse and Evening Closeout">
+            <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Daily Pulse</span>
+          </button>
+          <button type="button" id="fab-top-outcomes" class="fab-pill fab-primary" title="Open Top 3 Outcomes">
+            <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            <span>Outcomes</span>
+            <span id="fab-outcomes-badge" class="fab-badge">0/3</span>
+          </button>
         </div>
       </section>
 
@@ -318,7 +309,46 @@
               <option value="business">Business</option>
               <option value="both">Both</option>
             </select>
-            <button type="button" id="btn-stream-pinned-only" class="btn btn-soft btn-sm">★ Pinned</button>
+            <select id="stream-modality-filter" aria-label="Filter stream by format">
+              <option value="all">All Formats</option>
+              <option value="text">Text</option>
+              <option value="voice">Voice</option>
+              <option value="photo">Photo</option>
+            </select>
+            <button type="button" id="btn-stream-pinned-only" class="btn btn-soft btn-sm">
+              <svg class="sf-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+              <span>Pinned</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Stream Appearance, Arrange, and Sort Bar -->
+        <div id="stream-arrange-bar" class="stream-arrange-bar">
+          <div class="arrange-group">
+            <span class="muted-label">Appearance</span>
+            <div class="segmented" id="stream-theme-layout">
+              <button type="button" class="seg-btn active" data-slayout="grid">Grid</button>
+              <button type="button" class="seg-btn" data-slayout="compact">Compact</button>
+              <button type="button" class="seg-btn" data-slayout="gallery">Gallery</button>
+            </div>
+          </div>
+          <div class="arrange-group">
+            <span class="muted-label">Arrange Themes</span>
+            <select id="stream-theme-sort" aria-label="Arrange Life Themes order">
+              <option value="count">Most Entries</option>
+              <option value="recent">Recent Activity</option>
+              <option value="alpha">A to Z</option>
+              <option value="custom">Studio Order</option>
+            </select>
+          </div>
+          <div class="arrange-group">
+            <span class="muted-label">Sort Entries</span>
+            <select id="stream-entry-sort" aria-label="Sort entries">
+              <option value="pinned_first">Pinned First</option>
+              <option value="newest">Newest First</option>
+              <option value="oldest">Oldest First</option>
+              <option value="highest_value">Highest Value</option>
+            </select>
           </div>
         </div>
 
@@ -363,9 +393,9 @@
           <div class="analytics-filter-bar">
             <div class="segmented" id="analytics-window">
               <button type="button" class="seg-btn" data-days="1">Today</button>
-              <button type="button" class="seg-btn" data-days="3">3d</button>
+              <button type="button" class="seg-btn active" data-days="3">3d</button>
               <button type="button" class="seg-btn" data-days="7">7d</button>
-              <button type="button" class="seg-btn active" data-days="30">30d</button>
+              <button type="button" class="seg-btn" data-days="30">30d</button>
               <button type="button" class="seg-btn" data-days="90">90d</button>
               <button type="button" class="seg-btn" data-days="365">Year</button>
             </div>
@@ -511,8 +541,9 @@
           <div class="analytics-filter-bar">
             <div class="segmented" id="business-window">
               <button type="button" class="seg-btn" data-days="1">Today</button>
+              <button type="button" class="seg-btn active" data-days="3">3d</button>
               <button type="button" class="seg-btn" data-days="7">7d</button>
-              <button type="button" class="seg-btn active" data-days="30">30d</button>
+              <button type="button" class="seg-btn" data-days="30">30d</button>
               <button type="button" class="seg-btn" data-days="90">90d</button>
               <button type="button" class="seg-btn" data-days="365">Year</button>
             </div>
@@ -770,7 +801,7 @@
                   <span>Optional Tradition or Notes (helps guide colors and celebration)</span>
                   <input type="text" id="se-notes" maxlength="180" placeholder="e.g. Watchnight prayer and covenant renewal with family">
                 </label>
-                <button type="button" id="btn-season-guide" class="btn btn-secondary btn-sm">✦ Guide Colors and Celebration</button>
+                <button type="button" id="btn-season-guide" class="btn btn-secondary btn-sm">Guide Colors and Celebration</button>
               </div>
 
               <div id="se-color-meaning-box" class="season-guide-note hidden">
@@ -847,7 +878,7 @@
             <div class="card-header">
               <div>
                 <h3>Life Themes</h3>
-                <p class="muted-label">Add, rename, recolor, or remove as many life themes as you choose.</p>
+                <p class="muted-label">Add, rename, recolor, or archive Life Themes safely. Archived themes can be restored fully or deleted permanently with security verification.</p>
               </div>
               <div class="btn-group">
                 <span id="pillar-count-badge" class="art-chip">No limit</span>
@@ -859,6 +890,17 @@
               <input type="color" id="new-pillar-color" value="#7C5CFF" aria-label="New life theme color">
               <textarea id="new-pillar-name" rows="1" class="auto-wrap-field" maxlength="40" placeholder="New life theme name (e.g. Faith, Creativity, Leadership)"></textarea>
               <button type="button" id="btn-add-pillar" class="btn btn-secondary btn-sm">Add Life Theme</button>
+            </div>
+
+            <div id="archived-pillars-section" class="privacy-section stack-sm hidden">
+              <div class="card-header">
+                <div>
+                  <h4>Archived Life Themes</h4>
+                  <p class="muted-label">Safely archived; restore anytime with zero data loss or verify identity to delete permanently.</p>
+                </div>
+                <span id="archived-pillar-count" class="art-chip">0 archived</span>
+              </div>
+              <div id="archived-pillars-grid" class="stack-sm"></div>
             </div>
           </article>
 
@@ -901,7 +943,7 @@
                 <label class="privacy-toggle-row">
                   <div>
                     <strong>Auto-Extract Business Entries on Save</strong>
-                    <div class="muted-label">Off by default (Hybrid Executive Mode): saves stay instant and calm; use ✦ Extract on any entry or 30s Closeout whenever you want AI signals.</div>
+                    <div class="muted-label">Off by default (Hybrid Executive Mode): saves stay instant and calm; use Extract on any entry or 30s Closeout whenever you want AI signals.</div>
                   </div>
                   <input type="checkbox" id="priv-auto-extract-business">
                 </label>
@@ -1177,10 +1219,135 @@
     </div>
   </div>
 
-  <!-- Quick Privacy Lock Full-Screen Glass Overlay -->
+  <!-- Today Intelligence Modal (Adaptive Rhythm, Grounded Prompts, Carryovers, Flashback) -->
+  <div id="today-intel-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="today-intel-title">
+    <div class="modal-card today-sheet-modal">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="card-header">
+        <div>
+          <h3 id="today-intel-title">Today Intelligence</h3>
+          <p class="muted-label">Adaptive daily rhythm, personal prompts, stalled outcomes, and past flashbacks.</p>
+        </div>
+        <button type="button" id="btn-today-intel-close" class="btn btn-soft btn-sm">Done</button>
+      </div>
+      <div id="today-companion-card" class="stack-sm">
+        <p class="muted-label">Synthesizing your daily intelligence...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Daily Pulse Pop-Up Sheet Modal -->
+  <div id="pulse-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pulse-modal-title">
+    <div class="modal-card today-sheet-modal stack-md">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="card-header">
+        <h3 id="pulse-modal-title">Daily Pulse</h3>
+        <div class="btn-group">
+          <button type="button" id="btn-evening-closeout" class="btn btn-soft btn-sm" title="30-second AI guided evening closeout">
+            <svg class="sf-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span>30s Closeout</span>
+          </button>
+          <button type="button" id="btn-save-pulse" class="btn btn-primary btn-sm">Save Pulse</button>
+          <button type="button" id="btn-pulse-close" class="btn btn-ghost btn-sm">Close</button>
+        </div>
+      </div>
+
+      <label class="field">
+        <span>Chapter Headline</span>
+        <textarea id="pulse-headline" rows="1" class="auto-wrap-field" maxlength="200" placeholder="One line that defines today"></textarea>
+      </label>
+
+      <div class="metric-grid">
+        <label class="metric-box">
+          <span>Sleep (hrs)</span>
+          <input type="number" id="m-sleep" min="0" max="24" step="0.5" placeholder="7.5">
+        </label>
+        <label class="metric-box">
+          <span>Deep Work (hrs)</span>
+          <input type="number" id="m-deep" min="0" max="24" step="0.5" placeholder="3.5">
+        </label>
+      </div>
+
+      <div class="slider-stack">
+        <label class="slider-row">
+          <span class="slider-head"><span>Morning Energy</span><span class="slider-val-pill"><strong id="v-energy">3</strong>/5 ; <em id="l-energy">Steady</em></span></span>
+          <input type="range" id="m-energy" min="1" max="5" value="3">
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Clarity</span><span class="slider-val-pill"><strong id="v-clarity">3</strong>/5 ; <em id="l-clarity">Steady</em></span></span>
+          <input type="range" id="m-clarity" min="1" max="5" value="3">
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Evening Mood</span><span class="slider-val-pill"><strong id="v-mood">3</strong>/5 ; <em id="l-mood">Steady</em></span></span>
+          <input type="range" id="m-mood" min="1" max="5" value="3">
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Focus</span><span class="slider-val-pill"><strong id="v-focus">3</strong>/5 ; <em id="l-focus">Steady</em></span></span>
+          <input type="range" id="m-focus" min="1" max="5" value="3">
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Stress</span><span class="slider-val-pill"><strong id="v-stress">2</strong>/5 ; <em id="l-stress">Light</em></span></span>
+          <input type="range" id="m-stress" min="1" max="5" value="2">
+        </label>
+        <label class="slider-row">
+          <span class="slider-head"><span>Fulfillment</span><span class="slider-val-pill"><strong id="v-fulfillment">3</strong>/5 ; <em id="l-fulfillment">Steady</em></span></span>
+          <input type="range" id="m-fulfillment" min="1" max="5" value="3">
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top 3 Outcomes Pop-Up Sheet Modal -->
+  <div id="outcomes-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="outcomes-modal-title">
+    <div class="modal-card today-sheet-modal stack-md">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="card-header">
+        <div>
+          <h3 id="outcomes-modal-title">Top 3 Outcomes</h3>
+          <p class="muted-label">Define up to 3 vital outcomes that make today a win.</p>
+        </div>
+        <button type="button" id="btn-outcomes-close" class="btn btn-soft btn-sm">Done</button>
+      </div>
+      <div id="outcomes-list" class="stack-sm"></div>
+      <div class="inline-add">
+        <textarea id="new-outcome-title" rows="1" class="auto-wrap-field" maxlength="200" placeholder="Add key outcome"></textarea>
+        <select id="new-outcome-domain" aria-label="Outcome domain">
+          <option value="business">Business</option>
+          <option value="personal">Personal</option>
+        </select>
+        <button type="button" id="btn-add-outcome" class="btn btn-primary btn-sm">Add</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Security Permanent Delete Archived Life Theme Modal -->
+  <div id="secure-delete-theme-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="secure-del-title">
+    <div class="modal-card stack-sm">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <h3 id="secure-del-title">Permanently Delete Life Theme</h3>
+      <p id="secure-del-desc" class="muted-label">This action permanently removes the archived Life Theme definition and records a security audit event. Existing journal entries stay encrypted and safe.</p>
+      <label class="field">
+        <span>Type exact Life Theme name to confirm</span>
+        <input type="text" id="secure-del-name-input" placeholder="Exact Life Theme name" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>Account Password (optional extra verification)</span>
+        <input type="password" id="secure-del-password-input" placeholder="Enter password to verify identity" autocomplete="current-password">
+      </label>
+      <p id="secure-del-error" class="error-text hidden"></p>
+      <div class="modal-actions">
+        <button type="button" id="btn-secure-del-cancel" class="btn btn-soft btn-sm">Cancel</button>
+        <button type="button" id="btn-secure-del-confirm" class="btn btn-danger btn-sm">Delete Permanently</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Privacy Lock Full-Screen Glass Overlay (with Festive Season Atmosphere) -->
   <div id="privacy-lock-overlay" class="privacy-lock-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="privacy-lock-title">
+    <div id="lock-season-decor" class="hero-season-decor hidden" aria-hidden="true"></div>
     <div class="privacy-lock-card stack-md">
       <img src="/static/assets/art/icon.svg" alt="Life Pause" width="40" height="40">
+      <span id="lock-season-badge" class="art-chip hidden"></span>
       <div>
         <h3 id="privacy-lock-title">Journal Locked</h3>
         <p class="muted-label">Enter your PIN or use device biometrics to view your reflections.</p>
@@ -1196,8 +1363,8 @@
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.24.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.24.0" defer></script>
-  <script src="/static/js/app.js?v=0.24.0" defer></script>
+  <script src="/static/js/offline.js?v=0.25.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.25.0" defer></script>
+  <script src="/static/js/app.js?v=0.25.0" defer></script>
 </body>
 </html>

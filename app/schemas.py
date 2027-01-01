@@ -225,3 +225,17 @@ class DailyChapterOut(BaseModel):
 class SnapshotImportRequest(BaseModel):
     snapshot: dict[str, Any]
     restore_preferences: bool = False
+
+
+class ThemeArchiveRequest(BaseModel):
+    pillar_id: str = Field(min_length=1, max_length=40)
+
+
+class ThemeRestoreRequest(BaseModel):
+    pillar_id: str = Field(min_length=1, max_length=40)
+
+
+class ThemePermanentDeleteRequest(BaseModel):
+    pillar_id: str = Field(min_length=1, max_length=40)
+    confirm_name: str = Field(min_length=1, max_length=60)
+    password: Optional[str] = Field(default=None, max_length=128)

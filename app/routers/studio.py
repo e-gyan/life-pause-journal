@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -15,7 +15,14 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import User
 from app.routers.deps import get_current_user
-from app.schemas import FestiveSeasonGuideRequest, StudioUpdateRequest
+from app.schemas import (
+    FestiveSeasonGuideRequest,
+    StudioUpdateRequest,
+    ThemeArchiveRequest,
+    ThemePermanentDeleteRequest,
+    ThemeRestoreRequest,
+)
+from app.security import verify_password
 from app.services.compliance import record_audit
 from app.services.defaults import (
     default_user_studio_config,
@@ -160,3 +167,122 @@ async def upload_custom_banner(
     await record_audit(db, user_id=user.id, action="upload", resource="banner", detail="Custom cover uploaded.")
     await db.commit()
     return {"banner_url": url}
+
+
+@router.post("/themes/archive")
+async def archive_life_theme(
+    payload: ThemeArchiveRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Archive an active Life Theme safely instead of immediately deleting it."""
+    active = list(user.pillars_config or load_default_pillars())
+    if len(active) <= 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Keep at least 1 active life theme.",
+        )
+    target = next((p for p in active if p.get("id") == payload.pillar_id), None)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Life theme not found.")
+
+    next_active = [p for p in active if p.get("id") != payload.pillar_id]
+    studio = dict(user.studio_config or default_user_studio_config())
+    archived = list(studio.get("archived_pillars") or [])
+    archived = [a for a in archived if a.get("id") != payload.pillar_id]
+    archived_item = dict(target)
+    archived_item["archived_at"] = datetime.now(timezone.utc).isoformat()
+    archived.insert(0, archived_item)
+    studio["archived_pillars"] = archived
+
+    user.pillars_config = next_active
+    user.studio_config = studio
+    await record_audit(
+        db,
+        user_id=user.id,
+        action="archive_theme",
+        resource="studio",
+        detail=f"Archived life theme '{target.get('name', payload.pillar_id)}'.",
+    )
+    await db.commit()
+    invalidate_user_cache(user.id)
+    return {"pillars_config": user.pillars_config, "studio_config": user.studio_config}
+
+
+@router.post("/themes/restore")
+async def restore_life_theme(
+    payload: ThemeRestoreRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Restore an archived Life Theme back into active themes cleanly."""
+    studio = dict(user.studio_config or default_user_studio_config())
+    archived = list(studio.get("archived_pillars") or [])
+    target = next((a for a in archived if a.get("id") == payload.pillar_id), None)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Archived life theme not found.")
+
+    next_archived = [a for a in archived if a.get("id") != payload.pillar_id]
+    studio["archived_pillars"] = next_archived
+
+    active = list(user.pillars_config or load_default_pillars())
+    if not any(p.get("id") == payload.pillar_id for p in active):
+        restored = {k: v for k, v in target.items() if k != "archived_at"}
+        active.append(restored)
+
+    user.pillars_config = _normalize_pillars(active)
+    user.studio_config = studio
+    await record_audit(
+        db,
+        user_id=user.id,
+        action="restore_theme",
+        resource="studio",
+        detail=f"Restored life theme '{target.get('name', payload.pillar_id)}'.",
+    )
+    await db.commit()
+    invalidate_user_cache(user.id)
+    return {"pillars_config": user.pillars_config, "studio_config": user.studio_config}
+
+
+@router.post("/themes/permanent-delete")
+async def permanent_delete_life_theme(
+    payload: ThemePermanentDeleteRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Permanently delete an archived Life Theme after security name and optional password verification."""
+    studio = dict(user.studio_config or default_user_studio_config())
+    archived = list(studio.get("archived_pillars") or [])
+    target = next((a for a in archived if a.get("id") == payload.pillar_id), None)
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Archive this life theme first before permanent deletion.",
+        )
+
+    expected_name = str(target.get("name") or "").strip().lower()
+    if payload.confirm_name.strip().lower() != expected_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Confirmation name did not match the archived life theme.",
+        )
+
+    if payload.password is not None and payload.password.strip():
+        if not verify_password(payload.password, user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account password verification failed.",
+            )
+
+    studio["archived_pillars"] = [a for a in archived if a.get("id") != payload.pillar_id]
+    user.studio_config = studio
+    await record_audit(
+        db,
+        user_id=user.id,
+        action="permanent_delete_theme",
+        resource="studio",
+        detail=f"Permanently deleted archived life theme '{target.get('name', payload.pillar_id)}'.",
+    )
+    await db.commit()
+    invalidate_user_cache(user.id)
+    return {"pillars_config": user.pillars_config, "studio_config": user.studio_config}
