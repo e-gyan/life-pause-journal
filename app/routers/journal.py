@@ -47,6 +47,12 @@ from app.services.extractor import (
 )
 from app.services.fast_cache import cache_get, cache_set, invalidate_user_cache
 from app.services.memory import generate_living_theme_brief, upsert_capture_embedding
+from app.services.mysword import (
+    delete_user_mysword_module,
+    list_mysword_modules,
+    lookup_mysword_dictionary,
+    save_user_mysword_module,
+)
 from app.services.scripture import fetch_scripture_with_optional_compare, list_bible_versions
 from app.services.storage import put_user_media
 
@@ -141,10 +147,15 @@ async def _get_or_create_chapter(db: AsyncSession, user_id: str, entry_date: dat
 
 @router.get("/scripture/versions")
 async def get_scripture_versions(
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> dict:
-    """Return all supported Bible translations and whether each is ready for inline display."""
-    return {"versions": list_bible_versions()}
+    """Return all supported Bible translations (including offline MySword .bbl) and installed .dct dictionaries."""
+    mods = await list_mysword_modules(user.id)
+    return {
+        "versions": list_bible_versions(user_id=user.id),
+        "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
+        "modules": [m.to_public_dict() for m in mods],
+    }
 
 
 @router.get("/scripture")
@@ -152,17 +163,91 @@ async def lookup_scripture_passage(
     ref: str = Query(min_length=2, max_length=80),
     version: str = Query(default="BSB", max_length=16),
     compare_version: Optional[str] = Query(default=None, max_length=16),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> dict:
-    """Fetch a scripture passage in one or two Bible versions (zero journal text or PII ever sent externally)."""
+    """Fetch a scripture passage from offline MySword .bbl modules first, then cloud APIs (zero journal PII ever leaves)."""
     try:
-        return await fetch_scripture_with_optional_compare(
+        data = await fetch_scripture_with_optional_compare(
             ref,
             version=version,
             compare_version=compare_version,
+            user_id=user.id,
         )
+        mods = await list_mysword_modules(user.id)
+        data["dictionaries"] = [m.to_public_dict() for m in mods if m.module_type == "dictionary"]
+        return data
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.get("/scripture/modules")
+async def get_mysword_modules(
+    user: User = Depends(get_current_user),
+) -> dict:
+    """List tenant-private uploaded and local folder MySword .bbl.mybible and .dct.mybible modules."""
+    mods = await list_mysword_modules(user.id)
+    return {
+        "modules": [m.to_public_dict() for m in mods],
+        "versions": list_bible_versions(user_id=user.id),
+        "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
+    }
+
+
+@router.post("/scripture/modules/upload", status_code=status.HTTP_201_CREATED)
+async def upload_mysword_module(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Upload a private tenant-isolated MySword Bible (.bbl.mybible) or Dictionary (.dct.mybible) SQLite module."""
+    payload = await file.read()
+    try:
+        saved = await save_user_mysword_module(user.id, file.filename or "module.mybible", payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    mods = await list_mysword_modules(user.id)
+    return {
+        "module": saved.to_public_dict(),
+        "modules": [m.to_public_dict() for m in mods],
+        "versions": list_bible_versions(user_id=user.id),
+        "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
+    }
+
+
+@router.delete("/scripture/modules/{module_id}")
+async def remove_mysword_module(
+    module_id: str,
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Remove a user's privately uploaded MySword module."""
+    deleted = await delete_user_mysword_module(user.id, module_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Module not found or managed via the local server folder.",
+        )
+    mods = await list_mysword_modules(user.id)
+    return {
+        "status": "deleted",
+        "modules": [m.to_public_dict() for m in mods],
+        "versions": list_bible_versions(user_id=user.id),
+        "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
+    }
+
+
+@router.get("/scripture/dictionary")
+async def search_mysword_dictionary(
+    q: str = Query(min_length=1, max_length=80),
+    module: Optional[str] = Query(default=None, max_length=24),
+    limit: int = Query(default=15, ge=1, le=30),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Look up words, topics, or Strong's numbers (e.g. G25, H430, grace) in installed .dct.mybible modules."""
+    return await lookup_mysword_dictionary(
+        user_id=user.id,
+        query=q,
+        module_code=module,
+        limit=limit,
+    )
 
 
 @router.get("/rhythm-brief")

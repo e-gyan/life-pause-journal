@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.28.1">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.29.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -855,6 +855,28 @@ Later meditated on 15:5-8 and 16:2 as well.
               </label>
               <div id="scripture-live-preview" class="season-guide-note formatted-body"></div>
             </div>
+
+            <div class="privacy-section stack-sm">
+              <div class="card-header">
+                <div>
+                  <h4>5. Offline MySword Modules (.bbl.mybible and .dct.mybible)</h4>
+                  <p class="muted-label">Import your personal MySword Bible (<code>.bbl.mybible</code>) and Dictionary or Lexicon (<code>.dct.mybible</code>) SQLite files for instant offline reading and word study. Uploads stay strictly private to your account; self-hosted folders also scan <code>data/bible_modules/</code>.</p>
+                </div>
+                <span id="mysword-module-count" class="art-chip">0 installed</span>
+              </div>
+
+              <div class="btn-group">
+                <label class="btn btn-secondary btn-sm file-btn">
+                  Upload .bbl or .dct Module
+                  <input type="file" id="mysword-module-upload" accept=".mybible,.sqlite,.sqlite3" hidden>
+                </label>
+                <button type="button" id="btn-mysword-refresh" class="btn btn-soft btn-sm">Refresh Modules</button>
+              </div>
+
+              <div id="mysword-modules-list" class="stack-sm">
+                <p class="muted-label">No offline MySword modules installed yet.</p>
+              </div>
+            </div>
           </article>
 
           <article class="card stack-md hub-panel hidden" data-studio-view="surfaces">
@@ -1506,26 +1528,47 @@ Later meditated on 15:5-8 and 16:2 as well.
         </div>
       </div>
 
-      <form id="scripture-lookup-form" class="inline-add">
-        <input type="text" id="scripture-ref-input" maxlength="80" placeholder="e.g. John 16:2-5, Psalm 23:1-4, 1 Cor 13:4-7">
-        <button type="submit" class="btn btn-secondary btn-sm">Read</button>
-      </form>
-
-      <div id="scripture-version-pills" class="scripture-version-pills" role="tablist" aria-label="Bible versions"></div>
-
-      <div id="scripture-compare-bar" class="scripture-compare-bar hidden">
-        <span class="muted-label"><strong>Compare with:</strong></span>
-        <select id="scripture-compare-select" aria-label="Comparison Bible version"></select>
+      <div class="segmented" id="scripture-modal-tabs" role="tablist" aria-label="Scripture Reader Mode">
+        <button type="button" class="seg-btn active" data-scripture-tab="verses">Verses</button>
+        <button type="button" class="seg-btn" data-scripture-tab="dictionary">Dictionary (.dct)</button>
       </div>
 
-      <div id="scripture-reader-body" class="scripture-reader-body">
-        <p class="muted-label">Loading passage...</p>
+      <div id="scripture-verses-panel" class="stack-sm">
+        <form id="scripture-lookup-form" class="inline-add">
+          <input type="text" id="scripture-ref-input" maxlength="80" placeholder="e.g. John 16:2-5, Job 33:4, 1 Cor 13:4-7">
+          <button type="submit" class="btn btn-secondary btn-sm">Read</button>
+        </form>
+
+        <div id="scripture-version-pills" class="scripture-version-pills" role="tablist" aria-label="Bible versions"></div>
+
+        <div id="scripture-compare-bar" class="scripture-compare-bar hidden">
+          <span class="muted-label"><strong>Compare with:</strong></span>
+          <select id="scripture-compare-select" aria-label="Comparison Bible version"></select>
+        </div>
+
+        <div id="scripture-reader-body" class="scripture-reader-body">
+          <p class="muted-label">Loading passage...</p>
+        </div>
+
+        <div class="modal-actions scripture-modal-footer">
+          <button type="button" id="btn-scripture-copy" class="btn btn-soft btn-sm">Copy Verse</button>
+          <button type="button" id="btn-scripture-insert" class="btn btn-secondary btn-sm">Insert Into Entry</button>
+          <a id="scripture-bg-link" class="btn btn-primary btn-sm" href="https://www.biblegateway.com/" target="_blank" rel="noopener noreferrer">Open on Bible Gateway →</a>
+        </div>
       </div>
 
-      <div class="modal-actions scripture-modal-footer">
-        <button type="button" id="btn-scripture-copy" class="btn btn-soft btn-sm">Copy Verse</button>
-        <button type="button" id="btn-scripture-insert" class="btn btn-secondary btn-sm">Insert Into Entry</button>
-        <a id="scripture-bg-link" class="btn btn-primary btn-sm" href="https://www.biblegateway.com/" target="_blank" rel="noopener noreferrer">Open on Bible Gateway →</a>
+      <div id="scripture-dict-panel" class="stack-sm hidden">
+        <form id="scripture-dict-form" class="inline-add">
+          <input type="text" id="scripture-dict-input" maxlength="80" placeholder="Search word, topic, or Strong's (e.g. grace, shepherd, G25, H430)">
+          <button type="submit" class="btn btn-secondary btn-sm">Look Up</button>
+        </form>
+
+        <div id="scripture-dict-pills" class="scripture-version-pills" aria-label="Installed MySword dictionaries"></div>
+        <div id="scripture-dict-quickwords" class="chip-row hidden"></div>
+
+        <div id="scripture-dict-body" class="stack-sm">
+          <p class="muted-label">Search any word or Strong's number across your installed .dct.mybible dictionaries.</p>
+        </div>
       </div>
     </div>
   </div>
@@ -1551,8 +1594,8 @@ Later meditated on 15:5-8 and 16:2 as well.
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.28.1" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.28.1" defer></script>
-  <script src="/static/js/app.js?v=0.28.1" defer></script>
+  <script src="/static/js/offline.js?v=0.29.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.29.0" defer></script>
+  <script src="/static/js/app.js?v=0.29.0" defer></script>
 </body>
 </html>

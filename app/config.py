@@ -156,7 +156,9 @@ class Settings(BaseSettings):
     config_dir: Path = ROOT_DIR / "config"
     data_dir: Path = ROOT_DIR / "data"
     upload_dir: Path = ROOT_DIR / "data" / "uploads"
+    bible_modules_dir: Path = ROOT_DIR / "data" / "bible_modules"
     max_upload_mb: int = 15
+    max_bible_module_mb: int = 35
 
     # Demo Setup (strictly disabled when APP_ENV=production)
     enable_demo_seed: bool = True
@@ -204,6 +206,7 @@ class Settings(BaseSettings):
     def ensure_directories(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.upload_dir.mkdir(parents=True, exist_ok=True)
+        self.bible_modules_dir.mkdir(parents=True, exist_ok=True)
 
     def _load_or_create_dev_secrets(self) -> dict[str, str]:
         if self.app_env.lower() == "production":

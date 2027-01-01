@@ -1796,7 +1796,10 @@ function switchView(viewName) {
   }
   if (viewName === "analytics") loadPersonalAnalytics();
   if (viewName === "business") loadBusinessCockpit();
-  if (viewName === "studio") renderDesignStudio();
+  if (viewName === "studio") {
+    renderDesignStudio();
+    loadMySwordModules();
+  }
 }
 
 /* Daily Chapter and Stream */
@@ -2133,8 +2136,260 @@ const scriptureReaderState = {
   compareOn: false,
   compareVersion: "KJV",
   versions: DEFAULT_BIBLE_VERSIONS.slice(),
+  dictionaries: [],
+  modules: [],
+  activeTab: "verses",
+  selectedDict: "ALL",
+  dictQuery: "",
   lastPrimary: null,
+  lastDictEntries: [],
 };
+
+const DICT_STOPWORDS = new Set([
+  "that", "this", "with", "from", "they", "them", "their", "there", "these", "those",
+  "have", "will", "shall", "were", "been", "being", "into", "unto", "upon", "also",
+  "then", "than", "when", "what", "which", "whom", "whose", "because", "before",
+  "after", "about", "again", "against", "your", "yours", "mine", "ours", "himself",
+  "herself", "itself", "themselves", "very", "more", "most", "much", "many", "some",
+  "such", "only", "even", "ever", "never", "neither", "either", "both", "each",
+]);
+
+function syncDefaultBibleVersionSelect() {
+  const sel = $("scripture-default-version");
+  if (!sel) return;
+  const scrCfg = getScriptureStyle(state.user && state.user.studio_config);
+  const current = scrCfg.default_version || sel.value || "BSB";
+  sel.innerHTML = scriptureReaderState.versions
+    .map((v) => {
+      const tag = v.offline_ready
+        ? "Offline MySword"
+        : v.inline_ready
+          ? "Instant Inline"
+          : "Bible Gateway / Key";
+      return `<option value="${escapeHtml(v.code)}" ${v.code === current ? "selected" : ""}>${escapeHtml(v.code)} ; ${escapeHtml(v.name)} (${tag})</option>`;
+    })
+    .join("");
+  if ([...sel.options].some((o) => o.value === current)) {
+    sel.value = current;
+  }
+}
+
+function renderMySwordModulesPanel() {
+  const host = $("mysword-modules-list");
+  const countPill = $("mysword-module-count");
+  const mods = scriptureReaderState.modules || [];
+  if (countPill) {
+    const bCount = mods.filter((m) => m.module_type === "bible").length;
+    const dCount = mods.filter((m) => m.module_type === "dictionary").length;
+    countPill.textContent = mods.length
+      ? `${bCount} Bible ; ${dCount} Dict`
+      : "0 installed";
+  }
+  syncDefaultBibleVersionSelect();
+  if (!host) return;
+  if (!mods.length) {
+    host.innerHTML = '<p class="muted-label">No offline MySword modules installed yet. Upload a <code>.bbl.mybible</code> Bible or <code>.dct.mybible</code> Dictionary above, or place files in <code>data/bible_modules/</code>.</p>';
+    return;
+  }
+  host.innerHTML = mods
+    .map((m) => {
+      const typeLabel = m.module_type === "bible" ? "Bible (.bbl)" : "Dictionary (.dct)";
+      const scopeLabel = m.scope === "private" ? "Private Upload" : "Local Folder";
+      const unitLabel = m.module_type === "bible" ? "verses" : "entries";
+      return `
+        <div class="mysword-module-row">
+          <div class="mysword-module-meta">
+            <div class="btn-group">
+              <strong>${escapeHtml(m.code)}</strong>
+              <span class="art-chip">${typeLabel}</span>
+              <span class="art-chip">${scopeLabel}</span>
+              ${m.has_strongs ? '<span class="art-chip">Strong\'s</span>' : ""}
+            </div>
+            <div class="muted-label">${escapeHtml(m.name)} ; ${Number(m.entry_count || 0).toLocaleString()} ${unitLabel} ; ${escapeHtml(m.size_kb)} KB</div>
+          </div>
+          <div class="btn-group">
+            ${m.module_type === "dictionary" ? `<button type="button" class="btn btn-soft btn-sm" data-open-dict-mod="${escapeHtml(m.code)}">Search</button>` : ""}
+            ${m.removable ? `<button type="button" class="btn btn-ghost btn-sm" data-del-mysword="${escapeHtml(m.id)}">Remove</button>` : ""}
+          </div>
+        </div>`;
+    })
+    .join("");
+}
+
+async function loadMySwordModules(showToast = false) {
+  if (!state.user) return;
+  try {
+    const data = await api("/api/journal/scripture/modules");
+    if (Array.isArray(data.modules)) scriptureReaderState.modules = data.modules;
+    if (Array.isArray(data.versions) && data.versions.length) scriptureReaderState.versions = data.versions;
+    if (Array.isArray(data.dictionaries)) scriptureReaderState.dictionaries = data.dictionaries;
+    renderMySwordModulesPanel();
+    renderScriptureVersionControls();
+    renderScriptureDictPills();
+    if (showToast) toast(`Detected ${scriptureReaderState.modules.length} offline MySword module(s).`);
+  } catch (err) {
+    if (showToast) toast(err.message);
+  }
+}
+
+function setScriptureModalTab(tabName) {
+  const tab = tabName === "dictionary" ? "dictionary" : "verses";
+  scriptureReaderState.activeTab = tab;
+  document.querySelectorAll("#scripture-modal-tabs [data-scripture-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.scriptureTab === tab);
+  });
+  if ($("scripture-verses-panel")) $("scripture-verses-panel").classList.toggle("hidden", tab !== "verses");
+  if ($("scripture-dict-panel")) $("scripture-dict-panel").classList.toggle("hidden", tab !== "dictionary");
+  if ($("btn-scripture-compare")) $("btn-scripture-compare").classList.toggle("hidden", tab !== "verses");
+
+  if (tab === "dictionary") {
+    renderScriptureDictPills();
+    renderScriptureDictQuickWords();
+    if ($("scripture-modal-subtitle")) {
+      $("scripture-modal-subtitle").textContent = scriptureReaderState.dictionaries.length
+        ? "Search words, topics, or Strong's numbers offline from your .dct.mybible dictionaries."
+        : "Upload a .dct.mybible dictionary in Design Studio to unlock instant offline word study.";
+    }
+    if ($("scripture-dict-input") && !$("scripture-dict-input").value.trim() && scriptureReaderState.dictQuery) {
+      $("scripture-dict-input").value = scriptureReaderState.dictQuery;
+    }
+    if (!scriptureReaderState.dictionaries.length) {
+      renderEmptyDictState();
+    } else if ($("scripture-dict-input")) {
+      $("scripture-dict-input").focus();
+    }
+  } else if ($("scripture-modal-subtitle")) {
+    $("scripture-modal-subtitle").textContent = scriptureReaderState.compareOn
+      ? `Comparing ${scriptureReaderState.version} and ${scriptureReaderState.compareVersion}`
+      : "Tap any version pill to switch translations instantly.";
+  }
+}
+
+function renderScriptureDictPills() {
+  const host = $("scripture-dict-pills");
+  if (!host) return;
+  const dicts = scriptureReaderState.dictionaries || [];
+  if (!dicts.length) {
+    host.innerHTML = "";
+    return;
+  }
+  const pills = [{ code: "ALL", name: "All Installed Dictionaries" }, ...dicts];
+  host.innerHTML = pills
+    .map(
+      (d) => `
+      <button type="button" class="version-pill-btn ${d.code === scriptureReaderState.selectedDict ? "active" : ""}" data-dict-mod="${escapeHtml(d.code)}" title="${escapeHtml(d.name)}">
+        <span class="version-live-dot" aria-hidden="true"></span>
+        <span>${escapeHtml(d.code === "ALL" ? "All Dictionaries" : d.code)}</span>
+      </button>`
+    )
+    .join("");
+}
+
+function renderScriptureDictQuickWords() {
+  const host = $("scripture-dict-quickwords");
+  if (!host) return;
+  const p = scriptureReaderState.lastPrimary;
+  const src = (p && p.available_inline && p.text) ? p : (p && p.fallback_passage);
+  const chips = [];
+  if (src && Array.isArray(src.strongs)) {
+    src.strongs.slice(0, 6).forEach((s) => chips.push(s));
+  }
+  if (src && src.text) {
+    const words = String(src.text).match(/[A-Za-z]{4,18}/g) || [];
+    for (const w of words) {
+      const low = w.toLowerCase();
+      if (DICT_STOPWORDS.has(low)) continue;
+      if (!chips.some((c) => c.toLowerCase() === low)) {
+        chips.push(w);
+      }
+      if (chips.length >= 10) break;
+    }
+  }
+  if (!chips.length) {
+    host.classList.add("hidden");
+    host.innerHTML = "";
+    return;
+  }
+  host.classList.remove("hidden");
+  host.innerHTML = `<span class="muted-label">From passage:</span>` + chips
+    .map((w) => `<button type="button" class="strongs-chip" data-lookup-dict="${escapeHtml(w)}">${escapeHtml(w)}</button>`)
+    .join("");
+}
+
+function renderEmptyDictState() {
+  const body = $("scripture-dict-body");
+  if (!body) return;
+  body.innerHTML = `
+    <div class="scripture-licensed-box">
+      <div><strong>No MySword Dictionary (.dct.mybible) installed yet.</strong></div>
+      <div class="muted-label">Upload any personal <code>.dct.mybible</code> lexicon or Bible dictionary (such as Strong's, Easton's, Vine's, or ISBE) in Design Studio -> Scripture Design, or drop it into <code>data/bible_modules/</code>.</div>
+      <div class="btn-group">
+        <button type="button" class="btn btn-primary btn-sm" data-go-studio-scripture="true">Upload .dct Module in Studio</button>
+      </div>
+    </div>`;
+}
+
+async function searchScriptureDictionary(rawQuery) {
+  const body = $("scripture-dict-body");
+  if (!body) return;
+  const q = String(rawQuery || "").trim();
+  scriptureReaderState.dictQuery = q;
+  if ($("scripture-dict-input")) $("scripture-dict-input").value = q;
+  if (!q) {
+    if (!scriptureReaderState.dictionaries.length) renderEmptyDictState();
+    else body.innerHTML = '<p class="muted-label">Enter a word, topic, or Strong\'s number (such as <strong>grace</strong>, <strong>G25</strong>, or <strong>H430</strong>).</p>';
+    return;
+  }
+
+  body.innerHTML = `<p class="muted-label">Looking up "${escapeHtml(q)}"...</p>`;
+  const modParam = scriptureReaderState.selectedDict && scriptureReaderState.selectedDict !== "ALL"
+    ? `&module=${encodeURIComponent(scriptureReaderState.selectedDict)}`
+    : "";
+  try {
+    const data = await api(`/api/journal/scripture/dictionary?q=${encodeURIComponent(q)}${modParam}`);
+    if (Array.isArray(data.dictionaries)) {
+      scriptureReaderState.dictionaries = data.dictionaries;
+      renderScriptureDictPills();
+    }
+    const entries = data.entries || [];
+    scriptureReaderState.lastDictEntries = entries;
+
+    if (!scriptureReaderState.dictionaries.length) {
+      renderEmptyDictState();
+      return;
+    }
+    if (!entries.length) {
+      body.innerHTML = `<p class="muted-label">No dictionary entry matched <strong>${escapeHtml(q)}</strong>. Try a root word or Strong's code like <strong>G25</strong> or <strong>H430</strong>.</p>`;
+      return;
+    }
+
+    body.innerHTML = entries
+      .map((item, idx) => {
+        const paras = (item.paragraphs || []).map((p) => `<p>${escapeHtml(p)}</p>`).join("");
+        const strongChips = (item.related_strongs || []).length
+          ? `<div class="strongs-chip-row"><span class="muted-label">Related:</span>${item.related_strongs
+              .map((s) => `<button type="button" class="strongs-chip" data-lookup-dict="${escapeHtml(s)}">${escapeHtml(s)}</button>`)
+              .join("")}</div>`
+          : "";
+        return `
+          <div class="dict-entry-card">
+            <div class="card-header">
+              <strong>${escapeHtml(item.word)}</strong>
+              <span class="art-chip">${escapeHtml(item.module_code)} ; ${escapeHtml(item.module_name)}</span>
+            </div>
+            <div class="dict-entry-body">${paras}</div>
+            ${strongChips}
+            <div class="btn-group">
+              <button type="button" class="btn btn-soft btn-sm" data-copy-dict="${idx}">Copy Definition</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-insert-dict="${idx}">Insert Note</button>
+            </div>
+          </div>`;
+      })
+      .join("");
+  } catch (err) {
+    body.innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
+  }
+}
 
 function renderScriptureVersionControls() {
   const pillsHost = $("scripture-version-pills");
@@ -2142,7 +2397,7 @@ function renderScriptureVersionControls() {
     pillsHost.innerHTML = scriptureReaderState.versions
       .map(
         (v) => `
-        <button type="button" class="version-pill-btn ${v.code === scriptureReaderState.version ? "active" : ""}" data-scripture-ver="${escapeHtml(v.code)}" title="${escapeHtml(v.name)}${v.inline_ready ? " (Instant inline)" : " (Bible Gateway or API key)"}">
+        <button type="button" class="version-pill-btn ${v.code === scriptureReaderState.version ? "active" : ""}" data-scripture-ver="${escapeHtml(v.code)}" title="${escapeHtml(v.name)}${v.offline_ready ? " (Offline MySword module)" : v.inline_ready ? " (Instant inline)" : " (Bible Gateway or API key)"}">
           ${v.inline_ready ? '<span class="version-live-dot" aria-hidden="true"></span>' : ""}
           <span>${escapeHtml(v.code)}</span>
         </button>`
@@ -2169,15 +2424,25 @@ function renderSingleScripturePane(passage) {
   const versesHtml = (passage.verses || [])
     .map((v) => `<span><sup class="verse-num">${escapeHtml(v.number)}</sup>${escapeHtml(v.text)} </span>`)
     .join("");
+  const strongsBar = Array.isArray(passage.strongs) && passage.strongs.length
+    ? `<div class="strongs-chip-row"><span class="muted-label">Strong's:</span>${passage.strongs
+        .slice(0, 12)
+        .map((s) => `<button type="button" class="strongs-chip" data-lookup-dict="${escapeHtml(s)}" title="Look up ${escapeHtml(s)} in .dct dictionary">${escapeHtml(s)}</button>`)
+        .join("")}</div>`
+    : "";
 
   if (passage.available_inline && versesHtml) {
     return `
       <div class="scripture-passage-pane">
         <div class="card-header">
           <strong>${escapeHtml(passage.reference)} (${escapeHtml(passage.version)})</strong>
-          <span class="art-chip">${escapeHtml(passage.version_name || passage.version)}</span>
+          <div class="btn-group">
+            ${passage.provider === "mysword-local" ? '<span class="art-chip">Offline MySword</span>' : ""}
+            <span class="art-chip">${escapeHtml(passage.version_name || passage.version)}</span>
+          </div>
         </div>
         <div class="scripture-verses-text">${versesHtml}</div>
+        ${strongsBar}
         <div class="muted-label">${escapeHtml(passage.attribution || "")}</div>
       </div>`;
   }
@@ -2198,6 +2463,7 @@ function renderSingleScripturePane(passage) {
         <div class="btn-group">
           <a class="btn btn-primary btn-sm" href="${escapeHtml(passage.bible_gateway_url || "https://www.biblegateway.com/")}" target="_blank" rel="noopener noreferrer">Read ${escapeHtml(passage.version)} on Bible Gateway →</a>
           <button type="button" class="btn btn-soft btn-sm" data-scripture-ver="BSB">Switch to BSB Inline</button>
+          <button type="button" class="btn btn-soft btn-sm" data-go-studio-scripture="true">Upload .bbl Module</button>
         </div>
       </div>
       ${fbVerses ? `
@@ -2243,6 +2509,11 @@ async function fetchAndRenderScriptureReader() {
     if (Array.isArray(data.versions) && data.versions.length) {
       scriptureReaderState.versions = data.versions;
       renderScriptureVersionControls();
+      syncDefaultBibleVersionSelect();
+    }
+    if (Array.isArray(data.dictionaries)) {
+      scriptureReaderState.dictionaries = data.dictionaries;
+      renderScriptureDictPills();
     }
     const primary = data.primary;
     const comparison = data.comparison;
@@ -2257,13 +2528,14 @@ async function fetchAndRenderScriptureReader() {
     }
     body.classList.toggle("compare-active", Boolean(scriptureReaderState.compareOn && comparison));
     body.innerHTML = renderSingleScripturePane(primary) + (comparison ? renderSingleScripturePane(comparison) : "");
+    renderScriptureDictQuickWords();
   } catch (err) {
     body.classList.remove("compare-active");
     body.innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
   }
 }
 
-function openScriptureModal(rawCitation) {
+function openScriptureModal(rawCitation, initialTab = "verses", initialDictQuery = "") {
   const modal = $("scripture-modal");
   if (!modal) return;
   const scrCfg = getScriptureStyle(state.user && state.user.studio_config);
@@ -2272,7 +2544,13 @@ function openScriptureModal(rawCitation) {
   scriptureReaderState.compareVersion = scriptureReaderState.version === "KJV" ? "BSB" : "KJV";
   if ($("scripture-ref-input")) $("scripture-ref-input").value = scriptureReaderState.ref;
   modal.classList.remove("hidden");
-  fetchAndRenderScriptureReader();
+  setScriptureModalTab(initialTab);
+  if (initialTab === "dictionary") {
+    if (initialDictQuery) searchScriptureDictionary(initialDictQuery);
+    else loadMySwordModules();
+  } else {
+    fetchAndRenderScriptureReader();
+  }
 }
 
 function closeScriptureModal() {
@@ -7073,9 +7351,121 @@ function bindEvents() {
     const verBtn = ev.target.closest("[data-scripture-ver]");
     if (verBtn && $("scripture-modal") && !$("scripture-modal").classList.contains("hidden")) {
       scriptureReaderState.version = verBtn.dataset.scriptureVer;
+      setScriptureModalTab("verses");
       fetchAndRenderScriptureReader();
+      return;
+    }
+    const tabBtn = ev.target.closest("[data-scripture-tab]");
+    if (tabBtn && $("scripture-modal") && !$("scripture-modal").classList.contains("hidden")) {
+      setScriptureModalTab(tabBtn.dataset.scriptureTab);
+      return;
+    }
+    const dictModBtn = ev.target.closest("[data-dict-mod]");
+    if (dictModBtn && $("scripture-modal") && !$("scripture-modal").classList.contains("hidden")) {
+      scriptureReaderState.selectedDict = dictModBtn.dataset.dictMod;
+      renderScriptureDictPills();
+      if (scriptureReaderState.dictQuery) searchScriptureDictionary(scriptureReaderState.dictQuery);
+      return;
+    }
+    const lookupDictBtn = ev.target.closest("[data-lookup-dict]");
+    if (lookupDictBtn && $("scripture-modal") && !$("scripture-modal").classList.contains("hidden")) {
+      const term = lookupDictBtn.dataset.lookupDict;
+      setScriptureModalTab("dictionary");
+      searchScriptureDictionary(term);
+      return;
+    }
+    const copyDictBtn = ev.target.closest("[data-copy-dict]");
+    if (copyDictBtn) {
+      const item = scriptureReaderState.lastDictEntries[parseInt(copyDictBtn.dataset.copyDict, 10)];
+      if (item && item.text) {
+        navigator.clipboard.writeText(`${item.word} (${item.module_code}): ${item.text}`).then(
+          () => toast("Dictionary entry copied."),
+          () => toast("Unable to access clipboard.")
+        );
+      }
+      return;
+    }
+    const insertDictBtn = ev.target.closest("[data-insert-dict]");
+    if (insertDictBtn) {
+      const item = scriptureReaderState.lastDictEntries[parseInt(insertDictBtn.dataset.insertDict, 10)];
+      if (item && item.text) {
+        const snippet = `**${item.word}** (${item.module_code}): ${item.text.slice(0, 320)}`;
+        const targetTa = document.querySelector(".edit-capture-textarea") || $("capture-input");
+        if (targetTa) {
+          const cur = targetTa.value.trimEnd();
+          targetTa.value = cur ? `${cur}\n${snippet}` : snippet;
+          targetTa.dispatchEvent(new Event("input"));
+          closeScriptureModal();
+          targetTa.focus();
+          toast(`Inserted ${item.word} study note.`);
+        }
+      }
+      return;
+    }
+    const goStudioScr = ev.target.closest("[data-go-studio-scripture]");
+    if (goStudioScr) {
+      closeScriptureModal();
+      switchView("studio");
+      setHubPanel("studio", "scripture");
+      loadMySwordModules();
+      return;
+    }
+    const openDictMod = ev.target.closest("[data-open-dict-mod]");
+    if (openDictMod) {
+      scriptureReaderState.selectedDict = openDictMod.dataset.openDictMod;
+      openScriptureModal(scriptureReaderState.ref || "", "dictionary");
+      return;
+    }
+    const delMySwordBtn = ev.target.closest("[data-del-mysword]");
+    if (delMySwordBtn) {
+      const mid = delMySwordBtn.dataset.delMysword;
+      if (!window.confirm("Remove this private MySword module from your account?")) return;
+      api(`/api/journal/scripture/modules/${encodeURIComponent(mid)}`, { method: "DELETE" })
+        .then((res) => {
+          scriptureReaderState.modules = res.modules || [];
+          if (Array.isArray(res.versions) && res.versions.length) scriptureReaderState.versions = res.versions;
+          scriptureReaderState.dictionaries = res.dictionaries || [];
+          renderMySwordModulesPanel();
+          renderScriptureVersionControls();
+          toast("MySword module removed.");
+        })
+        .catch((err) => toast(err.message));
+      return;
     }
   });
+  if ($("scripture-dict-form")) {
+    $("scripture-dict-form").onsubmit = (ev) => {
+      ev.preventDefault();
+      const val = ($("scripture-dict-input") && $("scripture-dict-input").value.trim()) || "";
+      searchScriptureDictionary(val);
+    };
+  }
+  if ($("btn-mysword-refresh")) {
+    $("btn-mysword-refresh").onclick = () => loadMySwordModules(true);
+  }
+  if ($("mysword-module-upload")) {
+    $("mysword-module-upload").onchange = async (ev) => {
+      const file = ev.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append("file", file);
+      toast(`Importing ${file.name}...`);
+      try {
+        const res = await api("/api/journal/scripture/modules/upload", { method: "POST", body: fd });
+        scriptureReaderState.modules = res.modules || [];
+        if (Array.isArray(res.versions) && res.versions.length) scriptureReaderState.versions = res.versions;
+        scriptureReaderState.dictionaries = res.dictionaries || [];
+        renderMySwordModulesPanel();
+        renderScriptureVersionControls();
+        const mod = res.module;
+        toast(mod ? `Imported ${mod.code} (${mod.module_type === "bible" ? "Bible" : "Dictionary"}) for instant offline use.` : "MySword module imported.");
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        ev.target.value = "";
+      }
+    };
+  }
   if ($("btn-scripture-close")) $("btn-scripture-close").onclick = closeScriptureModal;
   if ($("scripture-modal")) {
     $("scripture-modal").onclick = (ev) => {

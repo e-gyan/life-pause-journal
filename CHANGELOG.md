@@ -4,6 +4,15 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.29.0] - 2027-01-01
+
+### Added
+- **Offline MySword Bible (`.bbl.mybible`) and Dictionary (`.dct.mybible`) Engine (`app/services/mysword.py`, `app/services/scripture.py`, `app/routers/journal.py`, `app/services/compliance.py`, `templates/index.html`, `static/css/app.css`, `static/js/app.js`):**
+  - Added tenant-isolated private upload (`POST /api/journal/scripture/modules/upload`, `DELETE /api/journal/scripture/modules/{id}`) in **Design Studio -> Scripture Design** alongside local folder auto-discovery (`BIBLE_MODULES_DIR`, defaulting to `data/bible_modules/`).
+  - Supports both classic MySword (`Details` / `Bible` / `Dictionary`) and MyBible (`info` / `verses` / `dictionary`) SQLite schemas, validating SQLite headers and table structure before saving, stripping footnotes and formatting tags, and purging user-uploaded modules on GDPR account erasure.
+  - Prioritizes installed offline `.bbl.mybible` modules first (`< 1 ms`, zero external calls, zero cross-tenant leakage) inside the Scripture Reader and Side-by-Side Compare views, automatically surfacing clickable **Strong's** chips (`H430`, `G4100`, etc.) when present.
+  - Added a dedicated **Dictionary (`.dct`)** tab inside the Scripture Reader modal (`GET /api/journal/scripture/dictionary`) with Strong's zero-padding normalization (`G25` matches `G0025`), quick-tap passage word chips, XSS-safe definition cards, related Strong's cross-links, **Copy Definition**, and **Insert Note**.
+
 ## [0.28.1] - 2027-01-01
 
 ### Fixed

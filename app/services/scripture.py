@@ -12,6 +12,7 @@ from urllib.parse import quote_plus
 import httpx
 
 from app.config import get_settings
+from app.services.mysword import fetch_mysword_passage, list_mysword_modules_sync
 
 # Complete 66-book Bible canonical table: (Canonical Name, USFM 3-letter code, aliases)
 _BOOK_DEFS: list[tuple[str, str, tuple[str, ...]]] = [
@@ -201,26 +202,54 @@ def bible_gateway_url(canonical_ref: str, version_code: str) -> str:
     return f"https://www.biblegateway.com/passage/?search={quote_plus(canonical_ref)}&version={quote_plus(v['bg_code'])}"
 
 
-def list_bible_versions() -> list[dict[str, Any]]:
-    """Return available Bible versions with live inline availability status."""
+def list_bible_versions(user_id: str | None = None) -> list[dict[str, Any]]:
+    """Return available Bible versions (merging installed offline MySword .bbl modules with built-in catalog)."""
     settings = get_settings()
     has_api_bible = bool(settings.api_bible_key.strip())
     has_esv = bool(settings.esv_api_key.strip())
 
+    mysword_bibles: dict[str, Any] = {}
+    for mod in list_mysword_modules_sync(user_id):
+        if mod.module_type == "bible" and mod.code.upper() not in mysword_bibles:
+            mysword_bibles[mod.code.upper()] = mod
+
     out: list[dict[str, Any]] = []
+    seen_codes: set[str] = set()
     for item in BIBLE_VERSIONS:
         code = item["code"]
+        seen_codes.add(code)
+        ms = mysword_bibles.get(code)
         inline_ready = (
-            item["category"] == "open"
+            ms is not None
+            or item["category"] == "open"
             or (code == "ESV" and (has_esv or has_api_bible))
             or (item["category"] == "licensed" and has_api_bible)
         )
         out.append(
             {
                 "code": code,
-                "name": item["name"],
-                "category": item["category"],
+                "name": ms.name if ms is not None else item["name"],
+                "category": "mysword" if ms is not None else item["category"],
                 "inline_ready": inline_ready,
+                "offline_ready": ms is not None,
+                "source": "mysword" if ms is not None else item["category"],
+                "has_strongs": bool(ms.has_strongs) if ms is not None else False,
+            }
+        )
+
+    # Append any custom MySword translations not already in the 14 built-in codes
+    for code, ms in mysword_bibles.items():
+        if code in seen_codes:
+            continue
+        out.append(
+            {
+                "code": ms.code,
+                "name": ms.name,
+                "category": "mysword",
+                "inline_ready": True,
+                "offline_ready": True,
+                "source": "mysword",
+                "has_strongs": bool(ms.has_strongs),
             }
         )
     return out
@@ -445,13 +474,35 @@ async def _fetch_api_bible(parsed: ParsedScriptureRef, version_meta: dict[str, A
     }
 
 
-async def fetch_scripture_passage(raw_ref: str, *, version: str = "BSB") -> dict[str, Any]:
-    """Fetch a scripture passage in the requested Bible version with caching and graceful licensed fallback."""
+async def fetch_scripture_passage(
+    raw_ref: str,
+    *,
+    version: str = "BSB",
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """Fetch a scripture passage: Priority 0 MySword offline SQLite, then API.Bible/ESV, then open APIs and Bible Gateway."""
     parsed = parse_scripture_reference(raw_ref)
     if parsed is None:
         raise ValueError("Enter a Bible reference with book and chapter, such as John 16:2 or John 16:2-5.")
 
     ver_code = str(version or "BSB").strip().upper()
+    bg_url = bible_gateway_url(parsed.canonical_display, ver_code)
+
+    # 0. Priority 0 (< 1 ms, 100% offline): Tenant-private or local MySword .bbl.mybible modules
+    # Never place private user modules into the cross-tenant passage cache.
+    mysword_hit = await fetch_mysword_passage(
+        user_id=user_id,
+        version_code=ver_code,
+        usfm_book=parsed.usfm_book,
+        book_name=parsed.book_name,
+        chapter=parsed.chapter,
+        verses=parsed.verses,
+        canonical_display=parsed.canonical_display,
+        bg_url=bg_url,
+    )
+    if mysword_hit is not None:
+        return mysword_hit
+
     version_meta = _VERSION_BY_CODE.get(ver_code, _VERSION_BY_CODE["BSB"])
     ver_code = version_meta["code"]
 
@@ -518,7 +569,7 @@ async def fetch_scripture_passage(raw_ref: str, *, version: str = "BSB") -> dict
             "requires_api_key": True,
             "message": (
                 f"{version_meta['name']} ({ver_code}) is publisher-licensed. "
-                f"Tap 'Open on Bible Gateway' to read {ver_code} directly, or add {key_hint} in settings for inline loading."
+                f"Tap 'Open on Bible Gateway', upload your private {ver_code} .bbl.mybible module in Studio, or add {key_hint} for inline loading."
             ),
             "attribution": f"{version_meta['name']} ({ver_code}) copyright held by its publisher.",
             "bible_gateway_url": bible_gateway_url(parsed.canonical_display, ver_code),
@@ -535,7 +586,7 @@ async def fetch_scripture_passage(raw_ref: str, *, version: str = "BSB") -> dict
             "provider": "offline-fallback",
             "available_inline": False,
             "requires_api_key": False,
-            "message": f"Unable to reach the Bible service for {parsed.canonical_display} ({ver_code}) right now. Open on Bible Gateway or try again shortly.",
+            "message": f"Unable to reach the Bible service for {parsed.canonical_display} ({ver_code}) right now. Open on Bible Gateway or upload an offline .bbl.mybible module in Studio.",
             "attribution": "",
             "bible_gateway_url": bible_gateway_url(parsed.canonical_display, ver_code),
             "fallback_passage": None,
@@ -552,21 +603,22 @@ async def fetch_scripture_with_optional_compare(
     *,
     version: str = "BSB",
     compare_version: str | None = None,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     """Fetch primary scripture passage and optional side-by-side comparison version in parallel."""
     if compare_version and compare_version.strip().upper() != version.strip().upper():
         primary, comparison = await asyncio.gather(
-            fetch_scripture_passage(raw_ref, version=version),
-            fetch_scripture_passage(raw_ref, version=compare_version),
+            fetch_scripture_passage(raw_ref, version=version, user_id=user_id),
+            fetch_scripture_passage(raw_ref, version=compare_version, user_id=user_id),
         )
         return {
             "primary": primary,
             "comparison": comparison,
-            "versions": list_bible_versions(),
+            "versions": list_bible_versions(user_id=user_id),
         }
-    primary = await fetch_scripture_passage(raw_ref, version=version)
+    primary = await fetch_scripture_passage(raw_ref, version=version, user_id=user_id)
     return {
         "primary": primary,
         "comparison": None,
-        "versions": list_bible_versions(),
+        "versions": list_bible_versions(user_id=user_id),
     }

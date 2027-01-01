@@ -13,6 +13,7 @@ from app.security import generate_wrapped_dek, get_user_vault, get_vault, redact
 from app.services.defaults import load_default_pillars, resolve_privacy_config
 from app.services.extractor import extract_local
 from app.services.fast_cache import invalidate_user_cache
+from app.services.mysword import delete_user_mysword_modules
 from app.services.storage import delete_user_media
 
 
@@ -457,6 +458,7 @@ async def erase_user_account(db: AsyncSession, user: User) -> None:
     user.dek_wrapped = None
     await db.flush()
     await delete_user_media(uid)
+    await delete_user_mysword_modules(uid)
     await db.execute(delete(AuditLog).where(AuditLog.user_id == uid))
     await db.delete(user)
     await db.commit()

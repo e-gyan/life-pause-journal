@@ -2775,6 +2775,181 @@ def test_v028_multi_version_scripture_reader_parser_compare_and_versions(isolate
         assert "ESV" in esv_live["verses"][0]["text"]
 
 
+def test_v029_mysword_bbl_and_dct_upload_local_folder_isolation_and_lookup(isolated_env: Path, monkeypatch) -> None:
+    import sqlite3
+    from app.config import get_settings
+    from app.services import scripture as scr_mod
+
+    base_dir = isolated_env.parent
+    mod_dir = base_dir / "bible_modules"
+    monkeypatch.setenv("BIBLE_MODULES_DIR", str(mod_dir))
+    get_settings.cache_clear()
+    scr_mod._PASSAGE_CACHE.clear()
+
+    def _build_mysword_bbl_bytes(abbr: str, title: str, verses_rows: list[tuple[int, int, int, str]]) -> bytes:
+        p = base_dir / f"tmp_{abbr}.bbl.mybible"
+        if p.exists():
+            p.unlink()
+        conn = sqlite3.connect(str(p))
+        conn.execute("CREATE TABLE Details (Abbreviation TEXT, Title TEXT, Description TEXT, Language TEXT, Strong INT)")
+        conn.execute("INSERT INTO Details VALUES (?, ?, ?, 'eng', 1)", (abbr, title, title))
+        conn.execute("CREATE TABLE Bible (Book INT, Chapter INT, Verse INT, Scripture TEXT)")
+        conn.executemany("INSERT INTO Bible VALUES (?, ?, ?, ?)", verses_rows)
+        conn.commit()
+        conn.close()
+        data = p.read_bytes()
+        p.unlink()
+        return data
+
+    def _build_mysword_dct_bytes(abbr: str, title: str, entries: list[tuple[str, str]]) -> bytes:
+        p = base_dir / f"tmp_{abbr}.dct.mybible"
+        if p.exists():
+            p.unlink()
+        conn = sqlite3.connect(str(p))
+        conn.execute("CREATE TABLE Details (Abbreviation TEXT, Title TEXT, Description TEXT, Language TEXT)")
+        conn.execute("INSERT INTO Details VALUES (?, ?, ?, 'eng')", (abbr, title, title))
+        conn.execute("CREATE TABLE Dictionary (ID INTEGER PRIMARY KEY, Word TEXT, Data TEXT)")
+        conn.executemany("INSERT INTO Dictionary (Word, Data) VALUES (?, ?)", entries)
+        conn.commit()
+        conn.close()
+        data = p.read_bytes()
+        p.unlink()
+        return data
+
+    niv_bytes = _build_mysword_bbl_bytes(
+        "NIV",
+        "New International Version (Personal)",
+        [
+            (18, 33, 4, "The Spirit of God<WH0430> has made me;<RF>Hebrew ruach</Rf> the breath of the Almighty gives me life."),
+            (18, 26, 13, "By his breath the skies became fair; his hand pierced the gliding serpent."),
+            (43, 14, 12, "<FR>Very truly I tell you, whoever believes<WG4100> in me will do the works I have been doing.<Fr>"),
+        ],
+    )
+    strongs_bytes = _build_mysword_dct_bytes(
+        "STRONGS",
+        "Strong's Hebrew and Greek Dictionary",
+        [
+            ("G0025", "<p><b>agapao</b>: to love dearly; see <a href='S:G26'>G26</a>.<script>alert(1)</script></p>"),
+            ("G0026", "<p><b>agape</b>: unconditional selfless love.</p>"),
+            ("H0430", "<p><b>elohim</b>: God, the supreme Creator.</p>"),
+            ("Grace", "<p>Unmerited divine favor and empowering presence.</p>"),
+        ],
+    )
+
+    # Also drop a MyBible-schema Bible and Dictionary directly into BIBLE_MODULES_DIR (local folder mode)
+    mod_dir.mkdir(parents=True, exist_ok=True)
+    local_bbl = mod_dir / "LSV.bbl.mybible"
+    conn = sqlite3.connect(str(local_bbl))
+    conn.execute("CREATE TABLE info (name TEXT, value TEXT)")
+    conn.executemany("INSERT INTO info VALUES (?, ?)", [("abbreviation", "LSV"), ("description", "Literal Standard Version")])
+    conn.execute("CREATE TABLE verses (book_number INT, chapter INT, verse INT, text TEXT)")
+    conn.execute("INSERT INTO verses VALUES (18, 33, 4, 'The Spirit of God has made me, and the breath of the Mighty One quickens me.')")
+    conn.commit()
+    conn.close()
+
+    local_dct = mod_dir / "EASTON.dct.mybible"
+    conn = sqlite3.connect(str(local_dct))
+    conn.execute("CREATE TABLE info (name TEXT, value TEXT)")
+    conn.executemany("INSERT INTO info VALUES (?, ?)", [("abbreviation", "EASTON"), ("description", "Easton Bible Dictionary")])
+    conn.execute("CREATE TABLE dictionary (topic TEXT, definition TEXT)")
+    conn.execute("INSERT INTO dictionary VALUES ('Shepherd', 'One who tends and guides a flock; emblem of divine care.')")
+    conn.commit()
+    conn.close()
+
+    app = create_app()
+    with TestClient(app) as client:
+        html = client.get("/").text
+        assert 'id="mysword-module-upload"' in html
+        assert 'data-scripture-tab="dictionary"' in html
+
+        # Register User A and upload private NIV .bbl and STRONGS .dct modules
+        user_a = _register_user(client, "mysword_a@example.com", "Scholar A")
+        headers_a = {"X-CSRF-Token": user_a["csrf_token"]}
+
+        # Invalid non-SQLite file must be rejected cleanly with 400
+        bad = client.post(
+            "/api/journal/scripture/modules/upload",
+            headers=headers_a,
+            files={"file": ("fake.bbl.mybible", b"not a sqlite database at all" * 10, "application/octet-stream")},
+        )
+        assert bad.status_code == 400
+
+        up_bbl = client.post(
+            "/api/journal/scripture/modules/upload",
+            headers=headers_a,
+            files={"file": ("NIV.bbl.mybible", niv_bytes, "application/octet-stream")},
+        )
+        assert up_bbl.status_code == 201
+        bbl_mod = up_bbl.json()["module"]
+        assert bbl_mod["module_type"] == "bible"
+        assert bbl_mod["code"] == "NIV"
+        assert bbl_mod["has_strongs"] is True
+        assert bbl_mod["removable"] is True
+
+        up_dct = client.post(
+            "/api/journal/scripture/modules/upload",
+            headers=headers_a,
+            files={"file": ("Strongs.dct.mybible", strongs_bytes, "application/octet-stream")},
+        )
+        assert up_dct.status_code == 201
+        dct_mod = up_dct.json()["module"]
+        assert dct_mod["module_type"] == "dictionary"
+        assert dct_mod["code"] == "STRONGS"
+
+        # 1. User A reads NIV offline (< 1ms), footnotes stripped, Strong's extracted
+        niv_read = client.get("/api/journal/scripture?ref=Job+33:4&version=NIV&compare_version=LSV")
+        assert niv_read.status_code == 200
+        niv_data = niv_read.json()
+        assert niv_data["primary"]["provider"] == "mysword-local"
+        assert niv_data["primary"]["available_inline"] is True
+        assert "Hebrew ruach" not in niv_data["primary"]["text"]
+        assert "The Spirit of God has made me" in niv_data["primary"]["text"]
+        assert "H430" in niv_data["primary"]["strongs"]
+        assert niv_data["comparison"]["version"] == "LSV"
+        assert niv_data["comparison"]["provider"] == "mysword-local"
+
+        # 2. Dictionary lookup supports Strong's normalization (G25 -> G0025), XSS stripping, and local folder .dct
+        d_strong = client.get("/api/journal/scripture/dictionary?q=G25").json()
+        assert len(d_strong["entries"]) == 1
+        assert d_strong["entries"][0]["word"] == "G0025"
+        assert "<script>" not in d_strong["entries"][0]["text"]
+        assert "G26" in d_strong["entries"][0]["related_strongs"]
+
+        d_local = client.get("/api/journal/scripture/dictionary?q=shepherd&module=EASTON").json()
+        assert len(d_local["entries"]) == 1
+        assert d_local["entries"][0]["module_code"] == "EASTON"
+        assert "guides a flock" in d_local["entries"][0]["text"]
+
+        # 3. Cannot delete shared local-folder module
+        del_local = client.delete("/api/journal/scripture/modules/l:LSV.bbl.mybible", headers=headers_a)
+        assert del_local.status_code == 404
+
+        # 4. Tenant isolation: User B must NOT see User A's private NIV or STRONGS, but DOES see local folder LSV/EASTON
+        with TestClient(app) as client_b:
+            user_b = _register_user(client_b, "mysword_b@example.com", "Scholar B")
+            headers_b = {"X-CSRF-Token": user_b["csrf_token"]}
+            mods_b = client_b.get("/api/journal/scripture/modules").json()
+            codes_b = {m["code"] for m in mods_b["modules"]}
+            assert "LSV" in codes_b
+            assert "EASTON" in codes_b
+            assert "NIV" not in codes_b
+            assert "STRONGS" not in codes_b
+            # User B cannot delete User A's private module
+            del_cross = client_b.delete(f"/api/journal/scripture/modules/{bbl_mod['id']}", headers=headers_b)
+            assert del_cross.status_code == 404
+
+        # 5. User A deletes NIV module cleanly; GDPR account erasure purges remaining STRONGS file from disk
+        del_ok = client.delete(f"/api/journal/scripture/modules/{bbl_mod['id']}", headers=headers_a)
+        assert del_ok.status_code == 200
+        assert all(m["id"] != bbl_mod["id"] for m in del_ok.json()["modules"])
+
+        erased = client.delete("/api/auth/account", headers=headers_a)
+        assert erased.status_code == 200
+        user_dir = mod_dir / "users" / user_a["id"]
+        assert not user_dir.exists()
+
+
+
 
 
 
