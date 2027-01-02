@@ -152,12 +152,19 @@ async def get_scripture_versions(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Return all supported Bible translations (including durable MySword .bbl) and installed .dct dictionaries."""
+    """Return all supported Bible translations (including Neon daily-pause .bbl) and .dct dictionaries."""
+    settings = get_settings()
     mods = await list_mysword_modules(user.id, db=db)
     return {
         "versions": list_bible_versions(user_id=user.id, modules_override=mods),
         "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
         "modules": [m.to_public_dict() for m in mods],
+        "library_source": {
+            "bucket": settings.neon_library_bucket,
+            "bibles_prefix": settings.neon_bibles_prefix,
+            "dictionaries_prefix": settings.neon_dictionaries_prefix,
+            "enabled": settings.is_object_storage_enabled() and bool(settings.neon_library_bucket.strip()),
+        },
     }
 
 
@@ -191,12 +198,19 @@ async def get_mysword_modules(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """List durable tenant-private uploaded, Neon shared library (daily-pause), and local MySword modules."""
+    """List Bibles and Dictionaries from the shared Neon daily-pause bucket (bibles/ and dictionary/) plus local cache."""
+    settings = get_settings()
     mods = await list_mysword_modules(user.id, db=db, force_refresh=refresh)
     return {
         "modules": [m.to_public_dict() for m in mods],
         "versions": list_bible_versions(user_id=user.id, modules_override=mods),
         "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
+        "library_source": {
+            "bucket": settings.neon_library_bucket,
+            "bibles_prefix": settings.neon_bibles_prefix,
+            "dictionaries_prefix": settings.neon_dictionaries_prefix,
+            "enabled": settings.is_object_storage_enabled() and bool(settings.neon_library_bucket.strip()),
+        },
     }
 
 

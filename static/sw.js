@@ -1,15 +1,15 @@
 /* Life Pause Journal Service Worker: offline-capable app shell and artwork cache. */
-const CACHE_NAME = "life-pause-v0.32.0";
+const CACHE_NAME = "life-pause-v0.32.1";
 const SHELL_ASSETS = [
   "/",
   "/manifest.webmanifest",
-  "/static/css/app.css?v=0.32.0",
-  "/static/js/offline.js?v=0.32.0",
-  "/static/js/mysword-offline.js?v=0.32.0",
+  "/static/css/app.css?v=0.32.1",
+  "/static/js/offline.js?v=0.32.1",
+  "/static/js/mysword-offline.js?v=0.32.1",
   "/static/js/vendor/sql-wasm.js",
   "/static/js/vendor/sql-wasm.wasm",
-  "/static/js/neon-realtime.bundle.js?v=0.32.0",
-  "/static/js/app.js?v=0.32.0",
+  "/static/js/neon-realtime.bundle.js?v=0.32.1",
+  "/static/js/app.js?v=0.32.1",
   "/static/assets/art/icon.svg",
   "/static/assets/art/origami_dawn.jpg",
   "/static/assets/art/kinetic_ink.jpg",

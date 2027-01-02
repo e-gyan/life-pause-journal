@@ -2258,54 +2258,70 @@ function renderMySwordModulesPanel() {
   const host = $("mysword-modules-list");
   const countPill = $("mysword-module-count");
   const mods = scriptureReaderState.modules || [];
+  const bibles = mods.filter((m) => m.module_type === "bible");
+  const dicts = mods.filter((m) => m.module_type === "dictionary");
   if (countPill) {
-    const bCount = mods.filter((m) => m.module_type === "bible").length;
-    const dCount = mods.filter((m) => m.module_type === "dictionary").length;
     countPill.textContent = mods.length
-      ? `${bCount} Bible ; ${dCount} Dict`
-      : "0 installed";
+      ? `${bibles.length} Bibles ; ${dicts.length} Dictionaries`
+      : "0 ready";
   }
   syncDefaultBibleVersionSelect();
   if (!host) return;
   if (!mods.length) {
-    host.innerHTML = '<p class="muted-label">No MySword modules detected yet. Upload a <code>.bbl.mybible</code> Bible or <code>.dct.mybible</code> Dictionary above, or place files in your Neon <code>daily-pause</code> bucket.</p>';
+    host.innerHTML = '<p class="muted-label">No Bibles or Dictionaries found in Neon bucket <code>daily-pause</code> yet. Place <code>.bbl</code> files in <code>daily-pause/bibles/</code> and <code>.dct</code> files in <code>daily-pause/dictionary/</code>, then tap <strong>Sync Neon Library</strong>.</p>';
     return;
   }
-  host.innerHTML = mods
-    .map((m) => {
-      const typeLabel = m.module_type === "bible" ? "Bible (.bbl)" : "Dictionary (.dct)";
-      const scopeLabel =
-        m.scope === "library"
-          ? "Neon Library"
-          : m.scope === "private" && m.storage_backend === "neon_object_storage"
-            ? "Cloud Synced"
-            : (m.scope === "private" ? "Private Local" : "Local Folder");
-      const isSavedOnDevice = scriptureReaderState.deviceOfflineMap.has(m.id);
-      const countText = Number(m.entry_count || 0) > 0
-        ? ` ; ${Number(m.entry_count).toLocaleString()} ${m.module_type === "bible" ? "verses" : "entries"}`
-        : "";
-      return `
-        <div class="mysword-module-row">
-          <div class="mysword-module-meta">
-            <div class="btn-group">
-              <strong>${escapeHtml(m.code)}</strong>
-              <span class="art-chip">${typeLabel}</span>
-              <span class="art-chip">${scopeLabel}</span>
-              ${isSavedOnDevice ? '<span class="art-chip">Saved Offline</span>' : ""}
-              ${m.has_strongs ? '<span class="art-chip">Strong\'s</span>' : ""}
-            </div>
-            <div class="muted-label">${escapeHtml(m.name)}${countText} ; ${escapeHtml(formatSizeMb(m.size_kb))}</div>
-          </div>
+
+  const renderRow = (m) => {
+    const typeLabel = m.module_type === "bible" ? "Bible (.bbl)" : "Dictionary (.dct)";
+    const scopeLabel =
+      m.scope === "library"
+        ? "Neon daily-pause"
+        : m.scope === "private" && m.storage_backend === "neon_object_storage"
+          ? "Cloud Synced"
+          : (m.scope === "private" ? "Private Local" : "Local Folder");
+    const isSavedOnDevice = scriptureReaderState.deviceOfflineMap.has(m.id);
+    const countText = Number(m.entry_count || 0) > 0
+      ? ` ; ${Number(m.entry_count).toLocaleString()} ${m.module_type === "bible" ? "verses" : "entries"}`
+      : "";
+    return `
+      <div class="mysword-module-row">
+        <div class="mysword-module-meta">
           <div class="btn-group">
-            ${isSavedOnDevice
-              ? `<button type="button" class="btn btn-soft btn-sm" data-rm-offline-mod="${escapeHtml(m.id)}">Remove Offline</button>`
-              : `<button type="button" class="btn btn-secondary btn-sm" data-dl-offline-mod="${escapeHtml(m.id)}">Download Offline (${escapeHtml(formatSizeMb(m.size_kb))})</button>`}
-            ${m.module_type === "dictionary" ? `<button type="button" class="btn btn-soft btn-sm" data-open-dict-mod="${escapeHtml(m.code)}">Search</button>` : ""}
-            ${m.removable ? `<button type="button" class="btn btn-ghost btn-sm" data-del-mysword="${escapeHtml(m.id)}">Remove</button>` : ""}
+            <strong>${escapeHtml(m.code)}</strong>
+            <span class="art-chip">${typeLabel}</span>
+            <span class="art-chip">${scopeLabel}</span>
+            ${isSavedOnDevice ? '<span class="art-chip">Saved Offline</span>' : ""}
+            ${m.has_strongs ? '<span class="art-chip">Strong\'s</span>' : ""}
           </div>
-        </div>`;
-    })
-    .join("");
+          <div class="muted-label">${escapeHtml(m.name)}${countText} ; ${escapeHtml(formatSizeMb(m.size_kb))}</div>
+        </div>
+        <div class="btn-group">
+          ${isSavedOnDevice
+            ? `<button type="button" class="btn btn-soft btn-sm" data-rm-offline-mod="${escapeHtml(m.id)}">Remove Offline</button>`
+            : `<button type="button" class="btn btn-secondary btn-sm" data-dl-offline-mod="${escapeHtml(m.id)}">Download Offline (${escapeHtml(formatSizeMb(m.size_kb))})</button>`}
+          ${m.module_type === "dictionary" ? `<button type="button" class="btn btn-soft btn-sm" data-open-dict-mod="${escapeHtml(m.code)}">Search</button>` : ""}
+          ${m.removable ? `<button type="button" class="btn btn-ghost btn-sm" data-del-mysword="${escapeHtml(m.id)}">Remove</button>` : ""}
+        </div>
+      </div>`;
+  };
+
+  const sections = [];
+  if (bibles.length) {
+    sections.push(`
+      <div class="stack-sm">
+        <div class="muted-label"><strong>Bibles</strong> (<code>daily-pause/bibles/</code> ; ${bibles.length})</div>
+        ${bibles.map(renderRow).join("")}
+      </div>`);
+  }
+  if (dicts.length) {
+    sections.push(`
+      <div class="stack-sm">
+        <div class="muted-label"><strong>Dictionaries</strong> (<code>daily-pause/dictionary/</code> ; ${dicts.length})</div>
+        ${dicts.map(renderRow).join("")}
+      </div>`);
+  }
+  host.innerHTML = sections.join("");
 }
 
 function applyMySwordModulesPayload(data) {
@@ -2343,7 +2359,7 @@ async function loadMySwordModules(showToast = false, forceRefresh = false) {
     if (window.LPJOffline && state.user) {
       window.LPJOffline.cachePut(state.user.id, cachePath, data).catch(() => {});
     }
-    if (showToast) toast(`Detected ${scriptureReaderState.modules.length} MySword module(s) from Neon library and uploads.`);
+    if (showToast) toast(`Synced ${scriptureReaderState.modules.length} module(s) from Neon daily-pause.`);
   } catch (err) {
     if (showToast) toast(err.message);
   }
@@ -2364,8 +2380,8 @@ function setScriptureModalTab(tabName) {
     renderScriptureDictQuickWords();
     if ($("scripture-modal-subtitle")) {
       $("scripture-modal-subtitle").textContent = scriptureReaderState.dictionaries.length
-        ? "Search words, topics, or Strong's numbers offline from your .dct.mybible dictionaries."
-        : "Upload a .dct.mybible dictionary in Design Studio to unlock instant offline word study.";
+        ? "Search words, topics, or Strong's numbers from your Neon daily-pause dictionaries."
+        : "Sync your Neon daily-pause/dictionary/ folder in Design Studio to unlock instant word study.";
     }
     if ($("scripture-dict-input") && !$("scripture-dict-input").value.trim() && scriptureReaderState.dictQuery) {
       $("scripture-dict-input").value = scriptureReaderState.dictQuery;
@@ -2438,10 +2454,10 @@ function renderEmptyDictState() {
   if (!body) return;
   body.innerHTML = `
     <div class="scripture-licensed-box">
-      <div><strong>No MySword Dictionary (.dct.mybible) installed yet.</strong></div>
-      <div class="muted-label">Upload any personal <code>.dct.mybible</code> lexicon or Bible dictionary (such as Strong's, Easton's, Vine's, or ISBE) in Design Studio -> Scripture Design, or drop it into <code>data/bible_modules/</code>.</div>
+      <div><strong>No Dictionaries loaded from Neon <code>daily-pause/dictionary/</code> yet.</strong></div>
+      <div class="muted-label">Add <code>.dct</code> or <code>.dct.mybible</code> files inside <code>daily-pause/dictionary/</code> on Neon Storage, then sync the library in Design Studio -> Scripture Design.</div>
       <div class="btn-group">
-        <button type="button" class="btn btn-primary btn-sm" data-go-studio-scripture="true">Upload .dct Module in Studio</button>
+        <button type="button" class="btn btn-primary btn-sm" data-go-studio-scripture="true">Open Neon Library in Studio</button>
       </div>
     </div>`;
 }
@@ -2597,7 +2613,7 @@ function renderSingleScripturePane(passage) {
         <div class="btn-group">
           <a class="btn btn-primary btn-sm" href="${escapeHtml(passage.bible_gateway_url || "https://www.biblegateway.com/")}" target="_blank" rel="noopener noreferrer">Read ${escapeHtml(passage.version)} on Bible Gateway →</a>
           <button type="button" class="btn btn-soft btn-sm" data-scripture-ver="BSB">Switch to BSB Inline</button>
-          <button type="button" class="btn btn-soft btn-sm" data-go-studio-scripture="true">Upload .bbl Module</button>
+          <button type="button" class="btn btn-soft btn-sm" data-go-studio-scripture="true">Open Neon Library</button>
         </div>
       </div>
       ${fbVerses ? `
@@ -8058,29 +8074,6 @@ function bindEvents() {
       } finally {
         btn.disabled = false;
         btn.textContent = orig;
-      }
-    };
-  }
-  if ($("mysword-module-upload")) {
-    $("mysword-module-upload").onchange = async (ev) => {
-      const file = ev.target.files[0];
-      if (!file) return;
-      const fd = new FormData();
-      fd.append("file", file);
-      toast(`Importing ${file.name}...`);
-      try {
-        const res = await api("/api/journal/scripture/modules/upload", { method: "POST", body: fd });
-        applyMySwordModulesPayload(res);
-        if (window.LPJOffline && state.user) {
-          window.LPJOffline.cachePut(state.user.id, "/api/journal/scripture/modules", res).catch(() => {});
-        }
-        const mod = res.module;
-        const syncNote = mod && mod.storage_backend === "neon_object_storage" ? " and synced to cloud vault" : "";
-        toast(mod ? `Imported ${mod.code} (${mod.module_type === "bible" ? "Bible" : "Dictionary"})${syncNote}.` : "MySword module imported.");
-      } catch (err) {
-        toast(err.message);
-      } finally {
-        ev.target.value = "";
       }
     };
   }

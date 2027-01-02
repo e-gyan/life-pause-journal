@@ -229,7 +229,7 @@ def _read_metadata(conn: sqlite3.Connection, tables_lower: dict[str, str], fallb
         except sqlite3.Error:
             pass
 
-    clean_stem = re.sub(r"\.(bbl|dct)\.mybible$", "", fallback_stem, flags=re.IGNORECASE)
+    clean_stem = re.sub(r"\.(bbl|dct)(\.mybible)?$", "", fallback_stem, flags=re.IGNORECASE)
     clean_stem = re.sub(r"\.(mybible|sqlite3?|db)$", "", clean_stem, flags=re.IGNORECASE)
     code = re.sub(r"[^A-Za-z0-9_-]", "", (abbr or clean_stem)).upper()[:16] or "MOD"
     name = _strip_tags_brief(title) or code
@@ -365,7 +365,13 @@ def _scan_dir_sync(
         if not p.is_file():
             continue
         low = p.name.lower()
-        if not (low.endswith(".mybible") or low.endswith(".sqlite3") or low.endswith(".sqlite")):
+        if not (
+            low.endswith(".mybible")
+            or low.endswith(".bbl")
+            or low.endswith(".dct")
+            or low.endswith(".sqlite3")
+            or low.endswith(".sqlite")
+        ):
             continue
         info = inspect_mysword_file(p, scope=scope, removable=removable, user_id=user_id)
         if info is not None:
@@ -486,11 +492,23 @@ async def _list_shared_neon_library_modules(*, force_refresh: bool = False) -> l
         raw_items = []
         for item in bibles_raw:
             low = item["filename"].lower()
-            if low.endswith(".mybible") or low.endswith(".sqlite3") or low.endswith(".sqlite"):
+            if (
+                low.endswith(".bbl")
+                or low.endswith(".bbl.mybible")
+                or low.endswith(".mybible")
+                or low.endswith(".sqlite3")
+                or low.endswith(".sqlite")
+            ):
                 raw_items.append(dict(item, module_type="bible"))
         for item in dicts_raw:
             low = item["filename"].lower()
-            if low.endswith(".mybible") or low.endswith(".sqlite3") or low.endswith(".sqlite"):
+            if (
+                low.endswith(".dct")
+                or low.endswith(".dct.mybible")
+                or low.endswith(".mybible")
+                or low.endswith(".sqlite3")
+                or low.endswith(".sqlite")
+            ):
                 raw_items.append(dict(item, module_type="dictionary"))
         _LIBRARY_CATALOG_CACHE = (now, raw_items)
 
@@ -525,7 +543,7 @@ async def _list_shared_neon_library_modules(*, force_refresh: bool = False) -> l
                 out.append(warm)
                 continue
 
-        stem = re.sub(r"\.(bbl|dct)\.mybible$", "", fname, flags=re.IGNORECASE)
+        stem = re.sub(r"\.(bbl|dct)(\.mybible)?$", "", fname, flags=re.IGNORECASE)
         stem = re.sub(r"\.(mybible|sqlite3?|db)$", "", stem, flags=re.IGNORECASE)
         known = _KNOWN_LIBRARY_META.get(stem.lower())
         if known:

@@ -4,6 +4,14 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.32.1] - 2027-01-02
+
+### Changed
+- **Zero-Upload Neon `daily-pause` Bible and Dictionary Library (`templates/index.html`, `static/js/app.js`, `app/services/mysword.py`, `app/routers/journal.py`, `static/sw.js`):**
+  - Removed the individual Bible and Dictionary file upload control from **Design Studio -> Scripture Design** so users never need to upload `.bbl` or `.dct` files manually; the app loads all Bibles directly from `daily-pause/bibles/` and Dictionaries from `daily-pause/dictionary/`.
+  - Expanded folder discovery to support both plain `.bbl` / `.dct` filenames and `.bbl.mybible` / `.dct.mybible` modules inside `daily-pause/bibles/` and `daily-pause/dictionary/`.
+  - Grouped the Design Studio library view cleanly into **Bibles (`daily-pause/bibles/`)** and **Dictionaries (`daily-pause/dictionary/`)** with 1-tap **Sync Neon Library**, **Download Offline**, and **Sync Journal Verses Offline** controls, and updated Scripture Reader prompts to point directly to the Neon library.
+
 ## [0.32.0] - 2027-01-02
 
 ### Added

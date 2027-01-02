@@ -2861,7 +2861,8 @@ def test_v029_mysword_bbl_and_dct_upload_local_folder_isolation_and_lookup(isola
     app = create_app()
     with TestClient(app) as client:
         html = client.get("/").text
-        assert 'id="mysword-module-upload"' in html
+        assert 'id="mysword-modules-list"' in html
+        assert 'id="btn-mysword-refresh"' in html
         assert 'data-scripture-tab="dictionary"' in html
 
         # Register User A and upload private NIV .bbl and STRONGS .dct modules
@@ -3461,6 +3462,103 @@ def test_v032_neon_daily_pause_library_hydration_and_offline_download_endpoint(
 
         cross_dl = client2.get(f"/api/journal/scripture/modules/{priv_id}/download")
         assert cross_dl.status_code == 404
+
+
+def test_v0321_neon_daily_pause_zero_upload_bbl_and_dct_folders(
+    isolated_env: Path, monkeypatch
+) -> None:
+    from app.config import get_settings
+    from app.services import mysword as ms_mod
+
+    base_dir = isolated_env.parent
+    mod_dir = base_dir / "v0321_bible_modules"
+    monkeypatch.setenv("BIBLE_MODULES_DIR", str(mod_dir))
+    monkeypatch.setenv("NEON_LIBRARY_BUCKET", "daily-pause")
+    monkeypatch.setenv("NEON_BIBLES_PREFIX", "bibles/")
+    monkeypatch.setenv("NEON_DICTIONARIES_PREFIX", "dictionary/")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+    monkeypatch.setenv("AWS_ENDPOINT_URL_S3", "https://s3.mock.local")
+    get_settings.cache_clear()
+    ms_mod.reset_mysword_runtime_caches()
+
+    # Build plain .bbl and .dct SQLite modules (without .mybible suffix)
+    p_bbl = base_dir / "niv.bbl"
+    conn = sqlite3.connect(str(p_bbl))
+    conn.execute("CREATE TABLE Details (Abbreviation TEXT, Title TEXT, Description TEXT, Language TEXT)")
+    conn.execute("INSERT INTO Details VALUES ('NIV', 'New International Version', 'NIV', 'eng')")
+    conn.execute("CREATE TABLE Bible (Book INT, Chapter INT, Verse INT, Scripture TEXT)")
+    conn.execute("INSERT INTO Bible VALUES (43, 16, 2, 'They will put you out of the synagogue.')")
+    conn.commit()
+    conn.close()
+    niv_bytes = p_bbl.read_bytes()
+    p_bbl.unlink()
+
+    p_dct = base_dir / "easton.dct"
+    conn = sqlite3.connect(str(p_dct))
+    conn.execute("CREATE TABLE Details (Abbreviation TEXT, Title TEXT, Description TEXT, Language TEXT)")
+    conn.execute("INSERT INTO Details VALUES ('EASTON', 'Easton Bible Dictionary', 'Easton', 'eng')")
+    conn.execute("CREATE TABLE Dictionary (ID INTEGER PRIMARY KEY, Word TEXT, Data TEXT)")
+    conn.execute("INSERT INTO Dictionary (Word, Data) VALUES ('Peace', '<p>Quietness and rest in God.</p>')")
+    conn.commit()
+    conn.close()
+    easton_bytes = p_dct.read_bytes()
+    p_dct.unlink()
+
+    fake_library = {
+        "bibles/niv.bbl": (niv_bytes, "etag-niv"),
+        "dictionary/easton.dct": (easton_bytes, "etag-easton"),
+    }
+
+    async def _fake_list_library(prefix: str, bucket: str | None = None) -> list[dict]:
+        return [
+            {
+                "key": k,
+                "filename": k.rsplit("/", 1)[-1],
+                "size": len(raw),
+                "etag": etag,
+                "bucket": bucket or "daily-pause",
+            }
+            for k, (raw, etag) in fake_library.items()
+            if k.startswith(prefix)
+        ]
+
+    async def _fake_get_library(key: str, bucket: str | None = None) -> bytes | None:
+        item = fake_library.get(key)
+        return item[0] if item else None
+
+    monkeypatch.setattr(ms_mod, "list_library_objects", _fake_list_library)
+    monkeypatch.setattr(ms_mod, "get_library_object", _fake_get_library)
+
+    app = create_app()
+    with TestClient(app) as client:
+        _register_user(client, "zeroupload@example.com", "Zero Upload Reader")
+
+        # 1. Rendered HTML has no individual manual upload input for Bible/Dictionary modules
+        html_text = client.get("/").text
+        assert "mysword-module-upload" not in html_text
+        assert "daily-pause/bibles/" in html_text
+        assert "daily-pause/dictionary/" in html_text
+
+        # 2. Auto-discovers plain .bbl in bibles/ and plain .dct in dictionary/ with library_source metadata
+        mods_res = client.get("/api/journal/scripture/modules?refresh=true").json()
+        assert mods_res["library_source"]["bucket"] == "daily-pause"
+        assert mods_res["library_source"]["bibles_prefix"] == "bibles/"
+        assert mods_res["library_source"]["dictionaries_prefix"] == "dictionary/"
+        by_code = {m["code"]: m for m in mods_res["modules"]}
+        assert "NIV" in by_code and by_code["NIV"]["module_type"] == "bible"
+        assert "EASTON" in by_code and by_code["EASTON"]["module_type"] == "dictionary"
+
+        # 3. Reads verse from bibles/niv.bbl and word from dictionary/easton.dct with zero user uploads
+        v_res = client.get("/api/journal/scripture?ref=John+16:2&version=NIV").json()["primary"]
+        assert v_res["provider"] == "mysword-local"
+        assert "put you out of the synagogue" in v_res["text"]
+
+        d_res = client.get("/api/journal/scripture/dictionary?q=Peace").json()
+        assert len(d_res["entries"]) == 1
+        assert d_res["entries"][0]["module_code"] == "EASTON"
+        assert "Quietness and rest in God" in d_res["entries"][0]["text"]
+
 
 
 
