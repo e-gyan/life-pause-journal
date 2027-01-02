@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
-  <link rel="stylesheet" href="/static/css/app.css?v=0.31.0">
+  <link rel="stylesheet" href="/static/css/app.css?v=0.32.0">
 </head>
 <body data-pattern="linen-grain" data-mode="light" data-density="comfortable">
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
@@ -877,10 +877,13 @@ Later meditated on 15:5-8 and 16:2 as well.
             <div class="privacy-section stack-sm">
               <div class="card-header">
                 <div>
-                  <h4>5. Offline MySword Modules (.bbl.mybible and .dct.mybible)</h4>
-                  <p class="muted-label">Import your personal MySword Bible (<code>.bbl.mybible</code>) and Dictionary or Lexicon (<code>.dct.mybible</code>) SQLite files for instant offline reading and word study. Uploads stay strictly private to your account; self-hosted folders also scan <code>data/bible_modules/</code>.</p>
+                  <h4>5. Cloud Library and Offline MySword Modules (.bbl and .dct)</h4>
+                  <p class="muted-label">Reads shared Bibles and Dictionaries from your Neon cloud library (<code>daily-pause</code>) and private uploads. Tap <strong>Download Offline</strong> on any Bible or Dictionary to save it on this device for 100% airplane-mode reading.</p>
                 </div>
-                <span id="mysword-module-count" class="art-chip">0 installed</span>
+                <div class="btn-group">
+                  <span id="mysword-module-count" class="art-chip">0 installed</span>
+                  <span id="mysword-device-storage-pill" class="art-chip">0 on device</span>
+                </div>
               </div>
 
               <div class="btn-group">
@@ -888,11 +891,12 @@ Later meditated on 15:5-8 and 16:2 as well.
                   Upload .bbl or .dct Module
                   <input type="file" id="mysword-module-upload" accept=".mybible,.sqlite,.sqlite3" hidden>
                 </label>
-                <button type="button" id="btn-mysword-refresh" class="btn btn-soft btn-sm">Refresh Modules</button>
+                <button type="button" id="btn-precache-journal-verses" class="btn btn-soft btn-sm">Sync Journal Verses Offline</button>
+                <button type="button" id="btn-mysword-refresh" class="btn btn-soft btn-sm">Refresh Library</button>
               </div>
 
               <div id="mysword-modules-list" class="stack-sm">
-                <p class="muted-label">No offline MySword modules installed yet.</p>
+                <p class="muted-label">Loading cloud and offline MySword modules...</p>
               </div>
             </div>
           </article>
@@ -1665,8 +1669,9 @@ Later meditated on 15:5-8 and 16:2 as well.
     </div>
   </div>
 
-  <script src="/static/js/offline.js?v=0.31.0" defer></script>
-  <script src="/static/js/neon-realtime.bundle.js?v=0.31.0" defer></script>
-  <script src="/static/js/app.js?v=0.31.0" defer></script>
+  <script src="/static/js/offline.js?v=0.32.0" defer></script>
+  <script src="/static/js/mysword-offline.js?v=0.32.0" defer></script>
+  <script src="/static/js/neon-realtime.bundle.js?v=0.32.0" defer></script>
+  <script src="/static/js/app.js?v=0.32.0" defer></script>
 </body>
 </html>

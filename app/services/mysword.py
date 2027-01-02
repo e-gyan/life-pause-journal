@@ -8,6 +8,7 @@ import html
 import re
 import shutil
 import sqlite3
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,9 @@ from app.config import get_settings
 from app.models import UserScriptureModule, utc_now
 from app.services.storage import (
     delete_user_bible_module,
+    get_library_object,
     get_user_bible_module,
+    list_library_objects,
     list_user_bible_module_filenames,
     put_user_bible_module,
 )
@@ -59,14 +62,32 @@ _STRONGS_HREF_RE = re.compile(r'href=["\']?S:([GH])0*(\d{1,5})["\']?', re.IGNORE
 _STRONGS_S_TAG_RE = re.compile(r"<S>0*(\d{1,5})</S>", re.IGNORECASE)
 _STRONGS_TOKEN_RE = re.compile(r"\b([GH])0*(\d{1,5})\b", re.IGNORECASE)
 
-# Per-(user_id, filename) async locks prevent duplicate concurrent S3 downloads during cold hydration
+# Per-(scope_owner, filename) async locks prevent duplicate concurrent S3 downloads during cold hydration
 _HYDRATION_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
 # Track users whose S3 orphan-reconciliation already ran in this process lifecycle
 _RECONCILED_S3_USERS: set[str] = set()
+# Cached listing of shared Neon library bucket (daily-pause/bibles/ and daily-pause/dictionary/)
+_LIBRARY_CATALOG_CACHE: tuple[float, list[dict[str, Any]]] | None = None
+_LIBRARY_CATALOG_TTL = 300.0
+
+_KNOWN_LIBRARY_META: dict[str, tuple[str, str]] = {
+    "asv": ("ASV", "American Standard Version"),
+    "bbe": ("BBE", "Bible in Basic English"),
+    "easyenglish": ("EASYENGLISH", "EasyEnglish Bible"),
+    "erv": ("ERV", "English Revised Version"),
+    "isv": ("ISV", "International Standard Version"),
+    "kjv": ("KJV", "King James Version"),
+    "kjvlite": ("KJVLITE", "King James Version Lite"),
+    "ylt": ("YLT", "Young's Literal Translation"),
+    "bdb-thayer": ("BDB-THAYER", "BDB Hebrew and Thayer Greek Lexicon"),
+    "kjc": ("KJC", "King James Concordance and Dictionary"),
+    "strong_lite": ("STRONG_LITE", "Strong's Hebrew and Greek Lite"),
+    "thayer": ("THAYER", "Thayer's Greek Lexicon"),
+}
 
 
-def _hydration_lock(user_id: str, filename: str) -> asyncio.Lock:
-    key = (user_id, filename)
+def _hydration_lock(owner_key: str, filename: str) -> asyncio.Lock:
+    key = (owner_key, filename)
     lock = _HYDRATION_LOCKS.get(key)
     if lock is None:
         if len(_HYDRATION_LOCKS) > 512:
@@ -77,9 +98,18 @@ def _hydration_lock(user_id: str, filename: str) -> asyncio.Lock:
 
 
 def reset_mysword_runtime_caches() -> None:
-    """Clear in-process S3 reconciliation markers (used in tests)."""
+    """Clear in-process S3 reconciliation and shared library listing caches."""
+    global _LIBRARY_CATALOG_CACHE
     _RECONCILED_S3_USERS.clear()
     _HYDRATION_LOCKS.clear()
+    _LIBRARY_CATALOG_CACHE = None
+
+
+def _shared_modules_dir() -> Path:
+    settings = get_settings()
+    target = (settings.bible_modules_dir / "shared").resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 @dataclass
@@ -101,6 +131,8 @@ class MySwordModuleInfo:
     columns: dict[str, str]
     user_id: str = ""
     storage_backend: str = "local"
+    storage_key: str = ""
+    etag: str = ""
     sha256: str = ""
     cached_locally: bool = True
 
@@ -121,6 +153,7 @@ class MySwordModuleInfo:
             "storage_backend": self.storage_backend,
             "cached_locally": self.cached_locally,
             "sha256_short": self.sha256[:12] if self.sha256 else "",
+            "download_url": f"/api/journal/scripture/modules/{self.module_id}/download",
         }
 
 
@@ -289,7 +322,7 @@ def inspect_mysword_file(
                     has_strongs = True
 
             size_kb = max(1, int(round(path.stat().st_size / 1024)))
-            prefix = "u" if scope == "private" else "l"
+            prefix = "u" if scope == "private" else ("s" if scope == "library" else "l")
             digest = _sha256_file(path) if compute_hash else ""
             return MySwordModuleInfo(
                 module_id=f"{prefix}:{path.name}",
@@ -435,13 +468,164 @@ async def _upsert_catalog_row(db: AsyncSession, info: MySwordModuleInfo, *, stor
     await db.commit()
 
 
+async def _list_shared_neon_library_modules(*, force_refresh: bool = False) -> list[MySwordModuleInfo]:
+    """Discover shared .bbl.mybible and .dct.mybible files from the configured Neon library bucket (e.g. daily-pause)."""
+    global _LIBRARY_CATALOG_CACHE
+    settings = get_settings()
+    if not settings.is_object_storage_enabled() or not settings.neon_library_bucket.strip():
+        return []
+
+    now = time.monotonic()
+    if not force_refresh and _LIBRARY_CATALOG_CACHE is not None and (now - _LIBRARY_CATALOG_CACHE[0]) < _LIBRARY_CATALOG_TTL:
+        raw_items = _LIBRARY_CATALOG_CACHE[1]
+    else:
+        bibles_raw, dicts_raw = await asyncio.gather(
+            list_library_objects(settings.neon_bibles_prefix, bucket=settings.neon_library_bucket),
+            list_library_objects(settings.neon_dictionaries_prefix, bucket=settings.neon_library_bucket),
+        )
+        raw_items = []
+        for item in bibles_raw:
+            low = item["filename"].lower()
+            if low.endswith(".mybible") or low.endswith(".sqlite3") or low.endswith(".sqlite"):
+                raw_items.append(dict(item, module_type="bible"))
+        for item in dicts_raw:
+            low = item["filename"].lower()
+            if low.endswith(".mybible") or low.endswith(".sqlite3") or low.endswith(".sqlite"):
+                raw_items.append(dict(item, module_type="dictionary"))
+        _LIBRARY_CATALOG_CACHE = (now, raw_items)
+
+    sdir = _shared_modules_dir()
+    out: list[MySwordModuleInfo] = []
+    for item in raw_items:
+        fname = Path(item["filename"]).name
+        fpath = (sdir / fname).resolve()
+        etag = str(item.get("etag") or "")
+        etag_file = sdir / f"{fname}.etag"
+        etag_matches = False
+        if fpath.is_file():
+            if not etag:
+                etag_matches = True
+            elif etag_file.is_file():
+                try:
+                    etag_matches = etag_file.read_text(encoding="utf-8").strip() == etag
+                except OSError:
+                    etag_matches = False
+
+        if fpath.is_file() and etag_matches:
+            warm = await asyncio.to_thread(
+                inspect_mysword_file,
+                fpath,
+                scope="library",
+                removable=False,
+                storage_backend="neon_library",
+            )
+            if warm is not None:
+                warm.storage_key = item["key"]
+                warm.etag = etag
+                out.append(warm)
+                continue
+
+        stem = re.sub(r"\.(bbl|dct)\.mybible$", "", fname, flags=re.IGNORECASE)
+        stem = re.sub(r"\.(mybible|sqlite3?|db)$", "", stem, flags=re.IGNORECASE)
+        known = _KNOWN_LIBRARY_META.get(stem.lower())
+        if known:
+            code, name = known
+        else:
+            code = re.sub(r"[^A-Za-z0-9_-]", "", stem).upper()[:16] or "MOD"
+            name = stem.replace("_", " ").replace("-", " ").title()[:80]
+        size_kb = max(1, int(round(int(item.get("size") or 0) / 1024)))
+        out.append(
+            MySwordModuleInfo(
+                module_id=f"s:{fname}",
+                module_type=item["module_type"],
+                code=code,
+                name=name,
+                description=f"Shared library module from Neon {settings.neon_library_bucket}",
+                language="eng",
+                scope="library",
+                removable=False,
+                filename=fname,
+                file_path=fpath,
+                size_kb=size_kb,
+                entry_count=0,
+                has_strongs=False,
+                table_name="",
+                columns={},
+                user_id="",
+                storage_backend="neon_library",
+                storage_key=item["key"],
+                etag=etag,
+                cached_locally=False,
+            )
+        )
+    return out
+
+
 async def ensure_module_hydrated_locally(mod: MySwordModuleInfo) -> MySwordModuleInfo | None:
-    """Ensure a user's module SQLite file is warm on local disk, self-hydrating from Neon S3 with SHA-256 verification."""
-    if mod.scope != "private":
+    """Ensure a private or shared-library SQLite file is warm on local disk, self-hydrating from Neon S3 safely."""
+    if mod.scope == "local":
         return mod if mod.file_path.is_file() else None
 
-    if mod.file_path.is_file() and mod.table_name and mod.columns:
+    if mod.file_path.is_file() and mod.table_name and mod.columns and mod.cached_locally:
         return mod
+
+    if mod.scope == "library":
+        lock = _hydration_lock("__library__", mod.filename)
+        async with lock:
+            sdir = _shared_modules_dir()
+            final_path = (sdir / Path(mod.filename).name).resolve()
+            etag_file = sdir / f"{Path(mod.filename).name}.etag"
+            if final_path.is_file():
+                cached_etag = etag_file.read_text(encoding="utf-8").strip() if etag_file.is_file() else ""
+                if not mod.etag or cached_etag == mod.etag:
+                    inspected = await asyncio.to_thread(
+                        inspect_mysword_file,
+                        final_path,
+                        scope="library",
+                        removable=False,
+                        storage_backend="neon_library",
+                    )
+                    if inspected is not None:
+                        inspected.storage_key = mod.storage_key
+                        inspected.etag = mod.etag
+                        return inspected
+
+            settings = get_settings()
+            raw = await get_library_object(mod.storage_key, bucket=settings.neon_library_bucket)
+            if not raw or len(raw) < 100 or raw[:16] != SQLITE_MAGIC:
+                return None
+
+            def _write_shared_atomic() -> MySwordModuleInfo | None:
+                sdir.mkdir(parents=True, exist_ok=True)
+                if not final_path.is_relative_to(sdir.resolve()):
+                    return None
+                tmp_path = sdir / f".hydrate_{abs(hash((mod.filename, len(raw))))}.tmp.mybible"
+                tmp_path.write_bytes(raw)
+                try:
+                    if final_path.exists():
+                        final_path.unlink()
+                    tmp_path.replace(final_path)
+                    if mod.etag:
+                        etag_file.write_text(mod.etag, encoding="utf-8")
+                    inspected = inspect_mysword_file(
+                        final_path,
+                        scope="library",
+                        removable=False,
+                        storage_backend="neon_library",
+                    )
+                    if inspected is not None:
+                        inspected.storage_key = mod.storage_key
+                        inspected.etag = mod.etag
+                    return inspected
+                except Exception:
+                    if tmp_path.exists():
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            pass
+                    return None
+
+            return await asyncio.to_thread(_write_shared_atomic)
 
     lock = _hydration_lock(mod.user_id, mod.filename)
     async with lock:
@@ -503,8 +687,10 @@ async def ensure_module_hydrated_locally(mod: MySwordModuleInfo) -> MySwordModul
 async def list_mysword_modules(
     user_id: str | None = None,
     db: AsyncSession | None = None,
+    *,
+    force_refresh: bool = False,
 ) -> list[MySwordModuleInfo]:
-    """List durable per-user modules (DB catalog + Neon S3 reconciliation) plus shared local folder modules."""
+    """List durable modules in priority order: 1. User private uploads -> 2. Neon shared library -> 3. Local folder."""
     settings = get_settings()
     private_mods: list[MySwordModuleInfo] = []
     seen_files: set[str] = set()
@@ -583,8 +769,34 @@ async def list_mysword_modules(
         except ValueError:
             private_mods = []
 
+    library_mods = await _list_shared_neon_library_modules(force_refresh=force_refresh)
     local_mods = await asyncio.to_thread(_scan_dir_sync, settings.bible_modules_dir, scope="local", removable=False)
-    return private_mods + local_mods
+
+    # Deduplicate by (module_type, code) preserving priority: Private > Neon Shared Library > Local Folder
+    combined: list[MySwordModuleInfo] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for mod in private_mods + library_mods + local_mods:
+        k = (mod.module_type, mod.code.upper())
+        if k in seen_keys:
+            continue
+        seen_keys.add(k)
+        combined.append(mod)
+    return combined
+
+
+async def get_module_for_download(
+    user_id: str,
+    module_id: str,
+    db: AsyncSession | None = None,
+) -> MySwordModuleInfo | None:
+    """Resolve and hydrate an authorized MySword module for browser offline download (never exposes S3 creds)."""
+    mods = await list_mysword_modules(user_id, db=db)
+    target = next((m for m in mods if m.module_id == module_id), None)
+    if target is None:
+        return None
+    if target.scope == "private" and target.user_id != user_id:
+        return None
+    return await ensure_module_hydrated_locally(target)
 
 
 def clean_mysword_verse_text(raw_text: str, *, book_num: int = 1) -> tuple[str, list[str]]:
@@ -743,9 +955,13 @@ async def fetch_mysword_passage(
         return None
 
     scope_label = (
-        "Private Cloud-Synced MySword Module"
-        if hydrated.scope == "private" and hydrated.storage_backend == "neon_object_storage"
-        else ("Private MySword Module" if hydrated.scope == "private" else "Local MySword Module")
+        f"Neon Cloud Library ({get_settings().neon_library_bucket})"
+        if hydrated.scope == "library"
+        else (
+            "Private Cloud-Synced MySword Module"
+            if hydrated.scope == "private" and hydrated.storage_backend == "neon_object_storage"
+            else ("Private MySword Module" if hydrated.scope == "private" else "Local MySword Module")
+        )
     )
     return {
         "reference": canonical_display,

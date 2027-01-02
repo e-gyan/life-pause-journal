@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -49,6 +50,7 @@ from app.services.fast_cache import cache_get, cache_set, invalidate_user_cache
 from app.services.memory import generate_living_theme_brief, upsert_capture_embedding
 from app.services.mysword import (
     delete_user_mysword_module,
+    get_module_for_download,
     list_mysword_modules,
     lookup_mysword_dictionary,
     save_user_mysword_module,
@@ -185,16 +187,35 @@ async def lookup_scripture_passage(
 
 @router.get("/scripture/modules")
 async def get_mysword_modules(
+    refresh: bool = Query(default=False),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """List durable tenant-private uploaded and local folder MySword .bbl.mybible and .dct.mybible modules."""
-    mods = await list_mysword_modules(user.id, db=db)
+    """List durable tenant-private uploaded, Neon shared library (daily-pause), and local MySword modules."""
+    mods = await list_mysword_modules(user.id, db=db, force_refresh=refresh)
     return {
         "modules": [m.to_public_dict() for m in mods],
         "versions": list_bible_versions(user_id=user.id, modules_override=mods),
         "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
     }
+
+
+@router.get("/scripture/modules/{module_id}/download")
+async def download_mysword_module_for_offline(
+    module_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream an authorized MySword .bbl or .dct SQLite database to the browser for airplane-mode offline storage."""
+    hydrated = await get_module_for_download(user.id, module_id, db=db)
+    if hydrated is None or not hydrated.file_path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scripture module not found.")
+    return FileResponse(
+        path=str(hydrated.file_path),
+        media_type="application/x-sqlite3",
+        filename=hydrated.filename,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 @router.post("/scripture/modules/upload", status_code=status.HTTP_201_CREATED)

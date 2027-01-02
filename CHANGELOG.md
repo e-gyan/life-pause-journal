@@ -4,6 +4,18 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.32.0] - 2027-01-02
+
+### Added
+- **Shared Neon `daily-pause` Bible and Dictionary Library (`app/config.py`, `app/services/storage.py`, `app/services/mysword.py`, `app/routers/journal.py`):**
+  - Automatically discovers all `.bbl.mybible` Bibles from `daily-pause/bibles/` (`ASV`, `BBE`, `EASYENGLISH`, `ERV`, `ISV`, `KJV`, `KJVLITE`, `YLT`) and `.dct.mybible` Dictionaries from `daily-pause/dictionary/` (`BDB-THAYER`, `KJC`, `STRONG_LITE`, `THAYER`) while ignoring `.emptyFolderPlaceholder` files.
+  - Lazily hydrates shared modules on first verse or dictionary lookup into `data/bible_modules/shared/` with ETag tracking and per-file async locks so server cold starts stay swift and repeated reads run under 1 ms.
+  - Added authenticated download streaming at `GET /api/journal/scripture/modules/{module_id}/download` with tenant ownership checks so S3 credentials never leave the server.
+- **Airplane-Mode In-Browser Offline Bible and Dictionary Engine (`static/js/mysword-offline.js`, `static/js/offline.js`, `static/js/app.js`, `static/sw.js`, `scripts/build.mjs`, `app/main.py`):**
+  - Added self-hosted WebAssembly SQLite (`sql.js`) bundled into `static/js/vendor/` and precached by the Service Worker, with `'wasm-unsafe-eval'` added to the CSP `script-src` policy.
+  - Upgraded IndexedDB (`DB_VERSION = 2`) with a `bible_blobs` store so users can tap **Download Offline** next to any Bible or Dictionary in Design Studio -> Scripture Design to store the full `.mybible` database on-device and query any verse or Strong's word with zero internet.
+  - Added a 1-click **Sync Journal Verses Offline** action and automatic passage caching so verses referenced in journal entries open instantly offline even without downloading whole Bible files.
+
 ## [0.31.0] - 2027-01-02
 
 ### Added

@@ -76,7 +76,7 @@ def create_app() -> FastAPI:
             "media-src 'self' blob:; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com data:; "
-            "script-src 'self'; "
+            "script-src 'self' 'wasm-unsafe-eval'; "
             f"connect-src {connect_src};"
         )
         return response

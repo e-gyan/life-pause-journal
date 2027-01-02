@@ -41,8 +41,25 @@ await esbuild.build({
   target: ["node24"],
 });
 
+// 3b. Copy self-hosted sql.js WASM assets for 100% offline browser SQLite reading
+const vendorDir = path.join(root, "static", "js", "vendor");
+fs.mkdirSync(vendorDir, { recursive: true });
+for (const fname of ["sql-wasm.js", "sql-wasm.wasm"]) {
+  const srcFile = path.join(root, "node_modules", "sql.js", "dist", fname);
+  if (!fs.existsSync(srcFile)) {
+    throw new Error(`Missing sql.js asset: ${srcFile}`);
+  }
+  fs.copyFileSync(srcFile, path.join(vendorDir, fname));
+}
+console.log("[build] Synced sql.js WASM assets -> static/js/vendor/");
+
 // 4. Syntax-check frontend scripts
-for (const rel of ["static/js/offline.js", "static/js/app.js", "static/js/neon-realtime.bundle.js"]) {
+for (const rel of [
+  "static/js/offline.js",
+  "static/js/mysword-offline.js",
+  "static/js/app.js",
+  "static/js/neon-realtime.bundle.js",
+]) {
   const full = path.join(root, rel);
   if (!fs.existsSync(full)) {
     throw new Error(`Expected asset missing: ${rel}`);

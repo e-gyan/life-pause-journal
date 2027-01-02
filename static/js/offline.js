@@ -2,9 +2,10 @@
 
 (function () {
   const DB_NAME = "life-pause-offline-v1";
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const CACHE_STORE = "kv_cache";
   const QUEUE_STORE = "sync_queue";
+  const MODULE_BLOB_STORE = "bible_blobs";
 
   let dbPromise = null;
 
@@ -24,6 +25,10 @@
         if (!db.objectStoreNames.contains(QUEUE_STORE)) {
           const qs = db.createObjectStore(QUEUE_STORE, { keyPath: "id", autoIncrement: true });
           qs.createIndex("by_user", "userId", { unique: false });
+        }
+        if (!db.objectStoreNames.contains(MODULE_BLOB_STORE)) {
+          const bs = db.createObjectStore(MODULE_BLOB_STORE, { keyPath: "key" });
+          bs.createIndex("by_user", "userId", { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -158,34 +163,88 @@
     } catch (_) {}
   }
 
+  async function moduleBlobPut(userId, moduleMeta, arrayBuffer) {
+    const uid = userId || "anon";
+    await withStore(MODULE_BLOB_STORE, "readwrite", (store) =>
+      store.put({
+        key: scopedKey(uid, moduleMeta.id),
+        userId: uid,
+        moduleId: moduleMeta.id,
+        moduleType: moduleMeta.module_type || "bible",
+        code: String(moduleMeta.code || "").toUpperCase(),
+        name: moduleMeta.name || moduleMeta.code || "Module",
+        filename: moduleMeta.filename || "",
+        sizeKb: Math.max(1, Math.round((arrayBuffer.byteLength || 0) / 1024)),
+        savedAt: Date.now(),
+        blob: arrayBuffer,
+      })
+    );
+  }
+
+  async function moduleBlobGet(userId, moduleId) {
+    try {
+      return await withStore(MODULE_BLOB_STORE, "readonly", (store) =>
+        store.get(scopedKey(userId, moduleId))
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function moduleBlobList(userId) {
+    try {
+      const db = await openDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(MODULE_BLOB_STORE, "readonly");
+        const idx = tx.objectStore(MODULE_BLOB_STORE).index("by_user");
+        const req = idx.getAll(userId || "anon");
+        req.onsuccess = () => {
+          const rows = (req.result || []).map((r) => ({
+            key: r.key,
+            moduleId: r.moduleId,
+            moduleType: r.moduleType,
+            code: r.code,
+            name: r.name,
+            filename: r.filename,
+            sizeKb: r.sizeKb,
+            savedAt: r.savedAt,
+          }));
+          resolve(rows);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function moduleBlobDelete(userId, moduleId) {
+    try {
+      await withStore(MODULE_BLOB_STORE, "readwrite", (store) =>
+        store.delete(scopedKey(userId, moduleId))
+      );
+    } catch (_) {}
+  }
+
   async function clearUserOfflineData(userId) {
     try {
       const db = await openDb();
       await new Promise((resolve) => {
-        const tx = db.transaction([CACHE_STORE, QUEUE_STORE], "readwrite");
-        const cStore = tx.objectStore(CACHE_STORE);
-        const qStore = tx.objectStore(QUEUE_STORE);
-
-        const cReq = cStore.openCursor();
-        cReq.onsuccess = (ev) => {
-          const cursor = ev.target.result;
-          if (!cursor) return;
-          if (!userId || cursor.value.userId === userId) {
-            cursor.delete();
-          }
-          cursor.continue();
-        };
-
-        const qReq = qStore.openCursor();
-        qReq.onsuccess = (ev) => {
-          const cursor = ev.target.result;
-          if (!cursor) return;
-          if (!userId || cursor.value.userId === userId) {
-            cursor.delete();
-          }
-          cursor.continue();
-        };
-
+        const stores = [CACHE_STORE, QUEUE_STORE];
+        if (db.objectStoreNames.contains(MODULE_BLOB_STORE)) stores.push(MODULE_BLOB_STORE);
+        const tx = db.transaction(stores, "readwrite");
+        for (const sName of stores) {
+          const st = tx.objectStore(sName);
+          const req = st.openCursor();
+          req.onsuccess = (ev) => {
+            const cursor = ev.target.result;
+            if (!cursor) return;
+            if (!userId || cursor.value.userId === userId) {
+              cursor.delete();
+            }
+            cursor.continue();
+          };
+        }
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       });
@@ -199,6 +258,10 @@
     queueUpdate,
     queueList,
     queueDelete,
+    moduleBlobPut,
+    moduleBlobGet,
+    moduleBlobList,
+    moduleBlobDelete,
     clearUserOfflineData,
   };
 })();

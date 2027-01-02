@@ -133,6 +133,9 @@ class Settings(BaseSettings):
     aws_endpoint_url_s3: str = ""
     aws_region: str = "auto"
     neon_storage_bucket: str = "uploads"
+    neon_library_bucket: str = "daily-pause"
+    neon_bibles_prefix: str = "bibles/"
+    neon_dictionaries_prefix: str = "dictionary/"
 
     # Optional Google Name-Only OAuth 2.0 (fetches strictly full name; no email or photo)
     google_client_id: str = ""

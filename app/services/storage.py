@@ -282,6 +282,72 @@ async def delete_user_bible_module(user_id: str, filename: str | None = None) ->
         return 0
 
 
+async def list_library_objects(prefix: str, bucket: str | None = None) -> list[dict[str, Any]]:
+    """List shared library objects (e.g. bibles/ and dictionary/) from the configured Neon library bucket."""
+    s3_info = _get_client()
+    if s3_info is None:
+        return []
+    client, default_bucket = s3_info
+    settings = get_settings()
+    target_bucket = (bucket or settings.neon_library_bucket or default_bucket).strip()
+    if not target_bucket:
+        return []
+    norm_prefix = prefix.lstrip("/")
+
+    def _list() -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=target_bucket, Prefix=norm_prefix):
+            for obj in page.get("Contents", []):
+                key = str(obj.get("Key") or "")
+                size = int(obj.get("Size") or 0)
+                if not key or size < 100:
+                    continue
+                fname = Path(key).name
+                if not fname or fname.startswith("."):
+                    continue
+                etag = str(obj.get("ETag") or "").strip('"')
+                out.append(
+                    {
+                        "key": key,
+                        "filename": fname,
+                        "size": size,
+                        "etag": etag,
+                        "bucket": target_bucket,
+                    }
+                )
+        return sorted(out, key=lambda x: x["filename"].lower())
+
+    try:
+        return await asyncio.to_thread(_list)
+    except Exception:
+        return []
+
+
+async def get_library_object(key: str, bucket: str | None = None) -> bytes | None:
+    """Download a shared library object from Neon Object Storage."""
+    s3_info = _get_client()
+    if s3_info is None:
+        return None
+    client, default_bucket = s3_info
+    settings = get_settings()
+    target_bucket = (bucket or settings.neon_library_bucket or default_bucket).strip()
+    if not target_bucket or not key:
+        return None
+
+    def _get() -> bytes | None:
+        try:
+            obj = client.get_object(Bucket=target_bucket, Key=key)
+            return obj["Body"].read()
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code", ""))
+            if code in {"NoSuchKey", "404", "NotFound"}:
+                return None
+            raise
+
+    return await asyncio.to_thread(_get)
+
+
 async def check_object_storage_health() -> dict[str, Any]:
     """Verify bucket reachability on Neon Object Storage without exposing credentials."""
     s3_info = _get_client()

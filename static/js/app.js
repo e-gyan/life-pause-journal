@@ -2189,6 +2189,7 @@ const scriptureReaderState = {
   versions: DEFAULT_BIBLE_VERSIONS.slice(),
   dictionaries: [],
   modules: [],
+  deviceOfflineMap: new Map(),
   activeTab: "verses",
   selectedDict: "ALL",
   dictQuery: "",
@@ -2225,6 +2226,34 @@ function syncDefaultBibleVersionSelect() {
   }
 }
 
+function formatSizeMb(sizeKb) {
+  const kb = Number(sizeKb || 0);
+  if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, kb)} KB`;
+}
+
+async function refreshDeviceOfflineModules() {
+  if (!state.user || !window.LPJOfflineBible) return;
+  try {
+    const saved = await window.LPJOfflineBible.listOfflineModules(state.user.id);
+    const nextMap = new Map();
+    let totalKb = 0;
+    saved.forEach((item) => {
+      nextMap.set(item.moduleId, item);
+      totalKb += Number(item.sizeKb || 0);
+    });
+    scriptureReaderState.deviceOfflineMap = nextMap;
+    const pill = $("mysword-device-storage-pill");
+    if (pill) {
+      pill.textContent = saved.length
+        ? `${saved.length} on device ; ${formatSizeMb(totalKb)}`
+        : "0 on device";
+    }
+    renderMySwordModulesPanel();
+    renderScriptureVersionControls();
+  } catch (_) {}
+}
+
 function renderMySwordModulesPanel() {
   const host = $("mysword-modules-list");
   const countPill = $("mysword-module-count");
@@ -2239,17 +2268,22 @@ function renderMySwordModulesPanel() {
   syncDefaultBibleVersionSelect();
   if (!host) return;
   if (!mods.length) {
-    host.innerHTML = '<p class="muted-label">No offline MySword modules installed yet. Upload a <code>.bbl.mybible</code> Bible or <code>.dct.mybible</code> Dictionary above, or place files in <code>data/bible_modules/</code>.</p>';
+    host.innerHTML = '<p class="muted-label">No MySword modules detected yet. Upload a <code>.bbl.mybible</code> Bible or <code>.dct.mybible</code> Dictionary above, or place files in your Neon <code>daily-pause</code> bucket.</p>';
     return;
   }
   host.innerHTML = mods
     .map((m) => {
       const typeLabel = m.module_type === "bible" ? "Bible (.bbl)" : "Dictionary (.dct)";
       const scopeLabel =
-        m.scope === "private" && m.storage_backend === "neon_object_storage"
-          ? "Cloud Synced"
-          : (m.scope === "private" ? "Private Local" : "Local Folder");
-      const unitLabel = m.module_type === "bible" ? "verses" : "entries";
+        m.scope === "library"
+          ? "Neon Library"
+          : m.scope === "private" && m.storage_backend === "neon_object_storage"
+            ? "Cloud Synced"
+            : (m.scope === "private" ? "Private Local" : "Local Folder");
+      const isSavedOnDevice = scriptureReaderState.deviceOfflineMap.has(m.id);
+      const countText = Number(m.entry_count || 0) > 0
+        ? ` ; ${Number(m.entry_count).toLocaleString()} ${m.module_type === "bible" ? "verses" : "entries"}`
+        : "";
       return `
         <div class="mysword-module-row">
           <div class="mysword-module-meta">
@@ -2257,11 +2291,15 @@ function renderMySwordModulesPanel() {
               <strong>${escapeHtml(m.code)}</strong>
               <span class="art-chip">${typeLabel}</span>
               <span class="art-chip">${scopeLabel}</span>
+              ${isSavedOnDevice ? '<span class="art-chip">Saved Offline</span>' : ""}
               ${m.has_strongs ? '<span class="art-chip">Strong\'s</span>' : ""}
             </div>
-            <div class="muted-label">${escapeHtml(m.name)} ; ${Number(m.entry_count || 0).toLocaleString()} ${unitLabel} ; ${escapeHtml(m.size_kb)} KB</div>
+            <div class="muted-label">${escapeHtml(m.name)}${countText} ; ${escapeHtml(formatSizeMb(m.size_kb))}</div>
           </div>
           <div class="btn-group">
+            ${isSavedOnDevice
+              ? `<button type="button" class="btn btn-soft btn-sm" data-rm-offline-mod="${escapeHtml(m.id)}">Remove Offline</button>`
+              : `<button type="button" class="btn btn-secondary btn-sm" data-dl-offline-mod="${escapeHtml(m.id)}">Download Offline (${escapeHtml(formatSizeMb(m.size_kb))})</button>`}
             ${m.module_type === "dictionary" ? `<button type="button" class="btn btn-soft btn-sm" data-open-dict-mod="${escapeHtml(m.code)}">Search</button>` : ""}
             ${m.removable ? `<button type="button" class="btn btn-ghost btn-sm" data-del-mysword="${escapeHtml(m.id)}">Remove</button>` : ""}
           </div>
@@ -2280,7 +2318,7 @@ function applyMySwordModulesPayload(data) {
   renderScriptureDictPills();
 }
 
-async function loadMySwordModules(showToast = false) {
+async function loadMySwordModules(showToast = false, forceRefresh = false) {
   if (!state.user) return;
   const cachePath = "/api/journal/scripture/modules";
 
@@ -2291,14 +2329,21 @@ async function loadMySwordModules(showToast = false) {
       if (cached) applyMySwordModulesPayload(cached);
     } catch (_) {}
   }
+  await refreshDeviceOfflineModules();
+
+  if (!navigator.onLine) {
+    if (showToast) toast("Offline; showing modules cached on this device.");
+    return;
+  }
 
   try {
-    const data = await api(cachePath);
+    const reqPath = forceRefresh ? `${cachePath}?refresh=true` : cachePath;
+    const data = await api(reqPath);
     applyMySwordModulesPayload(data);
     if (window.LPJOffline && state.user) {
       window.LPJOffline.cachePut(state.user.id, cachePath, data).catch(() => {});
     }
-    if (showToast) toast(`Detected ${scriptureReaderState.modules.length} durable MySword module(s).`);
+    if (showToast) toast(`Detected ${scriptureReaderState.modules.length} MySword module(s) from Neon library and uploads.`);
   } catch (err) {
     if (showToast) toast(err.message);
   }
@@ -2414,27 +2459,13 @@ async function searchScriptureDictionary(rawQuery) {
   }
 
   body.innerHTML = `<p class="muted-label">Looking up "${escapeHtml(q)}"...</p>`;
-  const modParam = scriptureReaderState.selectedDict && scriptureReaderState.selectedDict !== "ALL"
-    ? `&module=${encodeURIComponent(scriptureReaderState.selectedDict)}`
-    : "";
-  try {
-    const data = await api(`/api/journal/scripture/dictionary?q=${encodeURIComponent(q)}${modParam}`);
-    if (Array.isArray(data.dictionaries)) {
-      scriptureReaderState.dictionaries = data.dictionaries;
-      renderScriptureDictPills();
-    }
-    const entries = data.entries || [];
-    scriptureReaderState.lastDictEntries = entries;
 
-    if (!scriptureReaderState.dictionaries.length) {
-      renderEmptyDictState();
-      return;
-    }
+  const renderDictEntries = (entries) => {
+    scriptureReaderState.lastDictEntries = entries;
     if (!entries.length) {
       body.innerHTML = `<p class="muted-label">No dictionary entry matched <strong>${escapeHtml(q)}</strong>. Try a root word or Strong's code like <strong>G25</strong> or <strong>H430</strong>.</p>`;
       return;
     }
-
     body.innerHTML = entries
       .map((item, idx) => {
         const paras = (item.paragraphs || []).map((p) => `<p>${escapeHtml(p)}</p>`).join("");
@@ -2458,6 +2489,37 @@ async function searchScriptureDictionary(rawQuery) {
           </div>`;
       })
       .join("");
+  };
+
+  // Priority 0: Instant in-browser SQLite WASM lookup when offline or when selected dictionary is saved on this device
+  if (state.user && window.LPJOfflineBible) {
+    try {
+      const localRes = await window.LPJOfflineBible.queryDictionary(
+        state.user.id,
+        q,
+        scriptureReaderState.selectedDict || "ALL"
+      );
+      if (localRes && ((localRes.entries && localRes.entries.length) || !navigator.onLine)) {
+        renderDictEntries(localRes.entries || []);
+        return;
+      }
+    } catch (_) {}
+  }
+
+  const modParam = scriptureReaderState.selectedDict && scriptureReaderState.selectedDict !== "ALL"
+    ? `&module=${encodeURIComponent(scriptureReaderState.selectedDict)}`
+    : "";
+  try {
+    const data = await api(`/api/journal/scripture/dictionary?q=${encodeURIComponent(q)}${modParam}`);
+    if (Array.isArray(data.dictionaries)) {
+      scriptureReaderState.dictionaries = data.dictionaries;
+      renderScriptureDictPills();
+    }
+    if (!scriptureReaderState.dictionaries.length) {
+      renderEmptyDictState();
+      return;
+    }
+    renderDictEntries(data.entries || []);
   } catch (err) {
     body.innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
   }
@@ -2509,7 +2571,7 @@ function renderSingleScripturePane(passage) {
         <div class="card-header">
           <strong>${escapeHtml(passage.reference)} (${escapeHtml(passage.version)})</strong>
           <div class="btn-group">
-            ${passage.provider === "mysword-local" ? '<span class="art-chip">Offline MySword</span>' : ""}
+            ${passage.provider === "browser-offline-sqlite" ? '<span class="art-chip">On Device ; Offline</span>' : passage.provider === "mysword-local" ? '<span class="art-chip">Offline MySword</span>' : ""}
             <span class="art-chip">${escapeHtml(passage.version_name || passage.version)}</span>
           </div>
         </div>
@@ -2571,6 +2633,30 @@ async function fetchAndRenderScriptureReader() {
   body.classList.toggle("compare-active", Boolean(scriptureReaderState.compareOn));
   body.innerHTML = '<p class="muted-label">Loading scripture passage...</p>';
 
+  // Priority 0: Instant in-browser WebAssembly SQLite lookup when version is downloaded on this device
+  if (state.user && window.LPJOfflineBible) {
+    try {
+      const localPrimary = await window.LPJOfflineBible.queryPassage(state.user.id, ref, scriptureReaderState.version);
+      let localCompare = null;
+      if (scriptureReaderState.compareOn && scriptureReaderState.compareVersion !== scriptureReaderState.version) {
+        localCompare = await window.LPJOfflineBible.queryPassage(state.user.id, ref, scriptureReaderState.compareVersion);
+      }
+      if (localPrimary && (!scriptureReaderState.compareOn || localCompare || !navigator.onLine)) {
+        scriptureReaderState.lastPrimary = localPrimary;
+        $("scripture-modal-title").textContent = `${localPrimary.reference} (${localPrimary.version})`;
+        if ($("scripture-ref-input")) $("scripture-ref-input").value = localPrimary.reference;
+        if ($("scripture-bg-link") && localPrimary.bible_gateway_url) {
+          $("scripture-bg-link").href = localPrimary.bible_gateway_url;
+          $("scripture-bg-link").textContent = `Open ${localPrimary.version} on Bible Gateway →`;
+        }
+        body.classList.toggle("compare-active", Boolean(scriptureReaderState.compareOn && localCompare));
+        body.innerHTML = renderSingleScripturePane(localPrimary) + (localCompare ? renderSingleScripturePane(localCompare) : "");
+        renderScriptureDictQuickWords();
+        return;
+      }
+    } catch (_) {}
+  }
+
   const cmpParam = scriptureReaderState.compareOn
     ? `&compare_version=${encodeURIComponent(scriptureReaderState.compareVersion)}`
     : "";
@@ -2603,7 +2689,13 @@ async function fetchAndRenderScriptureReader() {
     renderScriptureDictQuickWords();
   } catch (err) {
     body.classList.remove("compare-active");
-    body.innerHTML = `<p class="error-text">${escapeHtml(err.message)}</p>`;
+    const offlineBibles = [...scriptureReaderState.deviceOfflineMap.values()].filter((m) => m.moduleType === "bible");
+    const quickSwitchHtml = offlineBibles.length
+      ? `<div class="stack-sm"><div class="muted-label">Available 100% offline on this device:</div><div class="btn-group">${offlineBibles
+          .map((m) => `<button type="button" class="btn btn-secondary btn-sm" data-scripture-ver="${escapeHtml(m.code)}">Read in ${escapeHtml(m.code)}</button>`)
+          .join("")}</div></div>`
+      : `<div class="btn-group"><button type="button" class="btn btn-soft btn-sm" data-go-studio-scripture="true">Download a Bible for Offline Use in Studio</button></div>`;
+    body.innerHTML = `<div class="scripture-licensed-box"><div class="error-text">${escapeHtml(err.message)}</div>${quickSwitchHtml}</div>`;
   }
 }
 
@@ -7858,13 +7950,50 @@ function bindEvents() {
       openScriptureModal(scriptureReaderState.ref || "", "dictionary");
       return;
     }
+    const dlOffBtn = ev.target.closest("[data-dl-offline-mod]");
+    if (dlOffBtn && state.user && window.LPJOfflineBible) {
+      const mid = dlOffBtn.dataset.dlOfflineMod;
+      const modMeta = (scriptureReaderState.modules || []).find((m) => m.id === mid);
+      if (!modMeta) return;
+      const origTxt = dlOffBtn.textContent;
+      dlOffBtn.disabled = true;
+      dlOffBtn.textContent = "Downloading...";
+      window.LPJOfflineBible
+        .downloadModule(state.user.id, modMeta)
+        .then(async (res) => {
+          await refreshDeviceOfflineModules();
+          toast(`${modMeta.code} (${formatSizeMb(res.sizeKb)}) saved on this device for airplane-mode use.`);
+        })
+        .catch((err) => {
+          toast(err.message || "Offline download failed.");
+          dlOffBtn.disabled = false;
+          dlOffBtn.textContent = origTxt;
+        });
+      return;
+    }
+    const rmOffBtn = ev.target.closest("[data-rm-offline-mod]");
+    if (rmOffBtn && state.user && window.LPJOfflineBible) {
+      const mid = rmOffBtn.dataset.rmOfflineMod;
+      window.LPJOfflineBible
+        .removeOfflineModule(state.user.id, mid)
+        .then(async () => {
+          await refreshDeviceOfflineModules();
+          toast("Removed offline copy from this device (cloud module remains intact).");
+        })
+        .catch((err) => toast(err.message));
+      return;
+    }
     const delMySwordBtn = ev.target.closest("[data-del-mysword]");
     if (delMySwordBtn) {
       const mid = delMySwordBtn.dataset.delMysword;
       if (!window.confirm("Remove this private MySword module from your account?")) return;
       api(`/api/journal/scripture/modules/${encodeURIComponent(mid)}`, { method: "DELETE" })
-        .then((res) => {
+        .then(async (res) => {
+          if (window.LPJOfflineBible && state.user) {
+            await window.LPJOfflineBible.removeOfflineModule(state.user.id, mid).catch(() => {});
+          }
           applyMySwordModulesPayload(res);
+          await refreshDeviceOfflineModules();
           if (window.LPJOffline && state.user) {
             window.LPJOffline.cachePut(state.user.id, "/api/journal/scripture/modules", res).catch(() => {});
           }
@@ -7882,7 +8011,55 @@ function bindEvents() {
     };
   }
   if ($("btn-mysword-refresh")) {
-    $("btn-mysword-refresh").onclick = () => loadMySwordModules(true);
+    $("btn-mysword-refresh").onclick = () => loadMySwordModules(true, true);
+  }
+  if ($("btn-precache-journal-verses")) {
+    $("btn-precache-journal-verses").onclick = async () => {
+      if (!state.user || !navigator.onLine) {
+        toast("Connect online once to cache your journal scriptures for offline reading.");
+        return;
+      }
+      const btn = $("btn-precache-journal-verses");
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Caching verses...";
+      try {
+        const streamData = await api("/api/journal/stream?limit=100&offset=0");
+        const caps = (streamData && streamData.captures) || [];
+        const cfg = getScriptureStyle(state.user && state.user.studio_config);
+        const ver = cfg.default_version || "BSB";
+        const uniqueRefs = [];
+        for (const cap of caps) {
+          let runningBook = "";
+          for (const line of String(cap.raw_text || "").split(/\r?\n/)) {
+            const scan = annotateScriptureCitations(escapeHtml(line), runningBook, cfg, { innerOnly: true });
+            runningBook = scan.lastBook;
+            for (const c of scan.citations) {
+              if (!/^\d{1,3}:\d{1,3}/.test(c) && !uniqueRefs.includes(c) && uniqueRefs.length < 40) {
+                uniqueRefs.push(c);
+              }
+            }
+          }
+        }
+        if (!uniqueRefs.length) {
+          toast("No scripture references found in your journal entries yet.");
+        } else {
+          let cached = 0;
+          for (const ref of uniqueRefs) {
+            try {
+              await api(`/api/journal/scripture?ref=${encodeURIComponent(ref)}&version=${encodeURIComponent(ver)}`);
+              cached += 1;
+            } catch (_) {}
+          }
+          toast(`Cached ${cached} journal scripture passage(s) in ${ver} for offline reading.`);
+        }
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    };
   }
   if ($("mysword-module-upload")) {
     $("mysword-module-upload").onchange = async (ev) => {

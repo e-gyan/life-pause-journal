@@ -3311,6 +3311,141 @@ def test_v031_durable_mysword_catalog_neon_s3_cold_rehydration_and_sha256_integr
         assert not (mod_dir / "users" / uid).exists()
 
 
+def test_v032_neon_daily_pause_library_hydration_and_offline_download_endpoint(
+    isolated_env: Path, monkeypatch
+) -> None:
+    from app.config import get_settings
+    from app.services import mysword as ms_mod
+
+    base_dir = isolated_env.parent
+    mod_dir = base_dir / "v032_bible_modules"
+    monkeypatch.setenv("BIBLE_MODULES_DIR", str(mod_dir))
+    monkeypatch.setenv("NEON_LIBRARY_BUCKET", "daily-pause")
+    monkeypatch.setenv("NEON_BIBLES_PREFIX", "bibles/")
+    monkeypatch.setenv("NEON_DICTIONARIES_PREFIX", "dictionary/")
+    get_settings.cache_clear()
+    ms_mod.reset_mysword_runtime_caches()
+
+    def _make_bbl(abbr: str, verse_txt: str) -> bytes:
+        p = base_dir / f"v032_{abbr}.bbl.mybible"
+        if p.exists():
+            p.unlink()
+        conn = sqlite3.connect(str(p))
+        conn.execute("CREATE TABLE Details (Abbreviation TEXT, Title TEXT, Description TEXT, Language TEXT)")
+        conn.execute("INSERT INTO Details VALUES (?, ?, ?, 'eng')", (abbr, f"{abbr} Library Bible", abbr))
+        conn.execute("CREATE TABLE Bible (Book INT, Chapter INT, Verse INT, Scripture TEXT)")
+        conn.execute("INSERT INTO Bible VALUES (18, 33, 4, ?)", (verse_txt,))
+        conn.commit()
+        conn.close()
+        raw = p.read_bytes()
+        p.unlink()
+        return raw
+
+    def _make_dct(abbr: str, word: str, definition: str) -> bytes:
+        p = base_dir / f"v032_{abbr}.dct.mybible"
+        if p.exists():
+            p.unlink()
+        conn = sqlite3.connect(str(p))
+        conn.execute("CREATE TABLE Details (Abbreviation TEXT, Title TEXT, Description TEXT, Language TEXT)")
+        conn.execute("INSERT INTO Details VALUES (?, ?, ?, 'eng')", (abbr, f"{abbr} Lexicon", abbr))
+        conn.execute("CREATE TABLE Dictionary (ID INTEGER PRIMARY KEY, Word TEXT, Data TEXT)")
+        conn.execute("INSERT INTO Dictionary (Word, Data) VALUES (?, ?)", (word, definition))
+        conn.commit()
+        conn.close()
+        raw = p.read_bytes()
+        p.unlink()
+        return raw
+
+    isv_bytes = _make_bbl("ISV", "God's Spirit has made me; the breath of the Almighty gives me life.")
+    thayer_bytes = _make_dct("THAYER", "G0025", "<p>agapao: to welcome, to entertain, to be fond of, to love dearly.</p>")
+    priv_bytes = _make_bbl("PRIV", "Private tenant verse.")
+
+    fake_library: dict[str, tuple[bytes, str]] = {
+        "bibles/isv.bbl.mybible": (isv_bytes, "etag-isv-1"),
+        "dictionary/thayer.dct.mybible": (thayer_bytes, "etag-thayer-1"),
+    }
+
+    async def _fake_list_library(prefix: str, bucket: str | None = None) -> list[dict]:
+        rows = []
+        for k, (raw, etag) in fake_library.items():
+            if k.startswith(prefix):
+                rows.append({
+                    "key": k,
+                    "filename": k.rsplit("/", 1)[-1],
+                    "size": len(raw),
+                    "etag": etag,
+                    "bucket": bucket or "daily-pause",
+                })
+        return rows
+
+    async def _fake_get_library(key: str, bucket: str | None = None) -> bytes | None:
+        item = fake_library.get(key)
+        return item[0] if item else None
+
+    monkeypatch.setattr(ms_mod, "list_library_objects", _fake_list_library)
+    monkeypatch.setattr(ms_mod, "get_library_object", _fake_get_library)
+
+    app = create_app()
+    with TestClient(app) as client1, TestClient(app) as client2:
+        user1 = _register_user(client1, "lib_reader1@example.com", "Library Reader One")
+        user2 = _register_user(client2, "lib_reader2@example.com", "Library Reader Two")
+        headers1 = {"X-CSRF-Token": user1["csrf_token"]}
+
+        # 1. CSP allows wasm-unsafe-eval for in-browser sql.js offline SQLite
+        home_res = client1.get("/")
+        assert "'wasm-unsafe-eval'" in home_res.headers.get("content-security-policy", "")
+
+        # 2. Catalog auto-discovers ISV and THAYER from daily-pause bucket
+        mod_list = client1.get("/api/journal/scripture/modules?refresh=true").json()
+        by_code = {m["code"]: m for m in mod_list["modules"]}
+        assert "ISV" in by_code and "THAYER" in by_code
+        assert by_code["ISV"]["scope"] == "library"
+        assert by_code["ISV"]["storage_backend"] == "neon_library"
+        assert by_code["ISV"]["download_url"] == "/api/journal/scripture/modules/s:isv.bbl.mybible/download"
+        assert by_code["THAYER"]["kind"] == "dictionary"
+
+        # 3. Reading Job 33:4 in ISV hydrates daily-pause/bibles/isv.bbl.mybible lazily with .etag sidecar
+        verse_res = client1.get("/api/journal/scripture?ref=Job+33:4&version=ISV")
+        assert verse_res.status_code == 200
+        primary = verse_res.json()["primary"]
+        assert primary["provider"] == "mysword-local"
+        assert primary["storage_backend"] == "neon_library"
+        assert "breath of the Almighty" in primary["text"]
+        assert (mod_dir / "shared" / "isv.bbl.mybible").is_file()
+        assert (mod_dir / "shared" / "isv.bbl.mybible.etag").read_text(encoding="utf-8").strip() == "etag-isv-1"
+
+        # 4. Looking up G25 hydrates THAYER dictionary lazily and matches zero-padded G0025
+        dct_res = client1.get("/api/journal/scripture/dictionary?q=G25").json()
+        assert len(dct_res["entries"]) == 1
+        assert dct_res["entries"][0]["module_code"] == "THAYER"
+        assert "love dearly" in dct_res["entries"][0]["text"]
+        assert (mod_dir / "shared" / "thayer.dct.mybible").is_file()
+
+        # 5. Authenticated offline download endpoint streams real SQLite bytes for shared modules
+        dl_res = client1.get("/api/journal/scripture/modules/s:isv.bbl.mybible/download")
+        assert dl_res.status_code == 200
+        assert dl_res.headers.get("content-type", "").startswith("application/x-sqlite3")
+        assert dl_res.content[:16] == b"SQLite format 3\x00"
+        assert dl_res.content == isv_bytes
+
+        # 6. Private uploaded modules are strictly tenant-isolated on the download endpoint
+        up_priv = client1.post(
+            "/api/journal/scripture/modules/upload",
+            headers=headers1,
+            files={"file": ("PRIV.bbl.mybible", priv_bytes, "application/octet-stream")},
+        )
+        assert up_priv.status_code == 201
+        priv_id = up_priv.json()["module"]["id"]
+
+        own_dl = client1.get(f"/api/journal/scripture/modules/{priv_id}/download")
+        assert own_dl.status_code == 200
+        assert own_dl.content[:16] == b"SQLite format 3\x00"
+
+        cross_dl = client2.get(f"/api/journal/scripture/modules/{priv_id}/download")
+        assert cross_dl.status_code == 404
+
+
+
 
 
 
