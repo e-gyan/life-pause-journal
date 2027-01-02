@@ -3534,11 +3534,12 @@ def test_v0321_neon_daily_pause_zero_upload_bbl_and_dct_folders(
     with TestClient(app) as client:
         _register_user(client, "zeroupload@example.com", "Zero Upload Reader")
 
-        # 1. Rendered HTML has no individual manual upload input for Bible/Dictionary modules
+        # 1. Rendered HTML has no individual manual upload input and uses clean, general copy
         html_text = client.get("/").text
         assert "mysword-module-upload" not in html_text
-        assert "daily-pause/bibles/" in html_text
-        assert "daily-pause/dictionary/" in html_text
+        assert "5. Bible and Dictionary Library" in html_text
+        assert ">Sync Library<" in html_text
+        assert "daily-pause" not in html_text
 
         # 2. Auto-discovers plain .bbl in bibles/ and plain .dct in dictionary/ with library_source metadata
         mods_res = client.get("/api/journal/scripture/modules?refresh=true").json()

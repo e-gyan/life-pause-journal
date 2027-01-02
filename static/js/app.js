@@ -2271,33 +2271,22 @@ function renderMySwordModulesPanel() {
   if (!mods.length) {
     const src = scriptureReaderState.librarySource || {};
     const missingEnv = Array.isArray(src.missing_env) ? src.missing_env : [];
-    if (missingEnv.length) {
-      host.innerHTML = `
-        <div class="scripture-licensed-box">
-          <div><strong>Neon Object Storage credentials are not set on this server yet.</strong></div>
-          <div class="muted-label">Add these environment variables from your Neon project (or local <code>.env.local</code>) to your deployed platform settings, then redeploy and tap <strong>Sync Neon Library</strong>:</div>
-          <div class="btn-group">${missingEnv.map((k) => `<span class="art-chip"><code>${escapeHtml(k)}</code></span>`).join("")}<span class="art-chip"><code>AWS_REGION=auto</code></span></div>
-        </div>`;
-    } else if (src.error) {
-      host.innerHTML = `
-        <div class="scripture-licensed-box">
-          <div><strong>Could not read Neon bucket <code>${escapeHtml(src.bucket || "daily-pause")}</code>.</strong></div>
-          <div class="muted-label">${escapeHtml(src.error)}</div>
-        </div>`;
+    if (missingEnv.length || src.error) {
+      host.innerHTML = '<p class="muted-label">The library could not be reached right now. Tap <strong>Sync Library</strong> to try again.</p>';
     } else {
-      host.innerHTML = '<p class="muted-label">No Bibles or Dictionaries found in Neon bucket <code>daily-pause</code> yet. Place <code>.bbl</code> files in <code>daily-pause/bibles/</code> and <code>.dct</code> files in <code>daily-pause/dictionary/</code>, then tap <strong>Sync Neon Library</strong>.</p>';
+      host.innerHTML = '<p class="muted-label">No Bibles or Dictionaries are available yet. Tap <strong>Sync Library</strong> to check for updates.</p>';
     }
     return;
   }
 
   const renderRow = (m) => {
-    const typeLabel = m.module_type === "bible" ? "Bible (.bbl)" : "Dictionary (.dct)";
+    const typeLabel = m.module_type === "bible" ? "Bible" : "Dictionary";
     const scopeLabel =
       m.scope === "library"
-        ? "Neon daily-pause"
+        ? "Cloud Library"
         : m.scope === "private" && m.storage_backend === "neon_object_storage"
           ? "Cloud Synced"
-          : (m.scope === "private" ? "Private Local" : "Local Folder");
+          : (m.scope === "private" ? "Private" : "Local");
     const isSavedOnDevice = scriptureReaderState.deviceOfflineMap.has(m.id);
     const countText = Number(m.entry_count || 0) > 0
       ? ` ; ${Number(m.entry_count).toLocaleString()} ${m.module_type === "bible" ? "verses" : "entries"}`
@@ -2328,14 +2317,14 @@ function renderMySwordModulesPanel() {
   if (bibles.length) {
     sections.push(`
       <div class="stack-sm">
-        <div class="muted-label"><strong>Bibles</strong> (<code>daily-pause/bibles/</code> ; ${bibles.length})</div>
+        <div class="muted-label"><strong>Bibles</strong> (${bibles.length})</div>
         ${bibles.map(renderRow).join("")}
       </div>`);
   }
   if (dicts.length) {
     sections.push(`
       <div class="stack-sm">
-        <div class="muted-label"><strong>Dictionaries</strong> (<code>daily-pause/dictionary/</code> ; ${dicts.length})</div>
+        <div class="muted-label"><strong>Dictionaries</strong> (${dicts.length})</div>
         ${dicts.map(renderRow).join("")}
       </div>`);
   }
@@ -2389,9 +2378,9 @@ async function loadMySwordModules(showToast = false, forceRefresh = false) {
     if (showToast) {
       const src = data.library_source || {};
       if (!scriptureReaderState.modules.length && src.error) {
-        toast(src.error);
+        toast("The library could not be reached right now. Please try again.");
       } else {
-        toast(`Synced ${scriptureReaderState.modules.length} module(s) from Neon ${src.bucket || "daily-pause"}.`);
+        toast(`Synced ${scriptureReaderState.modules.length} item(s) in your library.`);
       }
     }
   } catch (err) {
@@ -2399,7 +2388,7 @@ async function loadMySwordModules(showToast = false, forceRefresh = false) {
   } finally {
     if (refreshBtn) {
       refreshBtn.disabled = false;
-      refreshBtn.textContent = origBtnLabel || "Sync Neon Library";
+      refreshBtn.textContent = origBtnLabel || "Sync Library";
     }
   }
 }
@@ -2419,8 +2408,8 @@ function setScriptureModalTab(tabName) {
     renderScriptureDictQuickWords();
     if ($("scripture-modal-subtitle")) {
       $("scripture-modal-subtitle").textContent = scriptureReaderState.dictionaries.length
-        ? "Search words, topics, or Strong's numbers from your Neon daily-pause dictionaries."
-        : "Sync your Neon daily-pause/dictionary/ folder in Design Studio to unlock instant word study.";
+        ? "Search words, topics, or Strong's numbers in your study dictionaries."
+        : "Open Design Studio and tap Sync Library to load study dictionaries.";
     }
     if ($("scripture-dict-input") && !$("scripture-dict-input").value.trim() && scriptureReaderState.dictQuery) {
       $("scripture-dict-input").value = scriptureReaderState.dictQuery;
@@ -2493,10 +2482,10 @@ function renderEmptyDictState() {
   if (!body) return;
   body.innerHTML = `
     <div class="scripture-licensed-box">
-      <div><strong>No Dictionaries loaded from Neon <code>daily-pause/dictionary/</code> yet.</strong></div>
-      <div class="muted-label">Add <code>.dct</code> or <code>.dct.mybible</code> files inside <code>daily-pause/dictionary/</code> on Neon Storage, then sync the library in Design Studio -> Scripture Design.</div>
+      <div><strong>No study dictionaries available yet.</strong></div>
+      <div class="muted-label">Open Design Studio and tap <strong>Sync Library</strong> to load available Bibles and dictionaries.</div>
       <div class="btn-group">
-        <button type="button" class="btn btn-primary btn-sm" data-go-studio-scripture="true">Open Neon Library in Studio</button>
+        <button type="button" class="btn btn-primary btn-sm" data-go-studio-scripture="true">Open Library in Studio</button>
       </div>
     </div>`;
 }
@@ -2652,7 +2641,7 @@ function renderSingleScripturePane(passage) {
         <div class="btn-group">
           <a class="btn btn-primary btn-sm" href="${escapeHtml(passage.bible_gateway_url || "https://www.biblegateway.com/")}" target="_blank" rel="noopener noreferrer">Read ${escapeHtml(passage.version)} on Bible Gateway →</a>
           <button type="button" class="btn btn-soft btn-sm" data-scripture-ver="BSB">Switch to BSB Inline</button>
-          <button type="button" class="btn btn-soft btn-sm" data-go-studio-scripture="true">Open Neon Library</button>
+          <button type="button" class="btn btn-soft btn-sm" data-go-studio-scripture="true">Open Library</button>
         </div>
       </div>
       ${fbVerses ? `

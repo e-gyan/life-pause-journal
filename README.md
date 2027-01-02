@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.32.2`  
+**Version:** `0.32.3`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 

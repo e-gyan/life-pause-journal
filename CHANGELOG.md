@@ -4,6 +4,13 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.32.3] - 2027-01-02
+
+### Changed
+- **Minimalist, General Bible and Dictionary Library Copy (`templates/index.html`, `static/js/app.js`, `static/sw.js`):**
+  - Renamed the section heading to **5. Bible and Dictionary Library** and renamed **Sync Neon Library** to **Sync Library**.
+  - Simplified all library descriptions, group labels, badges, and empty states to clear, general end-user language without exposing internal storage bucket or file-extension details.
+
 ## [0.32.2] - 2027-01-02
 
 ### Fixed
