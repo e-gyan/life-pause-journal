@@ -4,6 +4,15 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.30.2] - 2027-01-02
+
+### Fixed
+- **Prevented Entries From Disappearing When Editing in Journal Stream (`static/js/app.js`, `static/css/app.css`):**
+  - Added a request sequence guard (`streamPageReqSeq`) and active-edit preservation to `loadStreamPage()`, guarded `loadBookshelfSummary()` against overwriting the Reader stage, and paused `syncOfflineQueue()` view reloads while an entry editor is open.
+  - Pinned `state.selectedCaptureId = targetId` immediately when tapping **Edit** (and prioritized `state.editingCaptureId` in `renderStreamReader()`) while incrementing `streamPageReqSeq` so in-flight responses cannot swap or clear the active card.
+  - Added optimistic offline `PATCH /api/journal/captures/{id}` handling in `applyOptimisticOfflineWrite()`, and widened active Stream domain or search filters automatically if a saved edit changes the entry's domain or search keywords so the edited entry stays visible.
+  - Excluded `[data-edit-card]` from hover `transform` (preserving `position: sticky` on edit toolbars), used `focus({ preventScroll: true })` with `scrollIntoView({ block: "nearest" })`, and gave compact mobile edit panes bottom clearance and bounded textarea height so the editor never disappears behind sticky bars.
+
 ## [0.30.1] - 2027-01-01
 
 ### Fixed

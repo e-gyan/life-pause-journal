@@ -1771,7 +1771,7 @@ body[data-mode="dark"] .card {
   transition: transform 0.24s var(--spring), box-shadow 0.24s var(--spring), border-color 0.18s ease;
 }
 
-.capture-item:hover,
+.capture-item:not([data-edit-card]):hover,
 .biz-chronicle-card:hover,
 .biz-signal-card:hover,
 .decision-card:hover {
@@ -2512,6 +2512,20 @@ body[data-mode="dark"] .card {
 
   .reader-split:not(.mobile-detail-open) .reader-detail-pane {
     display: none;
+  }
+
+  .reader-split.mobile-detail-open .reader-detail-pane {
+    padding-bottom: 120px;
+  }
+
+  .reader-detail-pane [data-edit-card] .sticky-format-bar {
+    position: relative;
+    top: auto;
+  }
+
+  .reader-detail-pane .edit-capture-textarea {
+    min-height: 140px;
+    max-height: 44vh;
   }
 
   .reader-split.mobile-detail-open ~ .mobile-only-btn,

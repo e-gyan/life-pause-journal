@@ -1091,14 +1091,16 @@ async function syncOfflineQueue(showToast = true, options = {}) {
 
   if (synced > 0) {
     if (showToast) toast(`Synced ${synced} ${synced === 1 ? "entry" : "entries"} cleanly.`);
-    await loadChapter();
-    if (state.activeView === "stream") {
-      if (state.streamStage === "reader") await loadStreamPage(true);
-      else await loadBookshelfSummary();
-    } else if (state.activeView === "analytics") {
-      await loadPersonalAnalytics();
-    } else if (state.activeView === "business") {
-      await loadBusinessCockpit();
+    if (!state.editingCaptureId) {
+      await loadChapter();
+      if (state.activeView === "stream") {
+        if (state.streamStage === "reader") await loadStreamPage(true, state.selectedCaptureId);
+        else await loadBookshelfSummary();
+      } else if (state.activeView === "analytics") {
+        await loadPersonalAnalytics();
+      } else if (state.activeView === "business") {
+        await loadBusinessCockpit();
+      }
     }
   } else if (droppedInvalid > 0 && showToast) {
     toast(`Cleared ${droppedInvalid} invalid queued ${droppedInvalid === 1 ? "item" : "items"}.`);
@@ -1181,6 +1183,55 @@ async function applyOptimisticOfflineWrite(path, method, bodyStr) {
     existing.captures = [offlineCap].concat(existing.captures || []);
     await window.LPJOffline.cachePut(uid, chapterPath, existing);
     return offlineCap;
+  }
+
+  if (path.startsWith("/api/journal/captures/") && method === "PATCH" && !path.endsWith("/pin")) {
+    const capId = path.split("/").pop();
+    const matchInStream = Array.isArray(state.streamEntries)
+      ? state.streamEntries.find((c) => c.id === capId)
+      : null;
+    const matchInChapter = (state.chapter && Array.isArray(state.chapter.captures))
+      ? state.chapter.captures.find((c) => c.id === capId)
+      : null;
+    const baseCap = matchInStream || matchInChapter;
+    if (baseCap) {
+      const nextPillar = parsed.pillar_hint || getCapturePrimaryPillar(baseCap);
+      const nextDomain = parsed.domain || baseCap.domain || "personal";
+      const nextText = typeof parsed.raw_text === "string" ? parsed.raw_text : (baseCap.raw_text || "");
+      const nextSignals = (Array.isArray(baseCap.signals) && baseCap.signals.length)
+        ? baseCap.signals.map((s, idx) => (idx === 0 ? Object.assign({}, s, { pillar: nextPillar, domain: nextDomain }) : s))
+        : [{
+            id: `osig-${Date.now()}`,
+            capture_id: capId,
+            entry_date: baseCap.entry_date,
+            pillar: nextPillar,
+            domain: nextDomain,
+            signal_type: "reflection",
+            title: nextText.slice(0, 80),
+            detail: nextText,
+            sentiment: 0,
+            energy_impact: 0,
+            business_value_score: 0,
+            status: "active",
+            tags: ["offline-queued"],
+          }];
+      const updatedOffline = Object.assign({}, baseCap, {
+        raw_text: nextText,
+        domain: nextDomain,
+        visibility: parsed.visibility || baseCap.visibility || "private",
+        signals: nextSignals,
+        _offlineQueued: true,
+      });
+      if (baseCap.entry_date) {
+        const chapterPath = `/api/journal/chapter/${baseCap.entry_date}`;
+        const cachedChap = await window.LPJOffline.cacheGet(uid, chapterPath);
+        if (cachedChap && Array.isArray(cachedChap.captures)) {
+          cachedChap.captures = cachedChap.captures.map((c) => (c.id === capId ? updatedOffline : c));
+          await window.LPJOffline.cachePut(uid, chapterPath, cachedChap);
+        }
+      }
+      return updatedOffline;
+    }
   }
 
   if (path === "/api/studio/preferences" && method === "PATCH") {
@@ -3270,11 +3321,11 @@ async function loadBookshelfSummary() {
 
   try {
     const summary = await api(path);
-    if (reqId !== bookshelfReqSeq) return;
+    if (reqId !== bookshelfReqSeq || state.streamStage !== "bookshelf") return;
     state.streamSummary = summary;
     renderBookshelf(summary);
   } catch (err) {
-    if (reqId === bookshelfReqSeq && !fastCached) toast(err.message);
+    if (reqId === bookshelfReqSeq && state.streamStage === "bookshelf" && !fastCached) toast(err.message);
   }
 }
 
@@ -3459,7 +3510,10 @@ async function openThemeReader(themeId, options = {}) {
   await loadStreamPage(true, options.focusCaptureId || null);
 }
 
+let streamPageReqSeq = 0;
+
 async function loadStreamPage(reset = true, focusCaptureId = null) {
+  const reqId = ++streamPageReqSeq;
   const offset = reset ? 0 : state.streamNextOffset;
   const params = [`limit=25`, `offset=${offset}`, `sort=${encodeURIComponent(state.streamEntrySort || "pinned_first")}`];
   if (state.refStreamTheme && state.refStreamTheme !== "all") {
@@ -3480,6 +3534,14 @@ async function loadStreamPage(reset = true, focusCaptureId = null) {
 
   try {
     const data = await api(`/api/journal/stream?${params.join("&")}`);
+    // Ignore stale out-of-order responses or background fetches while the user is actively editing
+    if (reqId !== streamPageReqSeq || state.streamStage !== "reader") return;
+    if (state.editingCaptureId && reset && !focusCaptureId) return;
+
+    const activeEditBackup = state.editingCaptureId
+      ? state.streamEntries.find((c) => c.id === state.editingCaptureId)
+      : null;
+
     if (reset) {
       state.streamEntries = data.captures || [];
     } else {
@@ -3488,21 +3550,26 @@ async function loadStreamPage(reset = true, focusCaptureId = null) {
         if (!seen.has(c.id)) state.streamEntries.push(c);
       });
     }
+    if (activeEditBackup && !state.streamEntries.some((c) => c.id === activeEditBackup.id)) {
+      state.streamEntries.unshift(activeEditBackup);
+    }
+
     state.streamTotal = data.total || 0;
     state.streamHasMore = Boolean(data.has_more);
     state.streamNextOffset = data.next_offset || state.streamEntries.length;
 
-    if (focusCaptureId && state.streamEntries.some((c) => c.id === focusCaptureId)) {
-      state.selectedCaptureId = focusCaptureId;
-    } else if (!state.streamEntries.some((c) => c.id === state.selectedCaptureId)) {
+    const preferredId = state.editingCaptureId || focusCaptureId || state.selectedCaptureId;
+    if (preferredId && state.streamEntries.some((c) => c.id === preferredId)) {
+      state.selectedCaptureId = preferredId;
+    } else {
       state.selectedCaptureId = state.streamEntries.length ? state.streamEntries[0].id : null;
     }
-    if (state.streamEntries.length === 1) {
+    if (state.streamEntries.length === 1 || state.editingCaptureId) {
       state.mobileDetailOpen = true;
     }
     renderStreamReader();
   } catch (err) {
-    toast(err.message);
+    if (reqId === streamPageReqSeq) toast(err.message);
   }
 }
 
@@ -3550,7 +3617,10 @@ function renderStreamReader() {
 
   $("btn-stream-load-more").classList.toggle("hidden", !state.streamHasMore);
 
-  const selected = state.streamEntries.find((c) => c.id === state.selectedCaptureId) || state.streamEntries[0];
+  const selected =
+    (state.editingCaptureId && state.streamEntries.find((c) => c.id === state.editingCaptureId)) ||
+    state.streamEntries.find((c) => c.id === state.selectedCaptureId) ||
+    state.streamEntries[0];
   if (selected) {
     state.selectedCaptureId = selected.id;
     $("stream-detail-content").innerHTML = renderSingleCaptureCard(selected, { showDate: true, alwaysExpanded: true });
@@ -6849,17 +6919,22 @@ function bindEvents() {
 
       const editBtn = ev.target.closest("[data-edit-capture]");
       if (editBtn) {
-        state.editingCaptureId = editBtn.dataset.editCapture;
+        const targetId = editBtn.dataset.editCapture;
+        state.editingCaptureId = targetId;
         if (containerEl.id === "stream-detail-content") {
+          state.selectedCaptureId = targetId;
           state.mobileDetailOpen = true;
+          // Invalidate any in-flight stream fetch so it cannot overwrite the open edit card
+          streamPageReqSeq += 1;
         }
         rerenderFn();
         requestAnimationFrame(() => {
           refreshAutoWrapFields(containerEl);
           const editTa = containerEl.querySelector(".edit-capture-textarea");
           if (editTa) {
-            editTa.focus();
-            editTa.scrollIntoView({ behavior: "smooth", block: "center" });
+            editTa.focus({ preventScroll: true });
+            const editCard = editTa.closest("[data-edit-card]") || editTa;
+            editCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
           }
         });
         return;
@@ -6936,24 +7011,40 @@ function bindEvents() {
             if (Array.isArray(state.streamEntries)) {
               state.streamEntries = state.streamEntries.map((c) => (c.id === saveId ? updated : c));
             }
-            const newPillar = getCapturePrimaryPillar(updated);
-            if (
-              containerEl.id === "stream-detail-content" &&
-              state.refStreamTheme &&
-              state.refStreamTheme !== "all" &&
-              newPillar &&
-              newPillar !== state.refStreamTheme
-            ) {
-              state.refStreamTheme = newPillar;
-              loadLivingThemeBrief(newPillar);
-              toast(`Entry updated and moved to ${getPillarMeta(newPillar).name}.`);
-            } else {
-              toast("Entry updated.");
+            if (containerEl.id === "stream-detail-content") {
+              state.selectedCaptureId = updated.id;
             }
+            const newPillar = getCapturePrimaryPillar(updated);
+            let movedNote = "";
+            if (containerEl.id === "stream-detail-content") {
+              if (state.refStreamTheme && state.refStreamTheme !== "all" && newPillar && newPillar !== state.refStreamTheme) {
+                state.refStreamTheme = newPillar;
+                loadLivingThemeBrief(newPillar);
+                movedNote = `Moved to ${getPillarMeta(newPillar).name}.`;
+              }
+              if (state.refStreamDomain && state.refStreamDomain !== "all" && updated.domain && updated.domain !== state.refStreamDomain) {
+                state.refStreamDomain = "all";
+                if ($("stream-domain-filter")) $("stream-domain-filter").value = "all";
+                schedulePersistViewFilters();
+                movedNote = movedNote ? `${movedNote} Domain filter set to All.` : "Domain filter set to All so you can keep viewing this entry.";
+              }
+              const activeQ = (state.refStreamQuery || "").trim().toLowerCase();
+              const updatedBody = String(updated.raw_text || updated.transcript || "").toLowerCase();
+              if (activeQ && !updatedBody.includes(activeQ)) {
+                state.refStreamQuery = "";
+                if ($("stream-search-input")) $("stream-search-input").value = "";
+              }
+            }
+            toast(movedNote ? `Entry updated. ${movedNote}` : "Entry updated.");
           } else {
             toast("Entry updated.");
           }
-          await reloadFn();
+
+          if (updated && updated._offlineQueued) {
+            rerenderFn();
+          } else {
+            await reloadFn();
+          }
         } catch (err) {
           toast(err.message || "Unable to save changes.");
           saveBtn.disabled = false;
