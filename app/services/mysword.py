@@ -772,14 +772,18 @@ async def list_mysword_modules(
     library_mods = await _list_shared_neon_library_modules(force_refresh=force_refresh)
     local_mods = await asyncio.to_thread(_scan_dir_sync, settings.bible_modules_dir, scope="local", removable=False)
 
-    # Deduplicate by (module_type, code) preserving priority: Private > Neon Shared Library > Local Folder
+    # Deduplicate by normalized code and filename preserving priority: Private > Neon Shared Library > Local Folder
     combined: list[MySwordModuleInfo] = []
-    seen_keys: set[tuple[str, str]] = set()
+    seen_codes: set[tuple[str, str]] = set()
+    seen_filenames: set[tuple[str, str]] = set()
     for mod in private_mods + library_mods + local_mods:
-        k = (mod.module_type, mod.code.upper())
-        if k in seen_keys:
+        norm_code = re.sub(r"[^A-Z0-9]", "", mod.code.upper()) or mod.code.upper()
+        ck = (mod.module_type, norm_code)
+        fk = (mod.module_type, mod.filename.lower())
+        if ck in seen_codes or fk in seen_filenames:
             continue
-        seen_keys.add(k)
+        seen_codes.add(ck)
+        seen_filenames.add(fk)
         combined.append(mod)
     return combined
 

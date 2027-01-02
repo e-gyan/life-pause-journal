@@ -3323,6 +3323,9 @@ def test_v032_neon_daily_pause_library_hydration_and_offline_download_endpoint(
     monkeypatch.setenv("NEON_LIBRARY_BUCKET", "daily-pause")
     monkeypatch.setenv("NEON_BIBLES_PREFIX", "bibles/")
     monkeypatch.setenv("NEON_DICTIONARIES_PREFIX", "dictionary/")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+    monkeypatch.setenv("AWS_ENDPOINT_URL_S3", "https://s3.mock.local")
     get_settings.cache_clear()
     ms_mod.reset_mysword_runtime_caches()
 
@@ -3382,8 +3385,23 @@ def test_v032_neon_daily_pause_library_hydration_and_offline_download_endpoint(
         item = fake_library.get(key)
         return item[0] if item else None
 
+    fake_priv_s3: dict[str, dict[str, bytes]] = {}
+
+    async def _fake_put_user(uid: str, fname: str, content: bytes) -> dict[str, str]:
+        fake_priv_s3.setdefault(uid, {})[fname] = bytes(content)
+        return {"backend": "neon_object_storage", "bucket": "uploads", "key": f"users/{uid}/bible_modules/{fname}", "filename": fname}
+
+    async def _fake_get_user(uid: str, fname: str) -> bytes | None:
+        return fake_priv_s3.get(uid, {}).get(fname)
+
+    async def _fake_list_user(uid: str) -> list[str]:
+        return sorted(fake_priv_s3.get(uid, {}).keys())
+
     monkeypatch.setattr(ms_mod, "list_library_objects", _fake_list_library)
     monkeypatch.setattr(ms_mod, "get_library_object", _fake_get_library)
+    monkeypatch.setattr(ms_mod, "put_user_bible_module", _fake_put_user)
+    monkeypatch.setattr(ms_mod, "get_user_bible_module", _fake_get_user)
+    monkeypatch.setattr(ms_mod, "list_user_bible_module_filenames", _fake_list_user)
 
     app = create_app()
     with TestClient(app) as client1, TestClient(app) as client2:
@@ -3402,7 +3420,7 @@ def test_v032_neon_daily_pause_library_hydration_and_offline_download_endpoint(
         assert by_code["ISV"]["scope"] == "library"
         assert by_code["ISV"]["storage_backend"] == "neon_library"
         assert by_code["ISV"]["download_url"] == "/api/journal/scripture/modules/s:isv.bbl.mybible/download"
-        assert by_code["THAYER"]["kind"] == "dictionary"
+        assert by_code["THAYER"]["module_type"] == "dictionary"
 
         # 3. Reading Job 33:4 in ISV hydrates daily-pause/bibles/isv.bbl.mybible lazily with .etag sidecar
         verse_res = client1.get("/api/journal/scripture?ref=Job+33:4&version=ISV")
