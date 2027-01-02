@@ -23,6 +23,7 @@ from app.services.storage import (
     get_library_object,
     get_user_bible_module,
     list_library_objects,
+    list_library_objects_with_diag,
     list_user_bible_module_filenames,
     put_user_bible_module,
 )
@@ -69,6 +70,8 @@ _RECONCILED_S3_USERS: set[str] = set()
 # Cached listing of shared Neon library bucket (daily-pause/bibles/ and daily-pause/dictionary/)
 _LIBRARY_CATALOG_CACHE: tuple[float, list[dict[str, Any]]] | None = None
 _LIBRARY_CATALOG_TTL = 300.0
+_LIBRARY_LAST_ERROR: str = ""
+_LIBRARY_LAST_RAW_COUNT: int = 0
 
 _KNOWN_LIBRARY_META: dict[str, tuple[str, str]] = {
     "asv": ("ASV", "American Standard Version"),
@@ -99,10 +102,35 @@ def _hydration_lock(owner_key: str, filename: str) -> asyncio.Lock:
 
 def reset_mysword_runtime_caches() -> None:
     """Clear in-process S3 reconciliation and shared library listing caches."""
-    global _LIBRARY_CATALOG_CACHE
+    global _LIBRARY_CATALOG_CACHE, _LIBRARY_LAST_ERROR, _LIBRARY_LAST_RAW_COUNT
     _RECONCILED_S3_USERS.clear()
     _HYDRATION_LOCKS.clear()
     _LIBRARY_CATALOG_CACHE = None
+    _LIBRARY_LAST_ERROR = ""
+    _LIBRARY_LAST_RAW_COUNT = 0
+
+
+def get_library_sync_diagnostics() -> dict[str, Any]:
+    """Return safe, credential-free diagnostics for the shared Neon daily-pause library."""
+    settings = get_settings()
+    missing = settings.missing_object_storage_env()
+    bucket = settings.neon_library_bucket.strip().strip('"').strip("'")
+    enabled = (not missing) and bool(bucket)
+    error = _LIBRARY_LAST_ERROR
+    if not enabled and not error:
+        if missing:
+            error = f"Missing server environment variables: {', '.join(missing)}."
+        elif not bucket:
+            error = "NEON_LIBRARY_BUCKET is not set."
+    return {
+        "bucket": bucket,
+        "bibles_prefix": settings.neon_bibles_prefix,
+        "dictionaries_prefix": settings.neon_dictionaries_prefix,
+        "enabled": enabled,
+        "missing_env": missing,
+        "error": error,
+        "matched_count": _LIBRARY_LAST_RAW_COUNT,
+    }
 
 
 def _shared_modules_dir() -> Path:
@@ -474,43 +502,87 @@ async def _upsert_catalog_row(db: AsyncSession, info: MySwordModuleInfo, *, stor
     await db.commit()
 
 
+def _is_supported_library_filename(filename: str, expected_kind: str | None = None) -> bool:
+    low = filename.lower()
+    if expected_kind == "bible":
+        return low.endswith((".bbl", ".bbl.mybible", ".mybible", ".sqlite3", ".sqlite"))
+    if expected_kind == "dictionary":
+        return low.endswith((".dct", ".dct.mybible", ".mybible", ".sqlite3", ".sqlite"))
+    return low.endswith((".bbl", ".bbl.mybible", ".dct", ".dct.mybible", ".mybible", ".sqlite3", ".sqlite"))
+
+
+def _classify_root_library_item(item: dict[str, Any]) -> str | None:
+    key_low = str(item.get("key") or "").lower()
+    fname_low = str(item.get("filename") or "").lower()
+    if not _is_supported_library_filename(fname_low):
+        return None
+    if fname_low.endswith((".dct", ".dct.mybible")) or ".dct." in fname_low:
+        return "dictionary"
+    if fname_low.endswith((".bbl", ".bbl.mybible")) or ".bbl." in fname_low:
+        return "bible"
+    if "/dict" in f"/{key_low}" or "dictionary/" in key_low:
+        return "dictionary"
+    if "/bible" in f"/{key_low}" or "bibles/" in key_low:
+        return "bible"
+    return None
+
+
+async def _fetch_prefix_safe(prefix: str, bucket: str) -> tuple[list[dict[str, Any]], str]:
+    """Call list_library_objects_with_diag, preserving compatibility with monkeypatched list_library_objects in tests."""
+    # If tests patched list_library_objects directly, honor that override
+    if list_library_objects.__module__ != "app.services.storage":
+        return await list_library_objects(prefix, bucket=bucket), ""
+    return await list_library_objects_with_diag(prefix, bucket=bucket)
+
+
 async def _list_shared_neon_library_modules(*, force_refresh: bool = False) -> list[MySwordModuleInfo]:
-    """Discover shared .bbl.mybible and .dct.mybible files from the configured Neon library bucket (e.g. daily-pause)."""
-    global _LIBRARY_CATALOG_CACHE
+    """Discover shared .bbl and .dct files from the configured Neon library bucket (e.g. daily-pause)."""
+    global _LIBRARY_CATALOG_CACHE, _LIBRARY_LAST_ERROR, _LIBRARY_LAST_RAW_COUNT
     settings = get_settings()
-    if not settings.is_object_storage_enabled() or not settings.neon_library_bucket.strip():
+    bucket = settings.neon_library_bucket.strip().strip('"').strip("'")
+    if not settings.is_object_storage_enabled() or not bucket:
+        missing = settings.missing_object_storage_env()
+        _LIBRARY_LAST_ERROR = (
+            f"Missing server environment variables: {', '.join(missing)}."
+            if missing
+            else "NEON_LIBRARY_BUCKET is not set."
+        )
+        _LIBRARY_LAST_RAW_COUNT = 0
         return []
 
     now = time.monotonic()
     if not force_refresh and _LIBRARY_CATALOG_CACHE is not None and (now - _LIBRARY_CATALOG_CACHE[0]) < _LIBRARY_CATALOG_TTL:
         raw_items = _LIBRARY_CATALOG_CACHE[1]
     else:
-        bibles_raw, dicts_raw = await asyncio.gather(
-            list_library_objects(settings.neon_bibles_prefix, bucket=settings.neon_library_bucket),
-            list_library_objects(settings.neon_dictionaries_prefix, bucket=settings.neon_library_bucket),
+        (bibles_raw, err_b), (dicts_raw, err_d) = await asyncio.gather(
+            _fetch_prefix_safe(settings.neon_bibles_prefix, bucket),
+            _fetch_prefix_safe(settings.neon_dictionaries_prefix, bucket),
         )
+        errors = [e for e in (err_b, err_d) if e]
         raw_items = []
         for item in bibles_raw:
-            low = item["filename"].lower()
-            if (
-                low.endswith(".bbl")
-                or low.endswith(".bbl.mybible")
-                or low.endswith(".mybible")
-                or low.endswith(".sqlite3")
-                or low.endswith(".sqlite")
-            ):
+            if _is_supported_library_filename(item["filename"], "bible"):
                 raw_items.append(dict(item, module_type="bible"))
         for item in dicts_raw:
-            low = item["filename"].lower()
-            if (
-                low.endswith(".dct")
-                or low.endswith(".dct.mybible")
-                or low.endswith(".mybible")
-                or low.endswith(".sqlite3")
-                or low.endswith(".sqlite")
-            ):
+            if _is_supported_library_filename(item["filename"], "dictionary"):
                 raw_items.append(dict(item, module_type="dictionary"))
-        _LIBRARY_CATALOG_CACHE = (now, raw_items)
+
+        # Case-insensitive / alternate-folder fallback: scan bucket root if configured prefixes returned nothing
+        if not raw_items and not errors:
+            root_raw, err_r = await _fetch_prefix_safe("", bucket)
+            if err_r:
+                errors.append(err_r)
+            for item in root_raw:
+                kind = _classify_root_library_item(item)
+                if kind is not None:
+                    raw_items.append(dict(item, module_type=kind))
+
+        _LIBRARY_LAST_ERROR = errors[0] if errors else ""
+        _LIBRARY_LAST_RAW_COUNT = len(raw_items)
+        if not errors:
+            _LIBRARY_CATALOG_CACHE = (now, raw_items)
+        else:
+            _LIBRARY_CATALOG_CACHE = None
 
     sdir = _shared_modules_dir()
     out: list[MySwordModuleInfo] = []

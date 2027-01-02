@@ -4,6 +4,14 @@ All notable changes to Life Pause Journal are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning 2.0.0.
 
+## [0.32.2] - 2027-01-02
+
+### Fixed
+- **Neon `daily-pause` Production Sync Diagnostics, Root-Bucket Fallback, and Quote-Safe S3 Config (`app/config.py`, `app/services/storage.py`, `app/services/mysword.py`, `app/routers/journal.py`, `static/js/app.js`):**
+  - Added `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL`, `AWS_REGION`, `NEON_STORAGE_BUCKET`, and `NEON_LIBRARY_BUCKET` to mounted secret-file discovery (`PLATFORM_SECRET_FIELDS`) and stripped stray quotes from S3 env values.
+  - Added automatic root-bucket fallback scanning when `bibles/` and `dictionary/` return empty (handling mixed-case folders like `Bibles/` or `Dictionary/` cleanly) and stopped caching failed S3 sync errors for 5 minutes.
+  - Surfaced exact, credential-free diagnostics (`missing_env` and S3 `error`) inside **Design Studio -> Scripture Design** and the **Sync Neon Library** toast whenever S3 credentials are missing on a deployed host or Neon S3 returns an error.
+
 ## [0.32.1] - 2027-01-02
 
 ### Changed

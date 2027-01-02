@@ -1,7 +1,7 @@
 {
   "name": "life-pause-journal",
   "private": true,
-  "version": "0.32.1",
+  "version": "0.32.2",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs"

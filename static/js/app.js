@@ -2189,6 +2189,7 @@ const scriptureReaderState = {
   versions: DEFAULT_BIBLE_VERSIONS.slice(),
   dictionaries: [],
   modules: [],
+  librarySource: null,
   deviceOfflineMap: new Map(),
   activeTab: "verses",
   selectedDict: "ALL",
@@ -2268,7 +2269,24 @@ function renderMySwordModulesPanel() {
   syncDefaultBibleVersionSelect();
   if (!host) return;
   if (!mods.length) {
-    host.innerHTML = '<p class="muted-label">No Bibles or Dictionaries found in Neon bucket <code>daily-pause</code> yet. Place <code>.bbl</code> files in <code>daily-pause/bibles/</code> and <code>.dct</code> files in <code>daily-pause/dictionary/</code>, then tap <strong>Sync Neon Library</strong>.</p>';
+    const src = scriptureReaderState.librarySource || {};
+    const missingEnv = Array.isArray(src.missing_env) ? src.missing_env : [];
+    if (missingEnv.length) {
+      host.innerHTML = `
+        <div class="scripture-licensed-box">
+          <div><strong>Neon Object Storage credentials are not set on this server yet.</strong></div>
+          <div class="muted-label">Add these environment variables from your Neon project (or local <code>.env.local</code>) to your deployed platform settings, then redeploy and tap <strong>Sync Neon Library</strong>:</div>
+          <div class="btn-group">${missingEnv.map((k) => `<span class="art-chip"><code>${escapeHtml(k)}</code></span>`).join("")}<span class="art-chip"><code>AWS_REGION=auto</code></span></div>
+        </div>`;
+    } else if (src.error) {
+      host.innerHTML = `
+        <div class="scripture-licensed-box">
+          <div><strong>Could not read Neon bucket <code>${escapeHtml(src.bucket || "daily-pause")}</code>.</strong></div>
+          <div class="muted-label">${escapeHtml(src.error)}</div>
+        </div>`;
+    } else {
+      host.innerHTML = '<p class="muted-label">No Bibles or Dictionaries found in Neon bucket <code>daily-pause</code> yet. Place <code>.bbl</code> files in <code>daily-pause/bibles/</code> and <code>.dct</code> files in <code>daily-pause/dictionary/</code>, then tap <strong>Sync Neon Library</strong>.</p>';
+    }
     return;
   }
 
@@ -2329,6 +2347,9 @@ function applyMySwordModulesPayload(data) {
   if (Array.isArray(data.modules)) scriptureReaderState.modules = data.modules;
   if (Array.isArray(data.versions) && data.versions.length) scriptureReaderState.versions = data.versions;
   if (Array.isArray(data.dictionaries)) scriptureReaderState.dictionaries = data.dictionaries;
+  if (data.library_source && typeof data.library_source === "object") {
+    scriptureReaderState.librarySource = data.library_source;
+  }
   renderMySwordModulesPanel();
   renderScriptureVersionControls();
   renderScriptureDictPills();
@@ -2338,8 +2359,8 @@ async function loadMySwordModules(showToast = false, forceRefresh = false) {
   if (!state.user) return;
   const cachePath = "/api/journal/scripture/modules";
 
-  // 0ms hydration from tenant-scoped IndexedDB so modules survive refreshes and offline reloads immediately
-  if (window.LPJOffline) {
+  // 0ms hydration from tenant-scoped IndexedDB (skipped when user explicitly taps Sync Neon Library)
+  if (!forceRefresh && window.LPJOffline) {
     try {
       const cached = await window.LPJOffline.cacheGet(state.user.id, cachePath);
       if (cached) applyMySwordModulesPayload(cached);
@@ -2352,16 +2373,34 @@ async function loadMySwordModules(showToast = false, forceRefresh = false) {
     return;
   }
 
+  const refreshBtn = forceRefresh ? $("btn-mysword-refresh") : null;
+  const origBtnLabel = refreshBtn ? refreshBtn.textContent : "";
+  if (refreshBtn) {
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = "Syncing...";
+  }
   try {
-    const reqPath = forceRefresh ? `${cachePath}?refresh=true` : cachePath;
+    const reqPath = forceRefresh ? `${cachePath}?refresh=true&_t=${Date.now()}` : cachePath;
     const data = await api(reqPath);
     applyMySwordModulesPayload(data);
     if (window.LPJOffline && state.user) {
       window.LPJOffline.cachePut(state.user.id, cachePath, data).catch(() => {});
     }
-    if (showToast) toast(`Synced ${scriptureReaderState.modules.length} module(s) from Neon daily-pause.`);
+    if (showToast) {
+      const src = data.library_source || {};
+      if (!scriptureReaderState.modules.length && src.error) {
+        toast(src.error);
+      } else {
+        toast(`Synced ${scriptureReaderState.modules.length} module(s) from Neon ${src.bucket || "daily-pause"}.`);
+      }
+    }
   } catch (err) {
     if (showToast) toast(err.message);
+  } finally {
+    if (refreshBtn) {
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = origBtnLabel || "Sync Neon Library";
+    }
   }
 }
 

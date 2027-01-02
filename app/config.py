@@ -26,6 +26,11 @@ PLATFORM_SECRET_FIELDS: dict[str, str] = {
     "NEON_AI_GATEWAY_TOKEN": "neon_ai_gateway_token",
     "AWS_ACCESS_KEY_ID": "aws_access_key_id",
     "AWS_SECRET_ACCESS_KEY": "aws_secret_access_key",
+    "AWS_ENDPOINT_URL_S3": "aws_endpoint_url_s3",
+    "AWS_ENDPOINT_URL": "aws_endpoint_url",
+    "AWS_REGION": "aws_region",
+    "NEON_STORAGE_BUCKET": "neon_storage_bucket",
+    "NEON_LIBRARY_BUCKET": "neon_library_bucket",
     "API_BIBLE_KEY": "api_bible_key",
     "ESV_API_KEY": "esv_api_key",
     "GOOGLE_CLIENT_ID": "google_client_id",
@@ -131,6 +136,7 @@ class Settings(BaseSettings):
     aws_access_key_id: str = ""
     aws_secret_access_key: str = ""
     aws_endpoint_url_s3: str = ""
+    aws_endpoint_url: str = ""
     aws_region: str = "auto"
     neon_storage_bucket: str = "uploads"
     neon_library_bucket: str = "daily-pause"
@@ -198,12 +204,30 @@ class Settings(BaseSettings):
     def is_neon_ai_gateway_enabled(self) -> bool:
         return bool(self.neon_ai_gateway_base_url.strip() and self.neon_ai_gateway_token.strip())
 
+    def resolved_s3_endpoint(self) -> str:
+        return _clean_secret_value(self.aws_endpoint_url_s3) or _clean_secret_value(self.aws_endpoint_url)
+
+    def resolved_s3_access_key(self) -> str:
+        return _clean_secret_value(self.aws_access_key_id)
+
+    def resolved_s3_secret_key(self) -> str:
+        return _clean_secret_value(self.aws_secret_access_key)
+
+    def resolved_s3_region(self) -> str:
+        return _clean_secret_value(self.aws_region) or "auto"
+
+    def missing_object_storage_env(self) -> List[str]:
+        missing: List[str] = []
+        if not self.resolved_s3_endpoint():
+            missing.append("AWS_ENDPOINT_URL_S3")
+        if not self.resolved_s3_access_key():
+            missing.append("AWS_ACCESS_KEY_ID")
+        if not self.resolved_s3_secret_key():
+            missing.append("AWS_SECRET_ACCESS_KEY")
+        return missing
+
     def is_object_storage_enabled(self) -> bool:
-        return bool(
-            self.aws_endpoint_url_s3.strip()
-            and self.aws_access_key_id.strip()
-            and self.aws_secret_access_key.strip()
-        )
+        return not self.missing_object_storage_env()
 
     def is_neon_realtime_enabled(self) -> bool:
         return bool(self.neon_realtime_url.strip() and self.neon_realtime_secret.strip())

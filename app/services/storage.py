@@ -37,12 +37,12 @@ def _get_client() -> tuple[Any, str] | None:
     if not settings.is_object_storage_enabled():
         return None
     client = _s3_client(
-        settings.aws_endpoint_url_s3.strip(),
-        settings.aws_access_key_id.strip(),
-        settings.aws_secret_access_key.strip(),
-        settings.aws_region.strip() or "auto",
+        settings.resolved_s3_endpoint(),
+        settings.resolved_s3_access_key(),
+        settings.resolved_s3_secret_key(),
+        settings.resolved_s3_region(),
     )
-    return client, settings.neon_storage_bucket.strip() or "uploads"
+    return client, settings.neon_storage_bucket.strip().strip('"').strip("'") or "uploads"
 
 
 def reset_storage_client_cache() -> None:
@@ -282,22 +282,30 @@ async def delete_user_bible_module(user_id: str, filename: str | None = None) ->
         return 0
 
 
-async def list_library_objects(prefix: str, bucket: str | None = None) -> list[dict[str, Any]]:
-    """List shared library objects (e.g. bibles/ and dictionary/) from the configured Neon library bucket."""
+async def list_library_objects_with_diag(
+    prefix: str,
+    bucket: str | None = None,
+) -> tuple[list[dict[str, Any]], str]:
+    """List shared library objects and return (objects, safe_error_message)."""
     s3_info = _get_client()
     if s3_info is None:
-        return []
+        settings = get_settings()
+        missing = ", ".join(settings.missing_object_storage_env())
+        return [], f"Neon Object Storage is not configured on this server (missing: {missing})."
     client, default_bucket = s3_info
     settings = get_settings()
-    target_bucket = (bucket or settings.neon_library_bucket or default_bucket).strip()
+    target_bucket = (bucket or settings.neon_library_bucket or default_bucket).strip().strip('"').strip("'")
     if not target_bucket:
-        return []
+        return [], "NEON_LIBRARY_BUCKET is not set."
     norm_prefix = prefix.lstrip("/")
 
     def _list() -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         paginator = client.get_paginator("list_objects_v2")
-        for page in paginator.paginate(Bucket=target_bucket, Prefix=norm_prefix):
+        page_kwargs: dict[str, Any] = {"Bucket": target_bucket}
+        if norm_prefix:
+            page_kwargs["Prefix"] = norm_prefix
+        for page in paginator.paginate(**page_kwargs):
             for obj in page.get("Contents", []):
                 key = str(obj.get("Key") or "")
                 size = int(obj.get("Size") or 0)
@@ -319,9 +327,20 @@ async def list_library_objects(prefix: str, bucket: str | None = None) -> list[d
         return sorted(out, key=lambda x: x["filename"].lower())
 
     try:
-        return await asyncio.to_thread(_list)
-    except Exception:
-        return []
+        return await asyncio.to_thread(_list), ""
+    except ClientError as exc:
+        err = exc.response.get("Error", {}) if isinstance(exc.response, dict) else {}
+        code = str(err.get("Code") or "ClientError")
+        msg = str(err.get("Message") or str(exc))[:160]
+        return [], f"Neon S3 error ({code}) on bucket '{target_bucket}': {msg}"
+    except Exception as exc:
+        return [], f"Neon S3 connection error on bucket '{target_bucket}': {type(exc).__name__}: {str(exc)[:140]}"
+
+
+async def list_library_objects(prefix: str, bucket: str | None = None) -> list[dict[str, Any]]:
+    """List shared library objects (e.g. bibles/ and dictionary/) from the configured Neon library bucket."""
+    items, _ = await list_library_objects_with_diag(prefix, bucket=bucket)
+    return items
 
 
 async def get_library_object(key: str, bucket: str | None = None) -> bytes | None:
@@ -331,7 +350,7 @@ async def get_library_object(key: str, bucket: str | None = None) -> bytes | Non
         return None
     client, default_bucket = s3_info
     settings = get_settings()
-    target_bucket = (bucket or settings.neon_library_bucket or default_bucket).strip()
+    target_bucket = (bucket or settings.neon_library_bucket or default_bucket).strip().strip('"').strip("'")
     if not target_bucket or not key:
         return None
 

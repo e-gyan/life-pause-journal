@@ -50,6 +50,7 @@ from app.services.fast_cache import cache_get, cache_set, invalidate_user_cache
 from app.services.memory import generate_living_theme_brief, upsert_capture_embedding
 from app.services.mysword import (
     delete_user_mysword_module,
+    get_library_sync_diagnostics,
     get_module_for_download,
     list_mysword_modules,
     lookup_mysword_dictionary,
@@ -153,18 +154,12 @@ async def get_scripture_versions(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Return all supported Bible translations (including Neon daily-pause .bbl) and .dct dictionaries."""
-    settings = get_settings()
     mods = await list_mysword_modules(user.id, db=db)
     return {
         "versions": list_bible_versions(user_id=user.id, modules_override=mods),
         "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
         "modules": [m.to_public_dict() for m in mods],
-        "library_source": {
-            "bucket": settings.neon_library_bucket,
-            "bibles_prefix": settings.neon_bibles_prefix,
-            "dictionaries_prefix": settings.neon_dictionaries_prefix,
-            "enabled": settings.is_object_storage_enabled() and bool(settings.neon_library_bucket.strip()),
-        },
+        "library_source": get_library_sync_diagnostics(),
     }
 
 
@@ -199,18 +194,12 @@ async def get_mysword_modules(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """List Bibles and Dictionaries from the shared Neon daily-pause bucket (bibles/ and dictionary/) plus local cache."""
-    settings = get_settings()
     mods = await list_mysword_modules(user.id, db=db, force_refresh=refresh)
     return {
         "modules": [m.to_public_dict() for m in mods],
         "versions": list_bible_versions(user_id=user.id, modules_override=mods),
         "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
-        "library_source": {
-            "bucket": settings.neon_library_bucket,
-            "bibles_prefix": settings.neon_bibles_prefix,
-            "dictionaries_prefix": settings.neon_dictionaries_prefix,
-            "enabled": settings.is_object_storage_enabled() and bool(settings.neon_library_bucket.strip()),
-        },
+        "library_source": get_library_sync_diagnostics(),
     }
 
 

@@ -3560,6 +3560,68 @@ def test_v0321_neon_daily_pause_zero_upload_bbl_and_dct_folders(
         assert "Quietness and rest in God" in d_res["entries"][0]["text"]
 
 
+def test_v0322_neon_library_diagnostics_root_fallback_and_quoted_s3_env(
+    isolated_env: Path, monkeypatch
+) -> None:
+    from app.config import get_settings
+    from app.services import mysword as ms_mod
+
+    base_dir = isolated_env.parent
+    mod_dir = base_dir / "v0322_bible_modules"
+    monkeypatch.setenv("BIBLE_MODULES_DIR", str(mod_dir))
+    monkeypatch.setenv("NEON_LIBRARY_BUCKET", "daily-pause")
+    get_settings.cache_clear()
+    ms_mod.reset_mysword_runtime_caches()
+
+    app = create_app()
+    with TestClient(app) as client:
+        _register_user(client, "diag@example.com", "Diag User")
+
+        # 1. When S3 env vars are unset, library_source reports exact missing_env names (never silent)
+        res_missing = client.get("/api/journal/scripture/modules?refresh=true").json()
+        src_missing = res_missing["library_source"]
+        assert src_missing["enabled"] is False
+        assert set(src_missing["missing_env"]) == {
+            "AWS_ENDPOINT_URL_S3",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+        }
+        assert "AWS_ENDPOINT_URL_S3" in src_missing["error"]
+
+        # 2. Quoted AWS_ENDPOINT_URL fallback + case-insensitive root-bucket fallback (Bibles/ + Dictionary/)
+        monkeypatch.setenv("AWS_ENDPOINT_URL", '"https://s3.mock.local"')
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "'quoted-key'")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", '"quoted-secret"')
+        get_settings.cache_clear()
+        ms_mod.reset_mysword_runtime_caches()
+
+        async def _fake_list_diag(prefix: str, bucket: str | None = None):
+            if prefix in {"bibles/", "dictionary/"}:
+                return [], ""
+            # Root scan returns mixed-case folders
+            return [
+                {"key": "Bibles/kjv.bbl", "filename": "kjv.bbl", "size": 5000, "etag": "e1", "bucket": "daily-pause"},
+                {"key": "Dictionary/thayer.dct", "filename": "thayer.dct", "size": 4000, "etag": "e2", "bucket": "daily-pause"},
+            ], ""
+
+        monkeypatch.setattr(ms_mod, "list_library_objects_with_diag", _fake_list_diag)
+
+        res_root = client.get("/api/journal/scripture/modules?refresh=true").json()
+        assert res_root["library_source"]["enabled"] is True
+        assert res_root["library_source"]["error"] == ""
+        codes = {m["code"]: m["module_type"] for m in res_root["modules"]}
+        assert codes == {"KJV": "bible", "THAYER": "dictionary"}
+
+        # 3. S3 error surfaces clearly and is not cached as an empty healthy state
+        async def _fake_list_error(prefix: str, bucket: str | None = None):
+            return [], "Neon S3 error (AccessDenied) on bucket 'daily-pause': Access Denied"
+
+        monkeypatch.setattr(ms_mod, "list_library_objects_with_diag", _fake_list_error)
+        res_err = client.get("/api/journal/scripture/modules?refresh=true").json()
+        assert "AccessDenied" in res_err["library_source"]["error"]
+
+
+
 
 
 
