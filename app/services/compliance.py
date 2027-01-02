@@ -458,7 +458,7 @@ async def erase_user_account(db: AsyncSession, user: User) -> None:
     user.dek_wrapped = None
     await db.flush()
     await delete_user_media(uid)
-    await delete_user_mysword_modules(uid)
+    await delete_user_mysword_modules(uid, db=db)
     await db.execute(delete(AuditLog).where(AuditLog.user_id == uid))
     await db.delete(user)
     await db.commit()

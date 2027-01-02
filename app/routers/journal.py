@@ -148,11 +148,12 @@ async def _get_or_create_chapter(db: AsyncSession, user_id: str, entry_date: dat
 @router.get("/scripture/versions")
 async def get_scripture_versions(
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Return all supported Bible translations (including offline MySword .bbl) and installed .dct dictionaries."""
-    mods = await list_mysword_modules(user.id)
+    """Return all supported Bible translations (including durable MySword .bbl) and installed .dct dictionaries."""
+    mods = await list_mysword_modules(user.id, db=db)
     return {
-        "versions": list_bible_versions(user_id=user.id),
+        "versions": list_bible_versions(user_id=user.id, modules_override=mods),
         "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
         "modules": [m.to_public_dict() for m in mods],
     }
@@ -164,16 +165,18 @@ async def lookup_scripture_passage(
     version: str = Query(default="BSB", max_length=16),
     compare_version: Optional[str] = Query(default=None, max_length=16),
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Fetch a scripture passage from offline MySword .bbl modules first, then cloud APIs (zero journal PII ever leaves)."""
+    """Fetch a scripture passage from durable MySword .bbl modules first, then cloud APIs (zero journal PII ever leaves)."""
     try:
         data = await fetch_scripture_with_optional_compare(
             ref,
             version=version,
             compare_version=compare_version,
             user_id=user.id,
+            db=db,
         )
-        mods = await list_mysword_modules(user.id)
+        mods = await list_mysword_modules(user.id, db=db)
         data["dictionaries"] = [m.to_public_dict() for m in mods if m.module_type == "dictionary"]
         return data
     except ValueError as exc:
@@ -183,12 +186,13 @@ async def lookup_scripture_passage(
 @router.get("/scripture/modules")
 async def get_mysword_modules(
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """List tenant-private uploaded and local folder MySword .bbl.mybible and .dct.mybible modules."""
-    mods = await list_mysword_modules(user.id)
+    """List durable tenant-private uploaded and local folder MySword .bbl.mybible and .dct.mybible modules."""
+    mods = await list_mysword_modules(user.id, db=db)
     return {
         "modules": [m.to_public_dict() for m in mods],
-        "versions": list_bible_versions(user_id=user.id),
+        "versions": list_bible_versions(user_id=user.id, modules_override=mods),
         "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
     }
 
@@ -197,18 +201,19 @@ async def get_mysword_modules(
 async def upload_mysword_module(
     file: UploadFile = File(...),
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Upload a private tenant-isolated MySword Bible (.bbl.mybible) or Dictionary (.dct.mybible) SQLite module."""
+    """Upload a durable private MySword Bible (.bbl.mybible) or Dictionary (.dct.mybible) SQLite module."""
     payload = await file.read()
     try:
-        saved = await save_user_mysword_module(user.id, file.filename or "module.mybible", payload)
+        saved = await save_user_mysword_module(user.id, file.filename or "module.mybible", payload, db=db)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    mods = await list_mysword_modules(user.id)
+    mods = await list_mysword_modules(user.id, db=db)
     return {
         "module": saved.to_public_dict(),
         "modules": [m.to_public_dict() for m in mods],
-        "versions": list_bible_versions(user_id=user.id),
+        "versions": list_bible_versions(user_id=user.id, modules_override=mods),
         "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
     }
 
@@ -217,19 +222,20 @@ async def upload_mysword_module(
 async def remove_mysword_module(
     module_id: str,
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Remove a user's privately uploaded MySword module."""
-    deleted = await delete_user_mysword_module(user.id, module_id)
+    """Remove a user's privately uploaded MySword module from DB catalog, cloud storage, and local cache."""
+    deleted = await delete_user_mysword_module(user.id, module_id, db=db)
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Module not found or managed via the local server folder.",
         )
-    mods = await list_mysword_modules(user.id)
+    mods = await list_mysword_modules(user.id, db=db)
     return {
         "status": "deleted",
         "modules": [m.to_public_dict() for m in mods],
-        "versions": list_bible_versions(user_id=user.id),
+        "versions": list_bible_versions(user_id=user.id, modules_override=mods),
         "dictionaries": [m.to_public_dict() for m in mods if m.module_type == "dictionary"],
     }
 
@@ -240,6 +246,7 @@ async def search_mysword_dictionary(
     module: Optional[str] = Query(default=None, max_length=24),
     limit: int = Query(default=15, ge=1, le=30),
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Look up words, topics, or Strong's numbers (e.g. G25, H430, grace) in installed .dct.mybible modules."""
     return await lookup_mysword_dictionary(
@@ -247,6 +254,7 @@ async def search_mysword_dictionary(
         query=q,
         module_code=module,
         limit=limit,
+        db=db,
     )
 
 

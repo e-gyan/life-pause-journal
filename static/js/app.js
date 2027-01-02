@@ -2245,7 +2245,10 @@ function renderMySwordModulesPanel() {
   host.innerHTML = mods
     .map((m) => {
       const typeLabel = m.module_type === "bible" ? "Bible (.bbl)" : "Dictionary (.dct)";
-      const scopeLabel = m.scope === "private" ? "Private Upload" : "Local Folder";
+      const scopeLabel =
+        m.scope === "private" && m.storage_backend === "neon_object_storage"
+          ? "Cloud Synced"
+          : (m.scope === "private" ? "Private Local" : "Local Folder");
       const unitLabel = m.module_type === "bible" ? "verses" : "entries";
       return `
         <div class="mysword-module-row">
@@ -2267,17 +2270,35 @@ function renderMySwordModulesPanel() {
     .join("");
 }
 
+function applyMySwordModulesPayload(data) {
+  if (!data || typeof data !== "object") return;
+  if (Array.isArray(data.modules)) scriptureReaderState.modules = data.modules;
+  if (Array.isArray(data.versions) && data.versions.length) scriptureReaderState.versions = data.versions;
+  if (Array.isArray(data.dictionaries)) scriptureReaderState.dictionaries = data.dictionaries;
+  renderMySwordModulesPanel();
+  renderScriptureVersionControls();
+  renderScriptureDictPills();
+}
+
 async function loadMySwordModules(showToast = false) {
   if (!state.user) return;
+  const cachePath = "/api/journal/scripture/modules";
+
+  // 0ms hydration from tenant-scoped IndexedDB so modules survive refreshes and offline reloads immediately
+  if (window.LPJOffline) {
+    try {
+      const cached = await window.LPJOffline.cacheGet(state.user.id, cachePath);
+      if (cached) applyMySwordModulesPayload(cached);
+    } catch (_) {}
+  }
+
   try {
-    const data = await api("/api/journal/scripture/modules");
-    if (Array.isArray(data.modules)) scriptureReaderState.modules = data.modules;
-    if (Array.isArray(data.versions) && data.versions.length) scriptureReaderState.versions = data.versions;
-    if (Array.isArray(data.dictionaries)) scriptureReaderState.dictionaries = data.dictionaries;
-    renderMySwordModulesPanel();
-    renderScriptureVersionControls();
-    renderScriptureDictPills();
-    if (showToast) toast(`Detected ${scriptureReaderState.modules.length} offline MySword module(s).`);
+    const data = await api(cachePath);
+    applyMySwordModulesPayload(data);
+    if (window.LPJOffline && state.user) {
+      window.LPJOffline.cachePut(state.user.id, cachePath, data).catch(() => {});
+    }
+    if (showToast) toast(`Detected ${scriptureReaderState.modules.length} durable MySword module(s).`);
   } catch (err) {
     if (showToast) toast(err.message);
   }
@@ -6120,6 +6141,7 @@ function onAuthenticated(profile) {
   loadChapter();
   loadPersonalAnalytics();
   loadAiEngineStatus();
+  loadMySwordModules();
   if (navigator.onLine) {
     syncOfflineQueue(false);
     startNeonRealtimeSync();
@@ -7842,11 +7864,10 @@ function bindEvents() {
       if (!window.confirm("Remove this private MySword module from your account?")) return;
       api(`/api/journal/scripture/modules/${encodeURIComponent(mid)}`, { method: "DELETE" })
         .then((res) => {
-          scriptureReaderState.modules = res.modules || [];
-          if (Array.isArray(res.versions) && res.versions.length) scriptureReaderState.versions = res.versions;
-          scriptureReaderState.dictionaries = res.dictionaries || [];
-          renderMySwordModulesPanel();
-          renderScriptureVersionControls();
+          applyMySwordModulesPayload(res);
+          if (window.LPJOffline && state.user) {
+            window.LPJOffline.cachePut(state.user.id, "/api/journal/scripture/modules", res).catch(() => {});
+          }
           toast("MySword module removed.");
         })
         .catch((err) => toast(err.message));
@@ -7872,13 +7893,13 @@ function bindEvents() {
       toast(`Importing ${file.name}...`);
       try {
         const res = await api("/api/journal/scripture/modules/upload", { method: "POST", body: fd });
-        scriptureReaderState.modules = res.modules || [];
-        if (Array.isArray(res.versions) && res.versions.length) scriptureReaderState.versions = res.versions;
-        scriptureReaderState.dictionaries = res.dictionaries || [];
-        renderMySwordModulesPanel();
-        renderScriptureVersionControls();
+        applyMySwordModulesPayload(res);
+        if (window.LPJOffline && state.user) {
+          window.LPJOffline.cachePut(state.user.id, "/api/journal/scripture/modules", res).catch(() => {});
+        }
         const mod = res.module;
-        toast(mod ? `Imported ${mod.code} (${mod.module_type === "bible" ? "Bible" : "Dictionary"}) for instant offline use.` : "MySword module imported.");
+        const syncNote = mod && mod.storage_backend === "neon_object_storage" ? " and synced to cloud vault" : "";
+        toast(mod ? `Imported ${mod.code} (${mod.module_type === "bible" ? "Bible" : "Dictionary"})${syncNote}.` : "MySword module imported.");
       } catch (err) {
         toast(err.message);
       } finally {

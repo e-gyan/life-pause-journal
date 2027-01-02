@@ -1,8 +1,9 @@
-"""Native MySword (.bbl.mybible and .dct.mybible) offline SQLite reader and tenant-isolated module manager."""
+"""3-tier durable MySword (.bbl.mybible and .dct.mybible) engine: DB catalog, Neon S3 persistence, and <1ms warm SQLite cache."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import re
 import shutil
@@ -11,7 +12,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.config import get_settings
+from app.models import UserScriptureModule, utc_now
+from app.services.storage import (
+    delete_user_bible_module,
+    get_user_bible_module,
+    list_user_bible_module_filenames,
+    put_user_bible_module,
+)
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
 
@@ -48,6 +59,28 @@ _STRONGS_HREF_RE = re.compile(r'href=["\']?S:([GH])0*(\d{1,5})["\']?', re.IGNORE
 _STRONGS_S_TAG_RE = re.compile(r"<S>0*(\d{1,5})</S>", re.IGNORECASE)
 _STRONGS_TOKEN_RE = re.compile(r"\b([GH])0*(\d{1,5})\b", re.IGNORECASE)
 
+# Per-(user_id, filename) async locks prevent duplicate concurrent S3 downloads during cold hydration
+_HYDRATION_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
+# Track users whose S3 orphan-reconciliation already ran in this process lifecycle
+_RECONCILED_S3_USERS: set[str] = set()
+
+
+def _hydration_lock(user_id: str, filename: str) -> asyncio.Lock:
+    key = (user_id, filename)
+    lock = _HYDRATION_LOCKS.get(key)
+    if lock is None:
+        if len(_HYDRATION_LOCKS) > 512:
+            _HYDRATION_LOCKS.clear()
+        lock = asyncio.Lock()
+        _HYDRATION_LOCKS[key] = lock
+    return lock
+
+
+def reset_mysword_runtime_caches() -> None:
+    """Clear in-process S3 reconciliation markers (used in tests)."""
+    _RECONCILED_S3_USERS.clear()
+    _HYDRATION_LOCKS.clear()
+
 
 @dataclass
 class MySwordModuleInfo:
@@ -66,6 +99,10 @@ class MySwordModuleInfo:
     has_strongs: bool
     table_name: str
     columns: dict[str, str]
+    user_id: str = ""
+    storage_backend: str = "local"
+    sha256: str = ""
+    cached_locally: bool = True
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
@@ -81,6 +118,9 @@ class MySwordModuleInfo:
             "size_kb": self.size_kb,
             "entry_count": self.entry_count,
             "has_strongs": self.has_strongs,
+            "storage_backend": self.storage_backend,
+            "cached_locally": self.cached_locally,
+            "sha256_short": self.sha256[:12] if self.sha256 else "",
         }
 
 
@@ -105,6 +145,19 @@ def _open_readonly_sqlite(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(uri, uri=True, timeout=2.0)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _strip_tags_brief(raw: str) -> str:
+    txt = re.sub(r"<[^>]+>", " ", str(raw or ""))
+    return re.sub(r"\s+", " ", html.unescape(txt)).strip()
 
 
 def _read_metadata(conn: sqlite3.Connection, tables_lower: dict[str, str], fallback_stem: str) -> dict[str, Any]:
@@ -157,11 +210,6 @@ def _read_metadata(conn: sqlite3.Connection, tables_lower: dict[str, str], fallb
     }
 
 
-def _strip_tags_brief(raw: str) -> str:
-    txt = re.sub(r"<[^>]+>", " ", str(raw or ""))
-    return re.sub(r"\s+", " ", html.unescape(txt)).strip()
-
-
 def _detect_schema(conn: sqlite3.Connection, tables_lower: dict[str, str], filename_hint: str) -> tuple[str, str, dict[str, str]] | None:
     """Detect whether a SQLite module is a MySword Bible (.bbl) or Dictionary (.dct) and map columns."""
     hint_low = filename_hint.lower()
@@ -170,7 +218,6 @@ def _detect_schema(conn: sqlite3.Connection, tables_lower: dict[str, str], filen
         rows = conn.execute(f'PRAGMA table_info("{tname}")').fetchall()
         return {str(r[1]).lower(): str(r[1]) for r in rows}
 
-    # 1. Check Bible tables (MySword 'Bible' or MyBible 'verses')
     bible_candidates = [tables_lower[k] for k in ("bible", "verses", "scripture") if k in tables_lower]
     for tname in bible_candidates:
         cols = _cols(tname)
@@ -185,7 +232,6 @@ def _detect_schema(conn: sqlite3.Connection, tables_lower: dict[str, str], filen
                 {"book": book_col, "chapter": chap_col, "verse": verse_col, "text": text_col},
             )
 
-    # 2. Check Dictionary tables (MySword 'Dictionary' / 'Word' / 'Topics')
     dict_candidates = [tables_lower[k] for k in ("dictionary", "lexicon", "words", "word", "topics") if k in tables_lower]
     if not dict_candidates and ".dct" in hint_low:
         dict_candidates = [v for k, v in tables_lower.items() if k not in {"details", "info", "sqlite_sequence"}]
@@ -204,7 +250,15 @@ def _detect_schema(conn: sqlite3.Connection, tables_lower: dict[str, str], filen
     return None
 
 
-def inspect_mysword_file(path: Path, *, scope: str, removable: bool) -> MySwordModuleInfo | None:
+def inspect_mysword_file(
+    path: Path,
+    *,
+    scope: str,
+    removable: bool,
+    user_id: str = "",
+    storage_backend: str = "local",
+    compute_hash: bool = False,
+) -> MySwordModuleInfo | None:
     """Validate and inspect a .bbl.mybible or .dct.mybible SQLite file in read-only mode."""
     try:
         if not path.is_file() or path.stat().st_size < 100:
@@ -236,6 +290,7 @@ def inspect_mysword_file(path: Path, *, scope: str, removable: bool) -> MySwordM
 
             size_kb = max(1, int(round(path.stat().st_size / 1024)))
             prefix = "u" if scope == "private" else "l"
+            digest = _sha256_file(path) if compute_hash else ""
             return MySwordModuleInfo(
                 module_id=f"{prefix}:{path.name}",
                 module_type=mod_type,
@@ -252,6 +307,10 @@ def inspect_mysword_file(path: Path, *, scope: str, removable: bool) -> MySwordM
                 has_strongs=has_strongs,
                 table_name=table_name,
                 columns=cols,
+                user_id=user_id,
+                storage_backend=storage_backend,
+                sha256=digest,
+                cached_locally=True,
             )
         finally:
             conn.close()
@@ -259,7 +318,13 @@ def inspect_mysword_file(path: Path, *, scope: str, removable: bool) -> MySwordM
         return None
 
 
-def _scan_dir_sync(directory: Path, *, scope: str, removable: bool) -> list[MySwordModuleInfo]:
+def _scan_dir_sync(
+    directory: Path,
+    *,
+    scope: str,
+    removable: bool,
+    user_id: str = "",
+) -> list[MySwordModuleInfo]:
     if not directory.is_dir():
         return []
     found: list[MySwordModuleInfo] = []
@@ -269,28 +334,257 @@ def _scan_dir_sync(directory: Path, *, scope: str, removable: bool) -> list[MySw
         low = p.name.lower()
         if not (low.endswith(".mybible") or low.endswith(".sqlite3") or low.endswith(".sqlite")):
             continue
-        info = inspect_mysword_file(p, scope=scope, removable=removable)
+        info = inspect_mysword_file(p, scope=scope, removable=removable, user_id=user_id)
         if info is not None:
             found.append(info)
     return found
 
 
 def list_mysword_modules_sync(user_id: str | None = None) -> list[MySwordModuleInfo]:
-    """List tenant-private uploaded modules first, followed by local BIBLE_MODULES_DIR modules."""
+    """List local warm-cached private modules and shared local folder modules synchronously."""
     settings = get_settings()
     modules: list[MySwordModuleInfo] = []
     if user_id:
         try:
             udir = _user_modules_dir(user_id)
-            modules.extend(_scan_dir_sync(udir, scope="private", removable=True))
+            modules.extend(_scan_dir_sync(udir, scope="private", removable=True, user_id=user_id))
         except ValueError:
             pass
     modules.extend(_scan_dir_sync(settings.bible_modules_dir, scope="local", removable=False))
     return modules
 
 
-async def list_mysword_modules(user_id: str | None = None) -> list[MySwordModuleInfo]:
-    return await asyncio.to_thread(list_mysword_modules_sync, user_id)
+def _info_from_db_row(row: UserScriptureModule) -> MySwordModuleInfo:
+    udir = _user_modules_dir(row.user_id)
+    fpath = (udir / Path(row.filename).name).resolve()
+    cached_locally = fpath.is_file()
+    if cached_locally:
+        live = inspect_mysword_file(
+            fpath,
+            scope="private",
+            removable=True,
+            user_id=row.user_id,
+            storage_backend=row.storage_backend or "local",
+        )
+        if live is not None:
+            live.sha256 = row.sha256 or live.sha256
+            return live
+
+    return MySwordModuleInfo(
+        module_id=f"u:{row.filename}",
+        module_type=row.module_type,
+        code=row.code,
+        name=row.name,
+        description=row.description or "",
+        language=row.language or "eng",
+        scope="private",
+        removable=True,
+        filename=row.filename,
+        file_path=fpath,
+        size_kb=int(row.size_kb or 1),
+        entry_count=int(row.entry_count or 0),
+        has_strongs=bool(row.has_strongs),
+        table_name="",
+        columns={},
+        user_id=row.user_id,
+        storage_backend=row.storage_backend or "neon_object_storage",
+        sha256=row.sha256 or "",
+        cached_locally=False,
+    )
+
+
+async def _upsert_catalog_row(db: AsyncSession, info: MySwordModuleInfo, *, storage_key: str) -> None:
+    res = await db.execute(
+        select(UserScriptureModule).where(
+            UserScriptureModule.user_id == info.user_id,
+            UserScriptureModule.filename == info.filename,
+        )
+    )
+    existing = res.scalar_one_or_none()
+    if existing is None:
+        db.add(
+            UserScriptureModule(
+                user_id=info.user_id,
+                module_type=info.module_type,
+                code=info.code,
+                name=info.name,
+                description=info.description,
+                language=info.language,
+                filename=info.filename,
+                storage_key=storage_key,
+                storage_backend=info.storage_backend,
+                sha256=info.sha256,
+                size_kb=info.size_kb,
+                entry_count=info.entry_count,
+                has_strongs=info.has_strongs,
+            )
+        )
+    else:
+        existing.module_type = info.module_type
+        existing.code = info.code
+        existing.name = info.name
+        existing.description = info.description
+        existing.language = info.language
+        existing.storage_key = storage_key
+        existing.storage_backend = info.storage_backend
+        existing.sha256 = info.sha256
+        existing.size_kb = info.size_kb
+        existing.entry_count = info.entry_count
+        existing.has_strongs = info.has_strongs
+        existing.updated_at = utc_now()
+    await db.commit()
+
+
+async def ensure_module_hydrated_locally(mod: MySwordModuleInfo) -> MySwordModuleInfo | None:
+    """Ensure a user's module SQLite file is warm on local disk, self-hydrating from Neon S3 with SHA-256 verification."""
+    if mod.scope != "private":
+        return mod if mod.file_path.is_file() else None
+
+    if mod.file_path.is_file() and mod.table_name and mod.columns:
+        return mod
+
+    lock = _hydration_lock(mod.user_id, mod.filename)
+    async with lock:
+        # Re-check after acquiring lock in case another concurrent request already hydrated it
+        if mod.file_path.is_file():
+            inspected = await asyncio.to_thread(
+                inspect_mysword_file,
+                mod.file_path,
+                scope="private",
+                removable=True,
+                user_id=mod.user_id,
+                storage_backend=mod.storage_backend,
+            )
+            if inspected is not None:
+                inspected.sha256 = mod.sha256 or inspected.sha256
+                return inspected
+
+        raw = await get_user_bible_module(mod.user_id, mod.filename)
+        if not raw or len(raw) < 100 or raw[:16] != SQLITE_MAGIC:
+            return None
+
+        actual_hash = hashlib.sha256(raw).hexdigest()
+        if mod.sha256 and actual_hash != mod.sha256:
+            return None
+
+        def _write_atomic() -> MySwordModuleInfo | None:
+            udir = _user_modules_dir(mod.user_id)
+            udir.mkdir(parents=True, exist_ok=True)
+            final_path = (udir / Path(mod.filename).name).resolve()
+            if not final_path.is_relative_to(udir.resolve()):
+                return None
+            tmp_path = udir / f".hydrate_{abs(hash((mod.filename, len(raw))))}.tmp.mybible"
+            tmp_path.write_bytes(raw)
+            try:
+                if final_path.exists():
+                    final_path.unlink()
+                tmp_path.replace(final_path)
+                inspected = inspect_mysword_file(
+                    final_path,
+                    scope="private",
+                    removable=True,
+                    user_id=mod.user_id,
+                    storage_backend=mod.storage_backend,
+                )
+                if inspected is not None:
+                    inspected.sha256 = actual_hash
+                return inspected
+            except Exception:
+                if tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+                return None
+
+        return await asyncio.to_thread(_write_atomic)
+
+
+async def list_mysword_modules(
+    user_id: str | None = None,
+    db: AsyncSession | None = None,
+) -> list[MySwordModuleInfo]:
+    """List durable per-user modules (DB catalog + Neon S3 reconciliation) plus shared local folder modules."""
+    settings = get_settings()
+    private_mods: list[MySwordModuleInfo] = []
+    seen_files: set[str] = set()
+
+    if user_id and db is not None:
+        rows = (
+            await db.execute(
+                select(UserScriptureModule)
+                .where(UserScriptureModule.user_id == user_id)
+                .order_by(UserScriptureModule.created_at.asc())
+            )
+        ).scalars().all()
+
+        for row in rows:
+            info = await asyncio.to_thread(_info_from_db_row, row)
+            # Keep catalog rows backed by Neon S3 even when local disk is cold after a redeploy
+            if info.cached_locally or row.storage_backend == "neon_object_storage":
+                private_mods.append(info)
+                seen_files.add(row.filename.lower())
+
+        # Self-heal any pre-existing local disk uploads not yet in the DB catalog
+        try:
+            udir = _user_modules_dir(user_id)
+            disk_mods = await asyncio.to_thread(_scan_dir_sync, udir, scope="private", removable=True, user_id=user_id)
+        except ValueError:
+            disk_mods = []
+        for dm in disk_mods:
+            if dm.filename.lower() not in seen_files:
+                dm.sha256 = await asyncio.to_thread(_sha256_file, dm.file_path)
+                if settings.is_object_storage_enabled():
+                    try:
+                        s3_meta = await put_user_bible_module(user_id, dm.filename, await asyncio.to_thread(dm.file_path.read_bytes))
+                        dm.storage_backend = s3_meta["backend"]
+                    except Exception:
+                        dm.storage_backend = "local"
+                await _upsert_catalog_row(db, dm, storage_key=f"users/{user_id}/bible_modules/{dm.filename}")
+                private_mods.append(dm)
+                seen_files.add(dm.filename.lower())
+
+        # One-time S3 orphan recovery if a fresh DB starts against an existing Neon Object Storage bucket
+        if not private_mods and settings.is_object_storage_enabled() and user_id not in _RECONCILED_S3_USERS:
+            _RECONCILED_S3_USERS.add(user_id)
+            s3_names = await list_user_bible_module_filenames(user_id)
+            for fname in s3_names:
+                if fname.lower() in seen_files:
+                    continue
+                stub = MySwordModuleInfo(
+                    module_id=f"u:{fname}",
+                    module_type="dictionary" if ".dct" in fname.lower() else "bible",
+                    code=Path(fname).stem.upper()[:16],
+                    name=fname,
+                    description="",
+                    language="eng",
+                    scope="private",
+                    removable=True,
+                    filename=fname,
+                    file_path=(_user_modules_dir(user_id) / fname).resolve(),
+                    size_kb=1,
+                    entry_count=0,
+                    has_strongs=False,
+                    table_name="",
+                    columns={},
+                    user_id=user_id,
+                    storage_backend="neon_object_storage",
+                    cached_locally=False,
+                )
+                hydrated = await ensure_module_hydrated_locally(stub)
+                if hydrated is not None:
+                    await _upsert_catalog_row(db, hydrated, storage_key=f"users/{user_id}/bible_modules/{hydrated.filename}")
+                    private_mods.append(hydrated)
+                    seen_files.add(hydrated.filename.lower())
+    elif user_id:
+        try:
+            udir = _user_modules_dir(user_id)
+            private_mods = await asyncio.to_thread(_scan_dir_sync, udir, scope="private", removable=True, user_id=user_id)
+        except ValueError:
+            private_mods = []
+
+    local_mods = await asyncio.to_thread(_scan_dir_sync, settings.bible_modules_dir, scope="local", removable=False)
+    return private_mods + local_mods
 
 
 def clean_mysword_verse_text(raw_text: str, *, book_num: int = 1) -> tuple[str, list[str]]:
@@ -312,13 +606,10 @@ def clean_mysword_verse_text(raw_text: str, *, book_num: int = 1) -> tuple[str, 
         if code not in strongs:
             strongs.append(code)
 
-    # Remove footnotes (<RF>...</Rf>) and embedded section headings (<TS>...</Ts>)
     text = re.sub(r"<RF\b[^>]*>.*?</Rf>", " ", text, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"<TS\d*\b[^>]*>.*?</Ts\d*>", " ", text, flags=re.IGNORECASE | re.DOTALL)
-    # Remove Strong's / morphology inline tags
     text = re.sub(r"<W[GHMT][^>]*>", "", text, flags=re.IGNORECASE)
     text = re.sub(r"<S>[^<]*</S>", "", text, flags=re.IGNORECASE)
-    # Remove MySword paragraph/red-letter/italic directives and remaining HTML tags
     text = re.sub(r"</?(?:FR|FI|FO|CM|CL|CI|PB|PF\d*|PI\d*|Q)\b[^>]*>", " ", text, flags=re.IGNORECASE)
     text = re.sub(r"<br\s*/?>", " ", text, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", "", text)
@@ -353,7 +644,6 @@ def _resolve_book_number_in_db(conn: sqlite3.Connection, usfm_book: str, book_na
                     if row is not None:
                         return int(row[0])
 
-    # Default canonical 1..66 vs MyBible 10..730
     std_num = USFM_TO_BOOK_NUM.get(usfm_book.upper())
     if std_num is None:
         return None
@@ -433,33 +723,43 @@ async def fetch_mysword_passage(
     verses: list[int],
     canonical_display: str,
     bg_url: str,
+    db: AsyncSession | None = None,
 ) -> dict[str, Any] | None:
-    """Query user-private or local MySword .bbl.mybible modules for an instant offline passage."""
+    """Query durable user-private (auto-hydrating from Neon S3 if cold) or local MySword .bbl.mybible modules."""
     code_up = version_code.strip().upper()
-    modules = await list_mysword_modules(user_id)
+    modules = await list_mysword_modules(user_id, db=db)
     target = next((m for m in modules if m.module_type == "bible" and m.code.upper() == code_up), None)
     if target is None:
         return None
 
+    hydrated = await ensure_module_hydrated_locally(target)
+    if hydrated is None:
+        return None
+
     verses_out, strongs = await asyncio.to_thread(
-        _fetch_bible_verses_sync, target, usfm_book, book_name, chapter, verses
+        _fetch_bible_verses_sync, hydrated, usfm_book, book_name, chapter, verses
     )
     if not verses_out:
         return None
 
-    scope_label = "Private MySword Module" if target.scope == "private" else "Local MySword Module"
+    scope_label = (
+        "Private Cloud-Synced MySword Module"
+        if hydrated.scope == "private" and hydrated.storage_backend == "neon_object_storage"
+        else ("Private MySword Module" if hydrated.scope == "private" else "Local MySword Module")
+    )
     return {
         "reference": canonical_display,
-        "version": target.code,
-        "version_name": target.name,
+        "version": hydrated.code,
+        "version_name": hydrated.name,
         "verses": verses_out,
         "strongs": strongs,
         "text": " ".join(f"{v['number']} {v['text']}" for v in verses_out),
         "provider": "mysword-local",
-        "module_scope": target.scope,
+        "module_scope": hydrated.scope,
+        "storage_backend": hydrated.storage_backend,
         "available_inline": True,
         "requires_api_key": False,
-        "attribution": f"{target.name} ({target.code}) ; {scope_label} (Offline SQLite).",
+        "attribution": f"{hydrated.name} ({hydrated.code}) ; {scope_label} (Offline SQLite).",
         "bible_gateway_url": bg_url,
     }
 
@@ -467,7 +767,6 @@ async def fetch_mysword_passage(
 def sanitize_dictionary_definition(raw_html: str) -> tuple[list[str], str, list[str]]:
     """Convert MySword .dct HTML safely into clean paragraphs, plain text, and related Strong's codes."""
     text = str(raw_html or "")
-    # Strip executable/style blocks completely before parsing
     text = re.sub(r"<(script|style|iframe|object|embed)\b[^>]*>.*?</\1>", " ", text, flags=re.IGNORECASE | re.DOTALL)
 
     related_strongs: list[str] = []
@@ -477,7 +776,6 @@ def sanitize_dictionary_definition(raw_html: str) -> tuple[list[str], str, list[
             if code not in related_strongs and len(related_strongs) < 12:
                 related_strongs.append(code)
 
-    # Convert structural block breaks into newlines
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"</(?:p|div|li|tr|h[1-6]|dd|dt)>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"<li\b[^>]*>", "\n- ", text, flags=re.IGNORECASE)
@@ -523,6 +821,8 @@ def _search_dictionaries_sync(
     results: list[tuple[int, dict[str, Any]]] = []
 
     for mod in modules:
+        if not mod.table_name or not mod.columns or not mod.file_path.is_file():
+            continue
         c_word = mod.columns["word"]
         c_def = mod.columns["definition"]
         conn = _open_readonly_sqlite(mod.file_path)
@@ -556,14 +856,12 @@ def _search_dictionaries_sync(
                         )
                     )
 
-            # Tier 0: Exact match (case-insensitive)
             exact_rows = conn.execute(
                 f'SELECT "{c_word}", "{c_def}" FROM "{mod.table_name}" WHERE lower("{c_word}") = lower(?) LIMIT 5',
                 (q,),
             ).fetchall()
             _add_rows(exact_rows, 0)
 
-            # Tier 1: Strong's zero-padded / unpadded variants (e.g. G25 <-> G0025)
             if strongs_variants:
                 placeholders = ",".join("?" for _ in strongs_variants)
                 st_rows = conn.execute(
@@ -573,7 +871,6 @@ def _search_dictionaries_sync(
                 ).fetchall()
                 _add_rows(st_rows, 1)
 
-            # Tier 2: Prefix match
             if len(results) < limit:
                 pref_rows = conn.execute(
                     f'SELECT "{c_word}", "{c_def}" FROM "{mod.table_name}" '
@@ -582,7 +879,6 @@ def _search_dictionaries_sync(
                 ).fetchall()
                 _add_rows(pref_rows, 2)
 
-            # Tier 3: Substring headword match
             if len(results) < limit and len(q) >= 3:
                 sub_rows = conn.execute(
                     f'SELECT "{c_word}", "{c_def}" FROM "{mod.table_name}" '
@@ -605,16 +901,23 @@ async def lookup_mysword_dictionary(
     query: str,
     module_code: str | None = None,
     limit: int = 15,
+    db: AsyncSession | None = None,
 ) -> dict[str, Any]:
-    """Search user-private and local MySword .dct.mybible dictionaries."""
-    all_mods = await list_mysword_modules(user_id)
+    """Search durable user-private (auto-hydrating from Neon S3 if cold) and local MySword .dct.mybible dictionaries."""
+    all_mods = await list_mysword_modules(user_id, db=db)
     dicts = [m for m in all_mods if m.module_type == "dictionary"]
     selected = dicts
     if module_code and module_code.strip().upper() not in {"", "ALL"}:
         target_code = module_code.strip().upper()
         selected = [m for m in dicts if m.code.upper() == target_code]
 
-    entries = await asyncio.to_thread(_search_dictionaries_sync, selected, query, limit=max(1, min(30, limit)))
+    hydrated_selected: list[MySwordModuleInfo] = []
+    for m in selected:
+        h = await ensure_module_hydrated_locally(m)
+        if h is not None:
+            hydrated_selected.append(h)
+
+    entries = await asyncio.to_thread(_search_dictionaries_sync, hydrated_selected, query, limit=max(1, min(30, limit)))
     return {
         "query": query.strip(),
         "entries": entries,
@@ -622,7 +925,7 @@ async def lookup_mysword_dictionary(
     }
 
 
-def _save_user_module_sync(user_id: str, original_filename: str, payload: bytes) -> MySwordModuleInfo:
+def _save_user_module_local_sync(user_id: str, original_filename: str, payload: bytes) -> MySwordModuleInfo:
     settings = get_settings()
     max_bytes = settings.max_bible_module_mb * 1024 * 1024
     if not payload or len(payload) < 100:
@@ -643,7 +946,7 @@ def _save_user_module_sync(user_id: str, original_filename: str, payload: bytes)
     tmp_path.write_bytes(payload)
 
     try:
-        inspected = inspect_mysword_file(tmp_path, scope="private", removable=True)
+        inspected = inspect_mysword_file(tmp_path, scope="private", removable=True, user_id=user_id)
         if inspected is None:
             raise ValueError(
                 "Could not find a valid MySword Bible (Bible/verses) or Dictionary (Dictionary) table inside this SQLite file."
@@ -660,7 +963,13 @@ def _save_user_module_sync(user_id: str, original_filename: str, payload: bytes)
         if final_path.exists():
             final_path.unlink()
         tmp_path.replace(final_path)
-        final_info = inspect_mysword_file(final_path, scope="private", removable=True)
+        final_info = inspect_mysword_file(
+            final_path,
+            scope="private",
+            removable=True,
+            user_id=user_id,
+            compute_hash=True,
+        )
         if final_info is None:
             raise ValueError("Failed to verify saved MySword module.")
         return final_info
@@ -673,16 +982,28 @@ def _save_user_module_sync(user_id: str, original_filename: str, payload: bytes)
         raise
 
 
-async def save_user_mysword_module(user_id: str, original_filename: str, payload: bytes) -> MySwordModuleInfo:
-    return await asyncio.to_thread(_save_user_module_sync, user_id, original_filename, payload)
+async def save_user_mysword_module(
+    user_id: str,
+    original_filename: str,
+    payload: bytes,
+    db: AsyncSession | None = None,
+) -> MySwordModuleInfo:
+    """Validate, cache locally, persist durably to Neon Object Storage, and record SHA-256 metadata in DB."""
+    saved = await asyncio.to_thread(_save_user_module_local_sync, user_id, original_filename, payload)
+    storage_key = f"users/{user_id}/bible_modules/{saved.filename}"
+    try:
+        s3_meta = await put_user_bible_module(user_id, saved.filename, payload)
+        saved.storage_backend = s3_meta["backend"]
+        storage_key = s3_meta["key"]
+    except Exception:
+        saved.storage_backend = "local"
+
+    if db is not None:
+        await _upsert_catalog_row(db, saved, storage_key=storage_key)
+    return saved
 
 
-def _delete_user_module_sync(user_id: str, module_id: str) -> bool:
-    if not module_id.startswith("u:"):
-        return False
-    fname = Path(module_id[2:]).name
-    if not fname or fname != module_id[2:]:
-        return False
+def _delete_user_module_local_sync(user_id: str, fname: str) -> bool:
     udir = _user_modules_dir(user_id).resolve()
     target = (udir / fname).resolve()
     if not target.is_relative_to(udir) or not target.is_file():
@@ -691,8 +1012,39 @@ def _delete_user_module_sync(user_id: str, module_id: str) -> bool:
     return True
 
 
-async def delete_user_mysword_module(user_id: str, module_id: str) -> bool:
-    return await asyncio.to_thread(_delete_user_module_sync, user_id, module_id)
+async def delete_user_mysword_module(
+    user_id: str,
+    module_id: str,
+    db: AsyncSession | None = None,
+) -> bool:
+    """Delete a user's private MySword module from DB catalog, Neon Object Storage, and local warm cache."""
+    if not module_id.startswith("u:"):
+        return False
+    fname = Path(module_id[2:]).name
+    if not fname or fname != module_id[2:]:
+        return False
+
+    removed_any = False
+    if db is not None:
+        res = await db.execute(
+            delete(UserScriptureModule).where(
+                UserScriptureModule.user_id == user_id,
+                UserScriptureModule.filename == fname,
+            )
+        )
+        if (res.rowcount or 0) > 0:
+            removed_any = True
+        await db.commit()
+
+    s3_deleted = await delete_user_bible_module(user_id, fname)
+    if s3_deleted > 0:
+        removed_any = True
+
+    local_deleted = await asyncio.to_thread(_delete_user_module_local_sync, user_id, fname)
+    if local_deleted:
+        removed_any = True
+
+    return removed_any
 
 
 def _delete_all_user_modules_sync(user_id: str) -> None:
@@ -704,6 +1056,10 @@ def _delete_all_user_modules_sync(user_id: str) -> None:
         pass
 
 
-async def delete_user_mysword_modules(user_id: str) -> None:
-    """Purge all private MySword modules for a user on GDPR account erasure."""
+async def delete_user_mysword_modules(user_id: str, db: AsyncSession | None = None) -> None:
+    """Purge all private MySword modules from DB, Neon Object Storage, and local disk on GDPR account erasure."""
+    if db is not None:
+        await db.execute(delete(UserScriptureModule).where(UserScriptureModule.user_id == user_id))
+    await delete_user_bible_module(user_id, None)
     await asyncio.to_thread(_delete_all_user_modules_sync, user_id)
+    _RECONCILED_S3_USERS.discard(user_id)

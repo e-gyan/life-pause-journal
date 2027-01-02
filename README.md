@@ -1,6 +1,6 @@
 # Life Pause Journal
 
-**Version:** `0.30.2`  
+**Version:** `0.31.0`  
 **Platform:** Multi-User Python Web and Mobile Progressive Web Application (PWA)  
 **License:** MIT License (see [LICENSE](LICENSE))
 
@@ -64,7 +64,7 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `app/config.py` | Flexible Pydantic settings loaded from environment variables or `.env`. |
 | `app/security.py` | `PIIVault` (`MultiFernet` key-rotatable encryption), HMAC blind indexing, `scrypt` password hashing, signed session tokens, PII redaction. |
 | `app/database.py` | Async SQLAlchemy engine configured with SQLite WAL pragmas and PostgreSQL compatibility. |
-| `app/models.py` | Multi-tenant ORM schema (`User`, `DailyChapter`, `Capture`, `LifeSignal`, `Decision`, `Entity`, `EntityMention`, `AuditLog`). |
+| `app/models.py` | Multi-tenant ORM schema (`User`, `DailyChapter`, `Capture`, `LifeSignal`, `Decision`, `Entity`, `EntityMention`, `UserScriptureModule`, `AuditLog`). |
 | `app/services/pii_proxy.py` | Reversible per-request PII Redaction Proxy masking emails, phones, IDs, account numbers, and URL secrets before external AI calls and restoring them locally. |
 | `app/services/extractor.py` | AI-powered signal, entity, decision extraction (`gemini-4-carbon`, `thinking_level=high`), Voice-to-Insight transcription (`gemini-transcribe-1`, `v1beta`), 30-second evening closeout synthesis, AI card descriptions, and instant local NLP fallback. |
 | `app/services/memory.py` | Phase 2 semantic memory engine: `gemini-embedding-2` vectors with Neon `pgvector` cosine retrieval, grounded Ask My Year synthesis, and Living Theme Briefs. |
@@ -73,7 +73,7 @@ Async SQLAlchemy Storage (SQLite WAL default; Neon Lakebase Postgres production 
 | `app/services/companion.py` | 2027 Human-Intelligent Companion engine: time-of-day rhythm, data-grounded adaptive prompts, 3+ day Outcome Carryover Intelligence, Reflection Flashbacks, Sabbath-safe Graceful Streaks, People and Relationship Memory Cards, and Chapters of 2027 Book compiler. |
 | `app/services/legal.py` | Versioned plain-language Terms of Service, Privacy Policy, and AI and Data Notice (`v2027.1`) tailored to Life Pause Journal with server-enforced consent verification (`HTTP 451`) and forced re-authentication for pre-policy sessions. |
 | `app/services/google_auth.py` | Privacy-first Google OAuth 2.0 + PKCE (`S256`) sign-in requesting strictly `openid profile` (no `email` scope) and storing only the user's encrypted Full Name and a keyed HMAC hash of the Google subject ID. |
-| `app/services/mysword.py` | Native offline SQLite reader and tenant-isolated upload manager for MySword Bible (`.bbl.mybible`) and Dictionary or Lexicon (`.dct.mybible`) modules, supporting both classic MySword and MyBible schemas, Strong's tag extraction, XSS-safe dictionary lookup, and local folder `BIBLE_MODULES_DIR` scanning. |
+| `app/services/mysword.py` | 3-tier durable MySword (`.bbl.mybible` and `.dct.mybible`) engine: indexed `UserScriptureModule` DB catalog with SHA-256 checksums, tenant-isolated Neon S3 Object Storage persistence (`users/<uid>/bible_modules/`), lock-guarded on-demand cold re-hydration after redeploys, `< 1 ms` warm local SQLite reads, Strong's tag extraction, XSS-safe dictionary lookup, and local folder `BIBLE_MODULES_DIR` scanning. |
 | `app/services/scripture.py` | Multi-version Scripture lookup proxy supporting 66-book canonical parsing (including chained semicolon and running-book inherited citations), Priority 0 offline MySword `.bbl.mybible` modules, open inline translations (`BSB`, `KJV`, `WEB`, `ASV`, `YLT`, `BBE`), optional `API.Bible` and `ESV API` licensed versions (`NIV`, `NLT`, `NKJV`, `ESV`, `ISV`, `AMP`, `CSB`, `GNT`), side-by-side comparison, 24h caching, and Bible Gateway deep links. |
 | `app/services/fast_cache.py` | Tenant-scoped in-memory read cache invalidated immediately on every write for sub-millisecond repeated view and filter loads. |
 | `app/services/analytics.py` | Computes date-scoped Life Themes balance, period summaries, drift alerts, trends, correlations, burnout guard, business cockpit, executive digest, and Ask My Year search. |

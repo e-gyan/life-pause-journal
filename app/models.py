@@ -278,6 +278,35 @@ class WeeklyReview(Base):
     )
 
 
+class UserScriptureModule(Base):
+    """Durable per-user catalog for uploaded MySword (.bbl.mybible and .dct.mybible) SQLite modules."""
+
+    __tablename__ = "user_scripture_modules"
+    __table_args__ = (
+        UniqueConstraint("user_id", "filename", name="uq_scripture_module_user_file"),
+        Index("idx_scripture_modules_user_type", "user_id", "module_type"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    module_type: Mapped[str] = mapped_column(String(16), nullable=False)  # "bible" | "dictionary"
+    code: Mapped[str] = mapped_column(String(24), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(String(260), default="", nullable=False)
+    language: Mapped[str] = mapped_column(String(16), default="eng", nullable=False)
+    filename: Mapped[str] = mapped_column(String(140), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(260), nullable=False)
+    storage_backend: Mapped[str] = mapped_column(String(32), default="local", nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    size_kb: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    entry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    has_strongs: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
 class AuditLog(Base):
     """Compliance audit trail storing non-PII operational metadata."""
 

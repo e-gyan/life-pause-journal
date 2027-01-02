@@ -176,6 +176,112 @@ async def delete_user_media(user_id: str, filename: str | None = None) -> int:
     return deleted
 
 
+def _bible_module_key(user_id: str, filename: str) -> str:
+    safe_name = Path(filename).name
+    return f"users/{user_id}/bible_modules/{safe_name}"
+
+
+async def put_user_bible_module(
+    user_id: str,
+    filename: str,
+    content: bytes,
+) -> dict[str, str]:
+    """Durably persist a private user MySword SQLite module to Neon Object Storage when enabled."""
+    safe_name = Path(filename).name
+    key = _bible_module_key(user_id, safe_name)
+    s3_info = _get_client()
+    if s3_info is None:
+        return {"backend": "local", "bucket": "", "key": key, "filename": safe_name}
+
+    client, bucket = s3_info
+
+    def _put() -> None:
+        client.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=content,
+            ContentType="application/x-sqlite3",
+        )
+
+    await asyncio.to_thread(_put)
+    return {"backend": "neon_object_storage", "bucket": bucket, "key": key, "filename": safe_name}
+
+
+async def get_user_bible_module(user_id: str, filename: str) -> bytes | None:
+    """Download a private user MySword SQLite module from Neon Object Storage strictly scoped to user_id."""
+    safe_name = Path(filename).name
+    s3_info = _get_client()
+    if s3_info is None:
+        return None
+    client, bucket = s3_info
+    key = _bible_module_key(user_id, safe_name)
+
+    def _get() -> bytes | None:
+        try:
+            obj = client.get_object(Bucket=bucket, Key=key)
+            return obj["Body"].read()
+        except ClientError as exc:
+            code = str(exc.response.get("Error", {}).get("Code", ""))
+            if code in {"NoSuchKey", "404", "NotFound"}:
+                return None
+            raise
+
+    return await asyncio.to_thread(_get)
+
+
+async def list_user_bible_module_filenames(user_id: str) -> list[str]:
+    """List filenames stored under users/<user_id>/bible_modules/ in Neon Object Storage."""
+    s3_info = _get_client()
+    if s3_info is None:
+        return []
+    client, bucket = s3_info
+    prefix = f"users/{user_id}/bible_modules/"
+
+    def _list() -> list[str]:
+        names: list[str] = []
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+            for obj in page.get("Contents", []):
+                k = str(obj.get("Key") or "")
+                if k.startswith(prefix):
+                    fname = Path(k[len(prefix) :]).name
+                    if fname:
+                        names.append(fname)
+        return sorted(dict.fromkeys(names))
+
+    try:
+        return await asyncio.to_thread(_list)
+    except Exception:
+        return []
+
+
+async def delete_user_bible_module(user_id: str, filename: str | None = None) -> int:
+    """Delete one or all private MySword modules for user_id from Neon Object Storage."""
+    s3_info = _get_client()
+    if s3_info is None:
+        return 0
+    client, bucket = s3_info
+    prefix = _bible_module_key(user_id, filename) if filename else f"users/{user_id}/bible_modules/"
+
+    def _del() -> int:
+        if filename:
+            client.delete_object(Bucket=bucket, Key=prefix)
+            return 1
+        count = 0
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+            items = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
+            if items:
+                client.delete_objects(Bucket=bucket, Delete={"Objects": items})
+                count += len(items)
+        return count
+
+    try:
+        return await asyncio.to_thread(_del)
+    except Exception:
+        return 0
+
+
 async def check_object_storage_health() -> dict[str, Any]:
     """Verify bucket reachability on Neon Object Storage without exposing credentials."""
     s3_info = _get_client()

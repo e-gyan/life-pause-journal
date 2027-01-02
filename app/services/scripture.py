@@ -12,7 +12,7 @@ from urllib.parse import quote_plus
 import httpx
 
 from app.config import get_settings
-from app.services.mysword import fetch_mysword_passage, list_mysword_modules_sync
+from app.services.mysword import MySwordModuleInfo, fetch_mysword_passage, list_mysword_modules, list_mysword_modules_sync
 
 # Complete 66-book Bible canonical table: (Canonical Name, USFM 3-letter code, aliases)
 _BOOK_DEFS: list[tuple[str, str, tuple[str, ...]]] = [
@@ -202,14 +202,19 @@ def bible_gateway_url(canonical_ref: str, version_code: str) -> str:
     return f"https://www.biblegateway.com/passage/?search={quote_plus(canonical_ref)}&version={quote_plus(v['bg_code'])}"
 
 
-def list_bible_versions(user_id: str | None = None) -> list[dict[str, Any]]:
-    """Return available Bible versions (merging installed offline MySword .bbl modules with built-in catalog)."""
+def list_bible_versions(
+    user_id: str | None = None,
+    *,
+    modules_override: list[MySwordModuleInfo] | None = None,
+) -> list[dict[str, Any]]:
+    """Return available Bible versions (merging durable offline MySword .bbl modules with built-in catalog)."""
     settings = get_settings()
     has_api_bible = bool(settings.api_bible_key.strip())
     has_esv = bool(settings.esv_api_key.strip())
 
+    mods = modules_override if modules_override is not None else list_mysword_modules_sync(user_id)
     mysword_bibles: dict[str, Any] = {}
-    for mod in list_mysword_modules_sync(user_id):
+    for mod in mods:
         if mod.module_type == "bible" and mod.code.upper() not in mysword_bibles:
             mysword_bibles[mod.code.upper()] = mod
 
@@ -233,11 +238,11 @@ def list_bible_versions(user_id: str | None = None) -> list[dict[str, Any]]:
                 "inline_ready": inline_ready,
                 "offline_ready": ms is not None,
                 "source": "mysword" if ms is not None else item["category"],
+                "storage_backend": ms.storage_backend if ms is not None else "",
                 "has_strongs": bool(ms.has_strongs) if ms is not None else False,
             }
         )
 
-    # Append any custom MySword translations not already in the 14 built-in codes
     for code, ms in mysword_bibles.items():
         if code in seen_codes:
             continue
@@ -249,6 +254,7 @@ def list_bible_versions(user_id: str | None = None) -> list[dict[str, Any]]:
                 "inline_ready": True,
                 "offline_ready": True,
                 "source": "mysword",
+                "storage_backend": ms.storage_backend,
                 "has_strongs": bool(ms.has_strongs),
             }
         )
@@ -479,8 +485,9 @@ async def fetch_scripture_passage(
     *,
     version: str = "BSB",
     user_id: str | None = None,
+    db: Any = None,
 ) -> dict[str, Any]:
-    """Fetch a scripture passage: Priority 0 MySword offline SQLite, then API.Bible/ESV, then open APIs and Bible Gateway."""
+    """Fetch a scripture passage: Priority 0 durable MySword SQLite, then API.Bible/ESV, then open APIs and Bible Gateway."""
     parsed = parse_scripture_reference(raw_ref)
     if parsed is None:
         raise ValueError("Enter a Bible reference with book and chapter, such as John 16:2 or John 16:2-5.")
@@ -488,8 +495,7 @@ async def fetch_scripture_passage(
     ver_code = str(version or "BSB").strip().upper()
     bg_url = bible_gateway_url(parsed.canonical_display, ver_code)
 
-    # 0. Priority 0 (< 1 ms, 100% offline): Tenant-private or local MySword .bbl.mybible modules
-    # Never place private user modules into the cross-tenant passage cache.
+    # 0. Priority 0 (< 1 ms warm; auto-hydrates from Neon Object Storage if cold): Private or local MySword .bbl modules
     mysword_hit = await fetch_mysword_passage(
         user_id=user_id,
         version_code=ver_code,
@@ -499,6 +505,7 @@ async def fetch_scripture_passage(
         verses=parsed.verses,
         canonical_display=parsed.canonical_display,
         bg_url=bg_url,
+        db=db,
     )
     if mysword_hit is not None:
         return mysword_hit
@@ -604,21 +611,21 @@ async def fetch_scripture_with_optional_compare(
     version: str = "BSB",
     compare_version: str | None = None,
     user_id: str | None = None,
+    db: Any = None,
 ) -> dict[str, Any]:
-    """Fetch primary scripture passage and optional side-by-side comparison version in parallel."""
+    """Fetch primary scripture passage and optional side-by-side comparison version."""
+    mods = await list_mysword_modules(user_id, db=db)
     if compare_version and compare_version.strip().upper() != version.strip().upper():
-        primary, comparison = await asyncio.gather(
-            fetch_scripture_passage(raw_ref, version=version, user_id=user_id),
-            fetch_scripture_passage(raw_ref, version=compare_version, user_id=user_id),
-        )
+        primary = await fetch_scripture_passage(raw_ref, version=version, user_id=user_id, db=db)
+        comparison = await fetch_scripture_passage(raw_ref, version=compare_version, user_id=user_id, db=db)
         return {
             "primary": primary,
             "comparison": comparison,
-            "versions": list_bible_versions(user_id=user_id),
+            "versions": list_bible_versions(user_id=user_id, modules_override=mods),
         }
-    primary = await fetch_scripture_passage(raw_ref, version=version, user_id=user_id)
+    primary = await fetch_scripture_passage(raw_ref, version=version, user_id=user_id, db=db)
     return {
         "primary": primary,
         "comparison": None,
-        "versions": list_bible_versions(user_id=user_id),
+        "versions": list_bible_versions(user_id=user_id, modules_override=mods),
     }

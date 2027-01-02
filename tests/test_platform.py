@@ -3157,6 +3157,161 @@ def test_v030_legal_terms_gate_existing_user_reauth_and_google_name_only_oauth(i
             assert ng_row[1] == get_vault().blind_index("google:neon-google-user-42")
 
 
+def test_v031_durable_mysword_catalog_neon_s3_cold_rehydration_and_sha256_integrity(
+    isolated_env: Path, monkeypatch
+) -> None:
+    import shutil
+    from app.config import get_settings
+    from app.services import mysword as ms_mod
+
+    base_dir = isolated_env.parent
+    mod_dir = base_dir / "durable_bible_modules"
+    monkeypatch.setenv("BIBLE_MODULES_DIR", str(mod_dir))
+    get_settings.cache_clear()
+    ms_mod.reset_mysword_runtime_caches()
+
+    # Simulated Neon S3 Object Storage bucket scoped per user_id
+    fake_s3: dict[str, dict[str, bytes]] = {}
+
+    async def _fake_put(uid: str, fname: str, content: bytes) -> dict[str, str]:
+        fake_s3.setdefault(uid, {})[fname] = bytes(content)
+        return {
+            "backend": "neon_object_storage",
+            "bucket": "uploads",
+            "key": f"users/{uid}/bible_modules/{fname}",
+            "filename": fname,
+        }
+
+    async def _fake_get(uid: str, fname: str) -> bytes | None:
+        return fake_s3.get(uid, {}).get(fname)
+
+    async def _fake_list(uid: str) -> list[str]:
+        return sorted(fake_s3.get(uid, {}).keys())
+
+    async def _fake_delete(uid: str, fname: str | None = None) -> int:
+        bucket = fake_s3.get(uid, {})
+        if fname is None:
+            n = len(bucket)
+            fake_s3.pop(uid, None)
+            return n
+        return 1 if bucket.pop(fname, None) is not None else 0
+
+    monkeypatch.setattr(ms_mod, "put_user_bible_module", _fake_put)
+    monkeypatch.setattr(ms_mod, "get_user_bible_module", _fake_get)
+    monkeypatch.setattr(ms_mod, "list_user_bible_module_filenames", _fake_list)
+    monkeypatch.setattr(ms_mod, "delete_user_bible_module", _fake_delete)
+
+    def _make_bbl(abbr: str, verse_txt: str) -> bytes:
+        p = base_dir / f"build_{abbr}.bbl.mybible"
+        if p.exists():
+            p.unlink()
+        conn = sqlite3.connect(str(p))
+        conn.execute("CREATE TABLE Details (Abbreviation TEXT, Title TEXT, Description TEXT, Language TEXT)")
+        conn.execute("INSERT INTO Details VALUES (?, ?, ?, 'eng')", (abbr, f"{abbr} Durable Test", abbr))
+        conn.execute("CREATE TABLE Bible (Book INT, Chapter INT, Verse INT, Scripture TEXT)")
+        conn.execute("INSERT INTO Bible VALUES (18, 33, 4, ?)", (verse_txt,))
+        conn.commit()
+        conn.close()
+        raw = p.read_bytes()
+        p.unlink()
+        return raw
+
+    def _make_dct(abbr: str, word: str, definition: str) -> bytes:
+        p = base_dir / f"build_{abbr}.dct.mybible"
+        if p.exists():
+            p.unlink()
+        conn = sqlite3.connect(str(p))
+        conn.execute("CREATE TABLE Details (Abbreviation TEXT, Title TEXT, Description TEXT, Language TEXT)")
+        conn.execute("INSERT INTO Details VALUES (?, ?, ?, 'eng')", (abbr, f"{abbr} Dictionary", abbr))
+        conn.execute("CREATE TABLE Dictionary (ID INTEGER PRIMARY KEY, Word TEXT, Data TEXT)")
+        conn.execute("INSERT INTO Dictionary (Word, Data) VALUES (?, ?)", (word, definition))
+        conn.commit()
+        conn.close()
+        raw = p.read_bytes()
+        p.unlink()
+        return raw
+
+    nkjv_bytes = _make_bbl("NKJV", "The Spirit of God has made me, and the breath of the Almighty gives me life.")
+    vines_bytes = _make_dct("VINES", "Grace", "<p>Favor and loving-kindness freely bestowed.</p>")
+
+    app = create_app()
+    with TestClient(app) as client:
+        user = _register_user(client, "durable_mod@example.com", "Durable Reader")
+        uid = user["id"]
+        headers = {"X-CSRF-Token": user["csrf_token"]}
+
+        up1 = client.post(
+            "/api/journal/scripture/modules/upload",
+            headers=headers,
+            files={"file": ("NKJV.bbl.mybible", nkjv_bytes, "application/octet-stream")},
+        )
+        assert up1.status_code == 201
+        mod_bbl = up1.json()["module"]
+        assert mod_bbl["storage_backend"] == "neon_object_storage"
+        assert len(mod_bbl["sha256_short"]) == 12
+
+        up2 = client.post(
+            "/api/journal/scripture/modules/upload",
+            headers=headers,
+            files={"file": ("VINES.dct.mybible", vines_bytes, "application/octet-stream")},
+        )
+        assert up2.status_code == 201
+        mod_dct = up2.json()["module"]
+        assert mod_dct["storage_backend"] == "neon_object_storage"
+
+        # Verify both files landed in simulated Neon S3
+        assert "NKJV.bbl.mybible" in fake_s3[uid]
+        assert "VINES.dct.mybible" in fake_s3[uid]
+
+        # 1. Simulate a full container redeploy / ephemeral local disk wipe!
+        shutil.rmtree(mod_dir / "users", ignore_errors=True)
+        assert not (mod_dir / "users" / uid).exists()
+
+        # Catalog listing still sees BOTH modules instantly from DB without downloading
+        listed_cold = client.get("/api/journal/scripture/modules").json()
+        cold_map = {m["code"]: m for m in listed_cold["modules"]}
+        assert set(cold_map.keys()) == {"NKJV", "VINES"}
+        assert cold_map["NKJV"]["cached_locally"] is False
+        assert cold_map["VINES"]["cached_locally"] is False
+
+        # 2. Reading a verse cold auto-hydrates NKJV from Neon S3, verifies SHA-256, and warms local disk
+        verse_res = client.get("/api/journal/scripture?ref=Job+33:4&version=NKJV")
+        assert verse_res.status_code == 200
+        primary = verse_res.json()["primary"]
+        assert primary["provider"] == "mysword-local"
+        assert primary["storage_backend"] == "neon_object_storage"
+        assert "breath of the Almighty" in primary["text"]
+        assert (mod_dir / "users" / uid / "NKJV.bbl.mybible").is_file()
+
+        # 3. Looking up a word cold auto-hydrates VINES.dct.mybible from Neon S3
+        dict_res = client.get("/api/journal/scripture/dictionary?q=grace").json()
+        assert len(dict_res["entries"]) == 1
+        assert dict_res["entries"][0]["module_code"] == "VINES"
+        assert "loving-kindness" in dict_res["entries"][0]["text"]
+        assert (mod_dir / "users" / uid / "VINES.dct.mybible").is_file()
+
+        # 4. SHA-256 tamper protection: wipe local NKJV and corrupt S3 object -> must refuse tampered file
+        (mod_dir / "users" / uid / "NKJV.bbl.mybible").unlink()
+        corrupted = bytearray(fake_s3[uid]["NKJV.bbl.mybible"])
+        corrupted[-1] ^= 0xFF
+        fake_s3[uid]["NKJV.bbl.mybible"] = bytes(corrupted)
+        tamper_res = client.get("/api/journal/scripture?ref=Job+33:4&version=NKJV").json()["primary"]
+        assert tamper_res["provider"] != "mysword-local"
+        assert not (mod_dir / "users" / uid / "NKJV.bbl.mybible").exists()
+
+        # 5. Restore valid bytes, delete NKJV cleanly (removes DB + S3 + local), then GDPR erase purges VINES too
+        fake_s3[uid]["NKJV.bbl.mybible"] = nkjv_bytes
+        del_res = client.delete(f"/api/journal/scripture/modules/{mod_bbl['id']}", headers=headers)
+        assert del_res.status_code == 200
+        assert "NKJV.bbl.mybible" not in fake_s3.get(uid, {})
+
+        erase_res = client.delete("/api/auth/account", headers=headers)
+        assert erase_res.status_code == 200
+        assert uid not in fake_s3
+        assert not (mod_dir / "users" / uid).exists()
+
+
+
 
 
 
